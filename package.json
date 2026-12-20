@@ -9,16 +9,22 @@
   "scripts": {
     "dev": "vite apps/client",
     "build": "tsc --noEmit && vite build apps/client && node bundle.mjs",
-    "test": "node --import tsx --test tests/model.test.mjs",
-    "smoke": "node tests/smoke.mjs"
+    "test": "node --import tsx --test tests/model.test.mjs tests/storage.test.mjs",
+    "smoke": "node tests/smoke.mjs",
+    "native": "npm run tauri --workspace apps/client --",
+    "desktop:dev": "npm run native -- dev",
+    "desktop:build": "npm run native -- build --no-bundle",
+    "test:native": "cargo test --locked --manifest-path apps/client/src-tauri/Cargo.toml",
+    "smoke:windows": "npm run native -- build --debug --no-bundle --config ../../tests/tauri.smoke.json && node tests/desktop.mjs"
   },
   "devDependencies": {
-    "vite": "^7.3.0",
-    "typescript": "~5.9.3",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "playwright-core": "^1.57.0",
     "prettier": "^3.6.0",
-    "tsx": "^4.20.0"
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.0"
   }
 }

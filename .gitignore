@@ -6,3 +6,5 @@ dist/
 .DS_Store
 TimeIsle.html
 test-output/
+apps/client/src-tauri/target/
+apps/client/src-tauri/gen/

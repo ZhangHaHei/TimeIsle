@@ -87,6 +87,40 @@ try {
     console.log(width, "passed");
     await p.close();
   }
+  const context = await browser.newContext();
+  const url = pathToFileURL(resolve("TimeIsle.html")).href;
+  const first = await context.newPage();
+  first.setDefaultTimeout(5000);
+  const legacy = {
+    items: [],
+    logs: [],
+    timer: null,
+    dark: true,
+    pools: ["旧任务池"],
+    dirs: ["读书"],
+  };
+  await first.addInitScript(
+    (snapshot) =>
+      localStorage.setItem("timeisle-prototype-v1", JSON.stringify(snapshot)),
+    legacy,
+  );
+  await first.goto(url);
+  await first.locator('html[data-theme="dark"]').waitFor();
+  const other = await context.newPage();
+  await other.goto(url);
+  await other.locator('html[data-theme="dark"]').waitFor();
+  await first.getByRole("button", { name: "切换主题" }).click();
+  await first.locator('html[data-theme="light"]').waitFor();
+  await first.reload();
+  await first.locator('html[data-theme="light"]').waitFor();
+  await other.getByRole("button", { name: "快速记录" }).click();
+  await other.locator("dialog input").first().fill("并发草稿");
+  await other.getByRole("button", { name: "保存", exact: true }).click();
+  await other.getByText(/另一个窗口已修改数据/).waitFor({ timeout: 5000 });
+  await context.close();
+  console.log(
+    "IndexedDB migration, reload and concurrent window protection passed",
+  );
 } finally {
   await browser.close();
 }

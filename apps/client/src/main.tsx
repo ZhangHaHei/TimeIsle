@@ -65,6 +65,7 @@ import {
   type Item,
   type Kind,
 } from "./model";
+import { connect, stale, type Workspace } from "./storage";
 import { Island } from "./Island";
 import "./style.css";
 const icons: Record<string, LucideIcon> = {
@@ -101,16 +102,8 @@ const intro: Record<string, string> = {
   习惯: "每天都可以重新开始",
   回顾: "按时间查看你的实践记录",
   "AI 助手": "本地演示 · 仅根据当前数据生成建议",
-  设置: "浏览器本地原型 · 示例与个人记录一起统计",
+  设置: "当前设备存储 · 示例与个人记录一起统计",
 };
-const key = "timeisle-prototype-v1";
-function init() {
-  try {
-    return JSON.parse(localStorage.getItem(key) || "null") || seed();
-  } catch {
-    return seed();
-  }
-}
 const levels = ["放松", "适中", "充沛"];
 function Modal({
   close,
@@ -151,8 +144,8 @@ function Modal({
     </dialog>
   );
 }
-function App() {
-  const [d, set] = useState<Data>(init),
+function App({ workspace }: { workspace: Workspace }) {
+  const [d, set] = useState<Data>(workspace.initial),
     [now, tick] = useState(Date.now),
     [page, setPage] = useState("此刻"),
     [modal, show] = useState(""),
@@ -161,7 +154,8 @@ function App() {
     [mini, toggle] = useState(false),
     [menu, open] = useState(false),
     [msg, toast] = useState(""),
-    [error, fail] = useState(false);
+    [error, fail] = useState(""),
+    [retry, tryAgain] = useState(0);
   const [minutes, limit] = useState(30),
     [energy, level] = useState(3),
     [pool, select] = useState(""),
@@ -330,13 +324,25 @@ function App() {
     reset();
   }
   useEffect(() => {
-    try {
-      localStorage.setItem(key, JSON.stringify(d));
-      fail(false);
-    } catch {
-      fail(true);
-    }
-  }, [d]);
+    if (d === workspace.initial && !workspace.pending()) return;
+    let current = true;
+    workspace.save(d).then(
+      () => {
+        if (current) fail("");
+      },
+      (reason) => {
+        if (current)
+          fail(
+            reason === stale
+              ? "另一个窗口已修改数据。请导出当前修改后重新打开。"
+              : "写入失败，请重试或在设置中导出。",
+          );
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [d, workspace, retry]);
   useEffect(() => {
     const id = setInterval(() => tick(Date.now()), timer ? 500 : 30000);
     return () => clearInterval(id);
@@ -840,7 +846,8 @@ function App() {
             </button>
           </div>
           <p>
-            内容保存在当前浏览器，切换设备或打开方式后会使用独立数据。演示导出仅供查看。
+            当前存储：{workspace.name} ·
+            保存在本机，桌面应用与浏览器的数据独立。演示导出仅供查看。
           </p>
           <button onClick={() => show("重置示例")}>
             <RotateCcw />
@@ -1405,7 +1412,7 @@ function App() {
       <>
         <p>
           {modal === "重置示例"
-            ? "当前浏览器的原型记录和计时将被初始示例替换。"
+            ? "当前空间的原型记录和计时将被初始示例替换。"
             : modal === "删除条目"
               ? "移除「" +
                 draft.title +
@@ -1575,10 +1582,34 @@ function App() {
       )}
       {((!modal && msg) || error) && (
         <div className="toast" role="status">
-          {error ? "本地写入失败，请导出当前数据" : msg}
+          {error ? (
+            <>
+              {error}
+              <button onClick={() => tryAgain((n) => n + 1)}>重试</button>
+              <button onClick={() => go("设置")}>前往设置</button>
+            </>
+          ) : (
+            msg
+          )}
         </div>
       )}
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+const root = createRoot(document.getElementById("root")!);
+connect()
+  .then((workspace) => root.render(<App workspace={workspace} />))
+  .catch((err) => {
+    console.error("打开本地数据失败", err);
+    root.render(
+      <article>
+        <section>
+          <h1>无法打开本地数据</h1>
+          <p>请检查存储权限、剩余空间和数据格式。原有内容已保留。</p>
+          <button className="primary" onClick={() => location.reload()}>
+            重新加载
+          </button>
+        </section>
+      </article>,
+    );
+  });

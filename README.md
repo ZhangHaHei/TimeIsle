@@ -2,7 +2,7 @@
 
 把突然想到的一件事记下来，在有空时动手做，下次从上次停下的地方继续。
 
-**本次交付为 V0.1 体验原型和独立应用的工程设计。** 克隆仓库后，在项目根目录依次运行 `npm ci` 和 `npm run build`，再双击生成的 `TimeIsle.html` 即可离线体验。
+**V0.1 已提供 Windows 桌面体验版与 Web 原型。** 克隆仓库后，在项目根目录依次运行 `npm ci` 和 `npm run build`，再双击生成的 `TimeIsle.html` 即可离线体验。
 
 ![时光屿桌面端](docs/preview/1440.png)
 
@@ -23,9 +23,9 @@
 | 自绘岛屿、三档响应布局、深浅色、收件、灵感、资料卡、基础 Markdown 编辑预览 | 文件上传、解析、完整富文本与双向链接 |
 | 一次性与自由实践、计划日期、项目关联、日历、习惯勾选、方向与任务池 | 多池、子项看板、周期调度、系统提醒和完整隐私管理 |
 | 时长/精力/池筛选、按方向随机、计时、暂停、闪念、刷新、续做、滚动统计 | 区间拆分、补记纠错、跨端计时和同步。当前原型按开始日汇总 |
-| 搜索和 AI 助手模板、JSON 演示导出 | 真实 AI、Hermes、导入、服务端和原生应用 |
+| 搜索和 AI 助手模板、JSON 演示导出 | 真实 AI、Hermes、导入、同步服务和移动端原生集成 |
 
-本地演示采用浏览器 localStorage，键为 timeisle-prototype-v1。建议同一时间只用一个标签页和示例内容。更换文件路径、浏览器、启动方式或清除站点数据会影响可见性。导出 JSON 为原型快照；重置会覆盖当前演示的个人修改。PersonBlog 数据未自动导入。
+桌面使用 SQLite，网页使用 IndexedDB。同一浏览器来源首次启动会读取旧版 timeisle-prototype-v1 并保留原始数据。应用与网页各有独立空间。多个窗口修改同一个版本时，冲突窗口会保留内存草稿并提示导出。更换文件路径、浏览器、启动方式或清除站点数据会影响可见性。导出 JSON 为原型快照；重置会覆盖当前演示的个人修改。PersonBlog 数据未自动导入。
 
 ## 开发与验证
 
@@ -45,6 +45,27 @@ npm run smoke
 - build 先做严格类型检查，构建 apps/client/dist，再生成可独立使用的 TimeIsle.html。
 - test 校验筛选、方向抽取、计时、日历与种子数据。smoke 通过 Playwright Core 驱动本机 Chrome，可用 BROWSER_CHANNEL 选择已安装的其他兼容通道。截图写到 test-output。
 - 通过 npm workspaces 管理 React 客户端。领域逻辑在 [model.ts](apps/client/src/model.ts)，入口在 [main.tsx](apps/client/src/main.tsx)，插画在 [Island.tsx](apps/client/src/Island.tsx)。
+
+## 桌面开发与验证
+
+从根目录运行。Windows 需要 MSVC、Windows SDK、WebView2 和 Rust stable。macOS 构建需要 Apple 工具链。
+
+```sh
+npm ci
+npm run desktop:dev
+```
+
+退出开发窗口后可以构建内嵌前端的程序并验证。
+
+```sh
+npm run desktop:build
+npm run test:native
+npm run smoke:windows
+```
+
+默认 Windows 输出为 `apps/client/src-tauri/target/release/timeisle.exe`。自定义 CARGO_TARGET_DIR 时按对应目录查找。无需另启 Web 服务。桌面版数据库位于 `%APPDATA%\com.zhanghahei.timeisle\timeisle.sqlite3`。当前用一个有版本号的工作区快照实现断电重启验证，后续按领域拆表。首次启动带示例，重置会覆盖当前空间。
+
+Windows 烟测构建独立的隐藏调试窗口，使用 com.zhanghahei.timeisle.smoketest 和临时本机调试端口。测试两次启动间的收件、暂停及结束。该测试会在测试空间留下样本。应用常规发布构建不使用此配置。CI 仅做编译和验证，不发布安装包。
 
 ## 工程文档
 
