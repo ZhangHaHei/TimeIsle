@@ -1,0 +1,24 @@
+{
+  "name": "timeisle",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "apps/client"
+  ],
+  "scripts": {
+    "dev": "vite apps/client",
+    "build": "tsc --noEmit && vite build apps/client && node bundle.mjs",
+    "test": "node --import tsx --test tests/model.test.mjs",
+    "smoke": "node tests/smoke.mjs"
+  },
+  "devDependencies": {
+    "vite": "^7.3.0",
+    "typescript": "~5.9.3",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "playwright-core": "^1.57.0",
+    "prettier": "^3.6.0",
+    "tsx": "^4.20.0"
+  }
+}

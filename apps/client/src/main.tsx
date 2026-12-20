@@ -1,0 +1,1584 @@
+import React, { useState, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Sun,
+  Sunrise,
+  Inbox,
+  CalendarDays,
+  CalendarCheck,
+  CheckSquare,
+  Lightbulb,
+  BookOpen,
+  NotebookPen,
+  Layers,
+  Star,
+  Heart,
+  Shuffle,
+  ChartColumn,
+  History,
+  Sparkles,
+  Settings,
+  Plus,
+  Search,
+  Moon,
+  ChevronRight,
+  ArrowRight,
+  Play,
+  Pause,
+  Square,
+  Coffee,
+  Music2,
+  Clock3,
+  Gamepad2,
+  Dices,
+  Menu,
+  X,
+  Check,
+  Trash2,
+  RotateCcw,
+  RefreshCw,
+  PanelLeft,
+  Timer as Watch,
+  FolderOpen,
+  Feather,
+  Compass,
+  ChevronLeft,
+  BatteryMedium,
+  SlidersHorizontal,
+  Download,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  date,
+  add,
+  uid,
+  make,
+  kinds,
+  draw,
+  eligible,
+  seed,
+  pause,
+  elapsed,
+  duration,
+  clock,
+  type Data,
+  type Item,
+  type Kind,
+} from "./model";
+import { Island } from "./Island";
+import "./style.css";
+const icons: Record<string, LucideIcon> = {
+  此刻: Sun,
+  今天: CalendarCheck,
+  收件箱: Inbox,
+  待办: CheckSquare,
+  日历: CalendarDays,
+  灵感: Lightbulb,
+  资料库: BookOpen,
+  笔记: NotebookPen,
+  项目: Layers,
+  愿望: Star,
+  任务池: Shuffle,
+  习惯: Heart,
+  方向: Compass,
+  统计: ChartColumn,
+  回顾: History,
+  "AI 助手": Sparkles,
+  设置: Settings,
+  专注: Watch,
+};
+const groups = [
+  ["", "此刻", "今天", "收件箱", "待办", "日历"],
+  ["个人空间", "灵感", "资料库", "笔记", "项目", "愿望"],
+  ["兴趣与成长", "任务池", "习惯", "方向", "统计", "回顾", "AI 助手"],
+];
+const intro: Record<string, string> = {
+  收件箱: "先记下来，随时整理",
+  资料库: "链接与稍后阅读",
+  笔记: "用 Markdown 记录进展",
+  项目: "当前关注与项目任务",
+  灵感: "值得再看一眼的想法",
+  习惯: "每天都可以重新开始",
+  回顾: "按时间查看你的实践记录",
+  "AI 助手": "本地演示 · 仅根据当前数据生成建议",
+  设置: "浏览器本地原型 · 示例与个人记录一起统计",
+};
+const key = "timeisle-prototype-v1";
+function init() {
+  try {
+    return JSON.parse(localStorage.getItem(key) || "null") || seed();
+  } catch {
+    return seed();
+  }
+}
+const levels = ["放松", "适中", "充沛"];
+function Modal({
+  close,
+  children,
+  title,
+}: {
+  close: () => void;
+  children: React.ReactNode;
+  title: string;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    el.querySelector<HTMLElement>("[data-focus]")?.focus();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <div>
+        <header>
+          <h2>{title}</h2>
+          <button aria-label="关闭" onClick={close}>
+            <X />
+          </button>
+        </header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+function App() {
+  const [d, set] = useState<Data>(init),
+    [now, tick] = useState(Date.now),
+    [page, setPage] = useState("此刻"),
+    [modal, show] = useState(""),
+    [draft, edit] = useState<Item>(make("收件箱")),
+    [query, search] = useState(""),
+    [mini, toggle] = useState(false),
+    [menu, open] = useState(false),
+    [msg, toast] = useState(""),
+    [error, fail] = useState(false);
+  const [minutes, limit] = useState(30),
+    [energy, level] = useState(3),
+    [pool, select] = useState(""),
+    [seen, remember] = useState<string[]>([]),
+    [choice, choose] = useState(""),
+    [idea, roll] = useState(0),
+    [note, write] = useState(""),
+    [next, step] = useState(""),
+    [day, pick] = useState(date()),
+    [period, range] = useState(7),
+    [filter, filterBy] = useState("全部"),
+    [ai, ask] = useState(""),
+    [answer, reply] = useState(""),
+    [preview, showPreview] = useState(false);
+  const today = date(now),
+    current = new Date(now),
+    hour = current.getHours();
+  const of = (kind: Kind) => d.items.filter((x) => x.kind === kind);
+  const tasks = of("待办"),
+    daily = tasks.filter((t) => t.date === today),
+    done = daily.filter((t) => t.done).length;
+  const timer = d.timer,
+    byId = (id: string) => d.items.find((t) => t.id === id),
+    active = byId(timer?.id || "");
+  const secs = timer ? Math.floor(elapsed(timer, now) / 1000) : 0;
+  const logs = d.logs.filter((l) => date(l.time) === today),
+    total = logs.reduce((s, l) => s + l.sec, 0);
+  const ideas = of("灵感"),
+    inspire = ideas[idea % ideas.length];
+  const resumes = d.logs
+    .filter(
+      (l, i) =>
+        l.more &&
+        !byId(l.tid)?.done &&
+        byId(l.tid) &&
+        d.logs.findIndex((y) => y.tid === l.tid) === i,
+    )
+    .slice(0, 3);
+  const options = eligible(tasks, minutes, pool, energy),
+    selected = options.find((t) => t.id === choice);
+  const patch = (a: Partial<Data>) => set((old) => ({ ...old, ...a }));
+  function save(item: Item) {
+    patch({
+      items: byId(item.id)
+        ? d.items.map((t) => (t.id === item.id ? item : t))
+        : [item, ...d.items],
+    });
+    show("");
+    toast("已保存到" + item.kind);
+  }
+  function editor(item: Item) {
+    showPreview(false);
+    edit(item);
+    show("edit");
+  }
+  function create(kind: Kind, attrs: Partial<Item> = {}) {
+    editor(make(kind, "", attrs));
+  }
+  function close() {
+    show("");
+    search("");
+  }
+  function go(name: string) {
+    setPage(name);
+    open(false);
+    close();
+    filterBy("全部");
+    window.scrollTo(0, 0);
+  }
+  function convert(item: Item, kind: Kind = "待办") {
+    if (
+      modal === "edit" &&
+      item.id === draft.id &&
+      (item.title !== draft.title || item.note !== draft.note)
+    ) {
+      toast("请先保存原文修改");
+      return;
+    }
+    editor(
+      make(kind, item.title, {
+        source: item.id,
+        note: item.note,
+        min: kind === "待办" ? 15 : 0,
+      }),
+    );
+  }
+  function begin(item: Item) {
+    if (timer) {
+      go("专注");
+      if (timer.id !== item.id) toast("请先结束当前计时");
+      return;
+    }
+    const n = Date.now();
+    tick(n);
+    patch({ timer: { id: item.id, begin: n, start: n, ms: 0 } });
+    go("专注");
+  }
+  function hold() {
+    if (!timer) return;
+    const n = Date.now();
+    tick(n);
+    patch({ timer: timer.start ? pause(timer, n) : { ...timer, start: n } });
+  }
+  function end() {
+    if (timer?.start) hold();
+    write("");
+    step("");
+    show("结束专注");
+  }
+  function finish(more: boolean) {
+    if (!timer || !active) return;
+    const sec = Math.floor(timer.ms / 1000);
+    if (!sec) {
+      toast("至少计时 1 秒再保存");
+      return;
+    }
+    const entry = {
+      id: uid(),
+      tid: active.id,
+      title: active.title,
+      time: timer.begin,
+      dir: active.dir || "未分类",
+      sec,
+      more,
+      note,
+      next: more ? next : "",
+    };
+    patch({
+      timer: null,
+      logs: [entry, ...d.logs],
+      items: tasks.includes(active)
+        ? d.items.map((t) =>
+            t.id === active.id ? { ...t, done: !more && !t.repeat } : t,
+          )
+        : d.items,
+    });
+    choose("");
+    go("此刻");
+    toast("已记录 " + duration(sec));
+  }
+  function random() {
+    const t = draw(options, seen);
+    choose(t?.id || "none");
+    remember(t ? [...(seen.length >= options.length ? [] : seen), t.id] : []);
+  }
+  function reset() {
+    choose("");
+    remember([]);
+  }
+  function toggleItem(t: Item) {
+    if (timer?.id === t.id) {
+      go("专注");
+      return;
+    }
+    if (t.kind === "习惯") {
+      const list = t.checks || [];
+      save({
+        ...t,
+        checks: list.includes(today)
+          ? list.filter((x) => x !== today)
+          : [...list, today],
+      });
+      return;
+    }
+    save({ ...t, done: !t.done });
+    reset();
+  }
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(d));
+      fail(false);
+    } catch {
+      fail(true);
+    }
+  }, [d]);
+  useEffect(() => {
+    const id = setInterval(() => tick(Date.now()), timer ? 500 : 30000);
+    return () => clearInterval(id);
+  }, [!!timer]);
+  useEffect(() => {
+    if (!msg) return;
+    const id = setTimeout(() => toast(""), 2300);
+    return () => clearTimeout(id);
+  }, [msg]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = d.dark ? "dark" : "light";
+  }, [d.dark]);
+  useEffect(() => {
+    function hot(e: KeyboardEvent) {
+      if (modal) return;
+      if (e.key === "Escape") open(false);
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key.toLowerCase() === "k") {
+          e.preventDefault();
+          show("搜索");
+        }
+        if (e.shiftKey && e.code === "Space") {
+          e.preventDefault();
+          create("收件箱");
+        }
+      }
+    }
+    window.addEventListener("keydown", hot);
+    return () => window.removeEventListener("keydown", hot);
+  }, [modal]);
+  function nav(name: string) {
+    const Icon = icons[name],
+      n =
+        name === "今天"
+          ? daily.length - done
+          : name === "收件箱"
+            ? of("收件箱").length
+            : 0;
+    return (
+      <button
+        key={name}
+        aria-label={name}
+        title={name}
+        className={"nav " + (page === name ? "on" : "")}
+        onClick={() => go(name)}
+      >
+        <Icon />
+        <span>{name}</span>
+        {n > 0 && <small>{n}</small>}
+      </button>
+    );
+  }
+  function list(items: Item[]) {
+    if (!items.length) return <p className="empty">这里暂时没有内容</p>;
+    return items.map((t) => {
+      const checkable = ["待办", "习惯", "资料库"].includes(t.kind),
+        checked = t.kind === "习惯" ? t.checks?.includes(today) : t.done,
+        Icon = icons[t.kind];
+      return (
+        <div className="row" key={t.id}>
+          {checkable ? (
+            <button
+              aria-label={checked ? "恢复 " + t.title : "完成 " + t.title}
+              className={"check " + (checked ? "checked" : "")}
+              onClick={() => toggleItem(t)}
+            >
+              <i>{checked && <Check size={14} />}</i>
+            </button>
+          ) : (
+            <Icon />
+          )}
+          <button className="title" onClick={() => editor(t)}>
+            <span className={checked ? "strike" : ""}>{t.title}</span>
+            {page !== "此刻" && (
+              <small>
+                {[
+                  t.dir,
+                  t.project && byId(t.project)?.title,
+                  t.date,
+                  t.repeat && "自由实践",
+                  t.kind === "习惯" &&
+                    "累计 " + (t.checks?.length || 0) + " 天",
+                  t.kind === "资料库" && (t.done ? "已读" : "未读"),
+                  t.kind !== "待办" && t.note.slice(0, 70),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </small>
+            )}
+          </button>
+          {t.kind === "待办" ? (
+            <>
+              {t.min > 0 && <small>{t.min} 分</small>}
+              {!t.done && page !== "此刻" && (
+                <button title="开始专注" onClick={() => begin(t)}>
+                  <Play />
+                </button>
+              )}
+            </>
+          ) : t.kind === "习惯" ? null : (
+            <button title="转为待办" onClick={() => convert(t)}>
+              <ArrowRight />
+            </button>
+          )}
+        </div>
+      );
+    });
+  }
+  const primary = (text: string, fn: () => void) => (
+    <button className="primary" onClick={fn}>
+      <Plus />
+      {text}
+    </button>
+  );
+  function picker() {
+    return (
+      <section className="picker">
+        <header>
+          <h2>
+            <Dices />
+            此刻做点什么？
+          </h2>
+          {choice && (
+            <button onClick={reset}>
+              <SlidersHorizontal />
+              调整条件
+            </button>
+          )}
+        </header>
+        {!choice ? (
+          <>
+            <div className="times">
+              {[15, 30, 60, 0].map((n) => (
+                <button
+                  key={n}
+                  className={minutes === n ? "selected" : ""}
+                  onClick={() => {
+                    limit(n);
+                    reset();
+                  }}
+                >
+                  {n ? n + " 分钟" : "不限时"}
+                </button>
+              ))}
+            </div>
+            <div className="fields">
+              <label>
+                <Layers />
+                <select
+                  aria-label="任务池"
+                  value={pool}
+                  onChange={(e) => {
+                    select(e.target.value);
+                    reset();
+                  }}
+                >
+                  <option value="">全部任务池</option>
+                  {d.pools.map((p) => (
+                    <option key={p}>{p}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <BatteryMedium />
+                <select
+                  aria-label="当前精力"
+                  value={energy}
+                  onChange={(e) => {
+                    level(+e.target.value);
+                    reset();
+                  }}
+                >
+                  {levels.map((l, i) => (
+                    <option key={l} value={i + 1}>
+                      精力{l}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <button className="primary wide" onClick={random}>
+              <Shuffle />
+              帮我选一件事
+            </button>
+          </>
+        ) : selected ? (
+          <div className="result">
+            <small>
+              {selected.dir} · {selected.pool} · {selected.min} 分钟
+            </small>
+            <h2>{selected.title}</h2>
+            <p>{selected.note}</p>
+            <footer>
+              <button className="primary" onClick={() => begin(selected)}>
+                <Play />
+                开始专注
+              </button>
+              {options.length > 1 && (
+                <button onClick={random}>
+                  <RefreshCw />
+                  换一个
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  reset();
+                  toast("休息一下，享受留白");
+                }}
+              >
+                <Coffee />
+                休息
+              </button>
+            </footer>
+          </div>
+        ) : (
+          <div className="result">
+            <p>当前条件下没有合适的任务。</p>
+            {primary("添加任务", () =>
+              create("待办", {
+                min: minutes || 15,
+                dir: d.dirs[0],
+                pool: pool || d.pools[0],
+              }),
+            )}
+          </div>
+        )}
+      </section>
+    );
+  }
+  function home() {
+    return (
+      <>
+        <div className="cover">
+          <Island />
+          <div className="greet">
+            <small>
+              {today.slice(0, 4)} 年 {current.getMonth() + 1} 月{" "}
+              {current.getDate()} 日　星期{"日一二三四五六"[current.getDay()]}
+            </small>
+            <h1>
+              {hour < 6
+                ? "夜深了"
+                : hour < 11
+                  ? "早上好"
+                  : hour < 14
+                    ? "中午好"
+                    : hour < 18
+                      ? "下午好"
+                      : "晚上好"}
+              ，岛主
+            </h1>
+            <button onClick={() => create("收件箱")}>
+              <Feather />
+              记下此刻的想法…
+              <Plus />
+            </button>
+          </div>
+        </div>
+        <div className="columns">
+          <div className="stack">
+            {picker()}
+            <section>
+              <header>
+                <h2>
+                  <History />
+                  接着上次
+                </h2>
+                <button onClick={() => go("回顾")}>
+                  全部记录
+                  <ChevronRight />
+                </button>
+              </header>
+              {!resumes.length && (
+                <p className="empty">
+                  结束专注时选择「下次继续」，在这里接着做。
+                </p>
+              )}
+              {resumes.map((l) => (
+                <div key={l.id} className="resume">
+                  <i className={l.dir === "钢琴" ? "peach" : "blue"}>
+                    {l.dir === "钢琴" ? <Music2 /> : <Gamepad2 />}
+                  </i>
+                  <div>
+                    <b>{l.title}</b>
+                    <small>
+                      {l.next || l.note || "上次投入 " + duration(l.sec)}
+                    </small>
+                  </div>
+                  <button className="soft" onClick={() => begin(byId(l.tid)!)}>
+                    <Play size={15} fill="currentColor" />
+                    继续
+                  </button>
+                </div>
+              ))}
+            </section>
+          </div>
+          <div className="stack">
+            <section>
+              <header>
+                <h2>
+                  <Sunrise />
+                  今日概览
+                </h2>
+                <button aria-label="时间统计" onClick={() => go("统计")}>
+                  <ChevronRight />
+                </button>
+              </header>
+              <div className="summary">
+                <div
+                  className="ring"
+                  style={{
+                    background:
+                      "conic-gradient(var(--accent) " +
+                      (daily.length ? (done / daily.length) * 360 : 0) +
+                      "deg,var(--soft) 0)",
+                  }}
+                >
+                  <div>
+                    <b>
+                      {done}/{daily.length}
+                    </b>
+                    <small>已完成</small>
+                  </div>
+                </div>
+                <div>
+                  <small>
+                    <Clock3 size={15} />
+                    今日投入
+                  </small>
+                  <h2>{duration(total)}</h2>
+                  <small>共 {logs.length} 次专注</small>
+                </div>
+              </div>
+              <header className="focushead">
+                <b>今日重点</b>
+                <button
+                  aria-label="添加今日任务"
+                  onClick={() => create("待办", { date: today })}
+                >
+                  <Plus />
+                </button>
+              </header>
+              {list(daily.slice(0, 3))}
+            </section>
+            <section className="idea">
+              <header>
+                <h2>
+                  <Lightbulb />
+                  灵感漫游
+                </h2>
+                <button
+                  aria-label="换条灵感"
+                  onClick={() => roll((i) => i + 1)}
+                >
+                  <RefreshCw size={17} />
+                </button>
+              </header>
+              {inspire ? (
+                <button className="title" onClick={() => editor(inspire)}>
+                  <b>{inspire.title}</b>
+                  <span>{inspire.note}</span>
+                  <small>{inspire.created} 收藏　→</small>
+                </button>
+              ) : (
+                primary("添加灵感", () => create("灵感"))
+              )}
+            </section>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  function body() {
+    if (page === "此刻") return home();
+    if (page === "专注" && timer && active)
+      return (
+        <section className="zen">
+          <Watch size={40} />
+          <h1>{active.title}</h1>
+          <div className="clock">{clock(secs)}</div>
+          <p>
+            {timer.start ? "专注中" : "已暂停"} · {active.dir || "未分类"}{" "}
+            {active.min ? " · 预计 " + active.min + " 分钟" : ""}
+          </p>
+          <footer>
+            <button className="primary" onClick={hold}>
+              {timer.start ? (
+                <>
+                  <Pause />
+                  暂停
+                </>
+              ) : (
+                <>
+                  <Play />
+                  继续
+                </>
+              )}
+            </button>
+            <button className="soft" onClick={end}>
+              <Square />
+              结束
+            </button>
+          </footer>
+          <p>{active.note || d.logs.find((l) => l.tid === active.id)?.next}</p>
+          <footer>
+            <button onClick={() => create("收件箱")}>
+              <Feather />
+              闪念记录
+            </button>
+            <button onClick={() => show("放弃计时")}>放弃计时</button>
+          </footer>
+        </section>
+      );
+    if (page === "统计" || page === "回顾") {
+      const recent = d.logs.filter(
+        (l) =>
+          !period ||
+          (date(l.time) >= add(today, 1 - period) && date(l.time) <= today),
+      );
+      const sums = new Map<string, number>();
+      recent.forEach((l) => sums.set(l.dir, (sums.get(l.dir) || 0) + l.sec));
+      const sum = recent.reduce((s, l) => s + l.sec, 0);
+      return (
+        <div className="stack">
+          <section>
+            <header>
+              <h2>
+                {duration(sum)} · {recent.length} 次
+              </h2>
+              <select
+                aria-label="统计范围"
+                value={period}
+                onChange={(e) => range(+e.target.value)}
+              >
+                <option value="1">今天</option>
+                <option value="7">近 7 天</option>
+                <option value="30">近 30 天</option>
+                <option value="0">全部</option>
+              </select>
+            </header>
+            {[...sums]
+              .sort((a, b) => b[1] - a[1])
+              .map(([k, n]) => (
+                <div className="row" key={k}>
+                  {k}
+                  <progress value={n} max={sum} />
+                  <small>
+                    {duration(n)} · {Math.round((n * 100) / sum)}%
+                  </small>
+                </div>
+              ))}
+          </section>
+          <section>
+            <h2>实践明细</h2>
+            {recent.length === 0 && <p>这个区间还没有记录</p>}
+            {recent.map((l) => (
+              <div className="log" key={l.id}>
+                <header>
+                  <b>{l.title}</b>
+                  <small>{duration(l.sec)}</small>
+                </header>
+                <small>
+                  {date(l.time)} · {l.dir}
+                </small>
+                {l.note && <p>{l.note}</p>}
+                {l.next && <p>下一步 · {l.next}</p>}
+              </div>
+            ))}
+          </section>
+        </div>
+      );
+    }
+    if (page === "设置")
+      return (
+        <section>
+          <div className="row">
+            深色模式
+            <button className="soft" onClick={() => patch({ dark: !d.dark })}>
+              {d.dark ? "切换浅色" : "切换深色"}
+            </button>
+          </div>
+          <div className="row">
+            本地演示数据
+            <button
+              className="soft"
+              onClick={() => {
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(
+                  new Blob([JSON.stringify(d, null, 2)], {
+                    type: "application/json",
+                  }),
+                );
+                a.download = "TimeIsle-demo-" + today + ".json";
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+              }}
+            >
+              <Download />
+              导出 JSON
+            </button>
+          </div>
+          <p>
+            内容保存在当前浏览器，切换设备或打开方式后会使用独立数据。演示导出仅供查看。
+          </p>
+          <button onClick={() => show("重置示例")}>
+            <RotateCcw />
+            恢复初始示例
+          </button>
+        </section>
+      );
+    if (page === "AI 助手")
+      return (
+        <section>
+          <h2>
+            <Sparkles />
+            今天想推进什么？
+          </h2>
+          <p>输入一个关键词查找已有内容，或把一个想法拆成任务草稿。</p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (ai.trim()) reply(ai.trim());
+            }}
+          >
+            <input
+              aria-label="输入想法"
+              value={ai}
+              placeholder="例如 桌面机器人"
+              onChange={(e) => ask(e.target.value)}
+            />
+            <button className="primary">生成建议</button>
+          </form>
+          {answer && (
+            <>
+              <h3>相关内容</h3>
+              {list(d.items.filter((i) => (i.title + i.note).includes(answer)))}
+              <h3>行动建议 · 本地模板</h3>
+              <p>先花 15 分钟列出「{answer}」的材料和已有资料。</p>
+              <button
+                className="soft"
+                onClick={() =>
+                  create("待办", {
+                    title: "整理「" + answer + "」的现有资料",
+                    min: 15,
+                  })
+                }
+              >
+                确认任务草稿
+                <ArrowRight />
+              </button>
+            </>
+          )}
+        </section>
+      );
+
+    if (page === "日历") {
+      const start = day.slice(0, 8) + "01",
+        first = add(start, -((new Date(start + "T12:00:00").getDay() + 6) % 7));
+      const stepMonth = (n: number) => {
+        const a = new Date(start + "T12:00:00");
+        a.setMonth(a.getMonth() + n);
+        pick(date(+a));
+      };
+      return (
+        <div className="stack">
+          <section>
+            <header>
+              <button title="上个月" onClick={() => stepMonth(-1)}>
+                <ChevronLeft />
+              </button>
+              <h2>{day.slice(0, 7)}</h2>
+              <button title="下个月" onClick={() => stepMonth(1)}>
+                <ChevronRight />
+              </button>
+            </header>
+            <div className="calendar">
+              {Array.from("一二三四五六日").map((w) => (
+                <small key={w}>{w}</small>
+              ))}
+              {Array.from({ length: 42 }, (_, i) => add(first, i)).map((a) => (
+                <button
+                  key={a}
+                  onClick={() => pick(a)}
+                  className={
+                    (a === day ? "selected " : "") +
+                    (a.slice(0, 7) !== day.slice(0, 7) ? "faint" : "")
+                  }
+                >
+                  {+a.slice(-2)}
+                  {tasks.some((t) => t.date === a) && <i />}
+                </button>
+              ))}
+            </div>
+          </section>
+          <section>
+            <header>
+              <b>{day}</b>
+              {primary("添加待办", () => create("待办", { date: day }))}
+            </header>
+            {list(tasks.filter((t) => t.date === day))}
+          </section>
+        </div>
+      );
+    }
+    if (page === "方向" || page === "任务池") {
+      const isPool = page === "任务池";
+      return (
+        <div className="stack">
+          <form
+            className="inline"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const name = String(
+                new FormData(e.currentTarget).get("newName"),
+              ).trim();
+              if (!name || (isPool ? d.pools : d.dirs).includes(name)) {
+                toast("请填写不重复的名称");
+                return;
+              }
+              patch(
+                isPool
+                  ? { pools: [name, ...d.pools] }
+                  : { dirs: [name, ...d.dirs] },
+              );
+              e.currentTarget.reset();
+            }}
+          >
+            <input
+              name="newName"
+              aria-label="名称"
+              placeholder={"新" + page + "名称"}
+            />
+            <button className="primary">添加</button>
+          </form>
+          {(isPool ? d.pools : d.dirs).map((s) => (
+            <section key={s}>
+              <header>
+                <h2>{s}</h2>
+                {!isPool && (
+                  <small>
+                    {duration(
+                      d.logs
+                        .filter((l) => l.dir === s)
+                        .reduce((n, l) => n + l.sec, 0),
+                    )}
+                  </small>
+                )}
+                <button
+                  title="添加任务"
+                  onClick={() =>
+                    create("待办", {
+                      pool: isPool ? s : d.pools[0],
+                      dir: isPool ? d.dirs[0] : s,
+                      min: 30,
+                    })
+                  }
+                >
+                  <Plus />
+                </button>
+              </header>
+              {list(tasks.filter((t) => (isPool ? t.pool : t.dir) === s))}
+            </section>
+          ))}
+        </div>
+      );
+    }
+    const kind = page === "今天" ? "待办" : (page as Kind);
+    const base = page === "今天" ? daily : of(kind);
+    return (
+      <div className="stack">
+        <header>
+          <div className="inline">
+            {kind === "待办" ? (
+              ["全部", "待做", "已完成"].map((s) => (
+                <button
+                  key={s}
+                  className={filter === s ? "soft" : ""}
+                  onClick={() => filterBy(s)}
+                >
+                  {s}
+                </button>
+              ))
+            ) : (
+              <b>共 {base.length} 项</b>
+            )}
+          </div>
+          {primary("新增" + (kind === "资料库" ? "资料" : kind), () =>
+            create(kind, page === "今天" ? { date: today } : {}),
+          )}
+        </header>
+        {["灵感", "资料库", "愿望", "笔记"].includes(kind) &&
+        base.length > 0 ? (
+          <div className="deck">
+            {base.map((item, i) => {
+              const Mark = icons[kind];
+              const linked = tasks.filter((t) => t.source === item.id);
+              return (
+                <section key={item.id} className={"entry tone" + (i % 3)}>
+                  <header>
+                    <i>
+                      <Mark />
+                    </i>
+                    <small>{item.created}</small>
+                  </header>
+                  <button className="title" onClick={() => editor(item)}>
+                    <b>{item.title}</b>
+                    <span>{item.note || "添加备注…"}</span>
+                  </button>
+                  <header>
+                    <small>
+                      {kind === "资料库" ? (
+                        <button onClick={() => toggleItem(item)}>
+                          {item.done ? "已读 · 标为未读" : "标为已读"}
+                        </button>
+                      ) : (
+                        linked.length + " 条关联待办"
+                      )}
+                    </small>
+                    <button onClick={() => convert(item)}>
+                      转为待办
+                      <ArrowRight />
+                    </button>
+                  </header>
+                </section>
+              );
+            })}
+          </div>
+        ) : kind === "项目" ? (
+          base.map((p) => {
+            const linked = tasks.filter((t) => t.project === p.id);
+            return (
+              <section key={p.id}>
+                <header>
+                  <h2>
+                    <FolderOpen />
+                    <button onClick={() => editor(p)}>{p.title}</button>
+                  </h2>
+                  <button
+                    aria-label="添加项目任务"
+                    onClick={() => create("待办", { project: p.id })}
+                  >
+                    <Plus />
+                  </button>
+                </header>
+                <p>{p.note}</p>
+                <progress
+                  max={linked.length || 1}
+                  value={linked.filter((t) => t.done).length}
+                />
+                {list(linked)}
+              </section>
+            );
+          })
+        ) : (
+          <section>
+            {list(
+              base.filter(
+                (t) => filter === "全部" || t.done === (filter === "已完成"),
+              ),
+            )}
+          </section>
+        )}
+        {kind === "项目" && !base.length && (
+          <section>添加一个想推进的项目。</section>
+        )}
+      </div>
+    );
+  }
+  const update = (a: Partial<Item>) => edit({ ...draft, ...a });
+  function form() {
+    const existing = byId(draft.id),
+      isTask = draft.kind === "待办";
+    return (
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!draft.title.trim()) {
+            toast("请填写内容");
+            return;
+          }
+          if (isTask && draft.pool && (!draft.dir || !draft.min)) {
+            toast("加入任务池需要方向与预计时长");
+            return;
+          }
+          const item = { ...draft, title: draft.title.trim() };
+          if (
+            !existing &&
+            draft.source &&
+            byId(draft.source)?.kind === "收件箱"
+          ) {
+            patch({
+              items: [
+                item,
+                ...d.items.map((t) =>
+                  t.id === draft.source
+                    ? {
+                        ...t,
+                        kind: /^https?:/.test(t.title)
+                          ? ("资料库" as const)
+                          : ("灵感" as const),
+                      }
+                    : t,
+                ),
+              ],
+            });
+            show("");
+            toast("已保留原文并创建" + item.kind);
+          } else save(item);
+          reset();
+        }}
+      >
+        {!existing && !draft.source && (
+          <select
+            aria-label="保存位置"
+            value={draft.kind}
+            onChange={(e) => update({ kind: e.target.value as Kind })}
+          >
+            {kinds.map((k) => (
+              <option key={k}>{k}</option>
+            ))}
+          </select>
+        )}
+        <label>
+          标题或想法
+          <input
+            data-focus
+            placeholder="写下想法或粘贴链接"
+            value={draft.title}
+            onChange={(e) => update({ title: e.target.value })}
+          />
+        </label>
+        {draft.kind === "笔记" && (
+          <button
+            type="button"
+            className="soft"
+            onClick={() => showPreview(!preview)}
+          >
+            {preview ? "返回编辑" : "预览 Markdown"}
+          </button>
+        )}
+        {draft.kind === "笔记" && preview ? (
+          <div className="md">
+            {draft.note
+              .split("\n")
+              .map((line, i) =>
+                line.startsWith("## ") ? (
+                  <h3 key={i}>{line.slice(3)}</h3>
+                ) : line.startsWith("# ") ? (
+                  <h2 key={i}>{line.slice(2)}</h2>
+                ) : (
+                  <p key={i}>{line.replace(/^- /, "• ")}</p>
+                ),
+              )}
+          </div>
+        ) : (
+          <label>
+            {draft.kind === "笔记" ? "Markdown 正文" : "备注"}
+            <textarea
+              rows={draft.kind === "笔记" ? 9 : 3}
+              placeholder="补充细节、网址或下一步…"
+              value={draft.note}
+              onChange={(e) => update({ note: e.target.value })}
+            />
+          </label>
+        )}
+        {[draft.title, draft.note].find((x) => /^https?:\/\/\S+$/.test(x)) && (
+          <a
+            target="_blank"
+            rel="noreferrer"
+            href={[draft.title, draft.note].find((x) =>
+              /^https?:\/\/\S+$/.test(x),
+            )}
+          >
+            打开原始链接 ↗
+          </a>
+        )}
+        {draft.source && (
+          <small>来源 · {byId(draft.source)?.title || "已移除"}</small>
+        )}
+        {isTask && (
+          <>
+            <div className="grid">
+              <label>
+                计划日期
+                <input
+                  type="date"
+                  value={draft.date}
+                  onChange={(e) => update({ date: e.target.value })}
+                />
+              </label>
+              <label>
+                预计分钟
+                <input
+                  type="number"
+                  min="0"
+                  max="1440"
+                  value={draft.min || ""}
+                  onChange={(e) => update({ min: Number(e.target.value) })}
+                />
+              </label>
+              <label>
+                方向
+                <select
+                  value={draft.dir}
+                  onChange={(e) => update({ dir: e.target.value })}
+                >
+                  <option value="">未分类</option>
+                  {d.dirs.map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                任务池
+                <select
+                  value={draft.pool}
+                  onChange={(e) => update({ pool: e.target.value })}
+                >
+                  <option value="">不参与抽取</option>
+                  {d.pools.map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                所属项目
+                <select
+                  value={draft.project}
+                  onChange={(e) => update({ project: e.target.value })}
+                >
+                  <option value="">独立任务</option>
+                  {of("项目").map((x) => (
+                    <option value={x.id} key={x.id}>
+                      {x.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                所需精力
+                <select
+                  value={draft.energy}
+                  onChange={(e) => update({ energy: +e.target.value })}
+                >
+                  {levels.map((l, i) => (
+                    <option key={l} value={i + 1}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label className="inline">
+              <input
+                type="checkbox"
+                checked={draft.repeat}
+                onChange={(e) => update({ repeat: e.target.checked })}
+              />
+              自由实践，结束专注后继续保留
+            </label>
+          </>
+        )}
+        {existing &&
+          !isTask &&
+          draft.kind !== "项目" &&
+          draft.kind !== "习惯" && (
+            <div className="inline">
+              <button
+                type="button"
+                className="soft"
+                onClick={() => convert(existing)}
+              >
+                转为待办
+              </button>
+              <button type="button" onClick={() => convert(existing, "项目")}>
+                建立项目
+              </button>
+              {existing.kind === "收件箱" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => save({ ...draft, kind: "灵感" })}
+                  >
+                    移入灵感
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => save({ ...draft, kind: "资料库" })}
+                  >
+                    移入资料库
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        <footer>
+          {existing && existing.id !== timer?.id && (
+            <button
+              type="button"
+              aria-label="删除"
+              onClick={() => show("删除条目")}
+            >
+              <Trash2 />
+            </button>
+          )}
+          <button type="button" onClick={close}>
+            取消
+          </button>
+          <button className="primary">保存</button>
+        </footer>
+      </form>
+    );
+  }
+  function panel() {
+    if (modal === "edit") return form();
+    if (modal === "搜索")
+      return (
+        <>
+          <input
+            data-focus
+            placeholder="搜索任务、笔记、资料…"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+          {list(
+            d.items
+              .filter((i) =>
+                (i.title + i.note + i.dir)
+                  .toLowerCase()
+                  .includes(query.toLowerCase()),
+              )
+              .slice(0, 30),
+          )}
+        </>
+      );
+    if (modal === "结束专注")
+      return (
+        <>
+          <p>
+            {active?.title} · {duration(secs)}
+          </p>
+          <label>
+            本次成果
+            <textarea
+              data-focus
+              value={note}
+              onChange={(e) => write(e.target.value)}
+            />
+          </label>
+          <label>
+            下次行动
+            <input value={next} onChange={(e) => step(e.target.value)} />
+          </label>
+          <footer>
+            <button className="soft" onClick={() => finish(false)}>
+              本次完成
+            </button>
+            <button className="primary" onClick={() => finish(true)}>
+              下次继续
+            </button>
+          </footer>
+        </>
+      );
+    return (
+      <>
+        <p>
+          {modal === "重置示例"
+            ? "当前浏览器的原型记录和计时将被初始示例替换。"
+            : modal === "删除条目"
+              ? "移除「" +
+                draft.title +
+                "」并解除项目关联，保留已保存的时间记录。"
+              : "这段未保存的时间将被丢弃。"}
+        </p>
+        <footer>
+          <button onClick={close}>取消</button>
+          <button
+            className="primary"
+            onClick={() => {
+              if (modal === "重置示例") {
+                set(seed());
+                select("");
+                roll(0);
+                go("此刻");
+              }
+              if (modal === "删除条目")
+                patch({
+                  items: d.items
+                    .filter((t) => t.id !== draft.id)
+                    .map((t) =>
+                      t.project === draft.id ? { ...t, project: "" } : t,
+                    ),
+                });
+              if (modal === "放弃计时") {
+                patch({ timer: null });
+                go("此刻");
+              }
+              close();
+              reset();
+            }}
+          >
+            确认
+          </button>
+        </footer>
+      </>
+    );
+  }
+  const PageIcon = icons[page];
+  return (
+    <div
+      className={
+        "app " +
+        (mini ? "mini " : "") +
+        (menu ? "open " : "") +
+        (timer ? "timing" : "")
+      }
+    >
+      {menu && (
+        <button
+          aria-label="收起导航"
+          className="veil"
+          onClick={() => open(false)}
+        />
+      )}
+      <aside>
+        <button className="brand" onClick={() => go("此刻")} title="时光屿">
+          <i>
+            <Sunrise size={25} />
+          </i>
+          <b>时光屿</b>
+          <small>TimeIsle</small>
+        </button>
+        <nav>
+          {groups.map(([name, ...pages]) => (
+            <div key={name}>
+              {name && <small>{name}</small>}
+              {pages.map(nav)}
+            </div>
+          ))}
+        </nav>
+        {nav("设置")}
+      </aside>
+      <main>
+        <div className="top">
+          <button
+            className="collapse"
+            aria-label="折叠导航"
+            onClick={() => toggle(!mini)}
+          >
+            <PanelLeft />
+          </button>
+          <button className="hamb" aria-label="菜单" onClick={() => open(true)}>
+            <Menu />
+          </button>
+          <b>{page}</b>
+          <button
+            className="search"
+            aria-label="搜索"
+            onClick={() => show("搜索")}
+          >
+            <Search />
+            <span>搜索</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <button
+            title="切换主题"
+            aria-label="切换主题"
+            onClick={() => patch({ dark: !d.dark })}
+          >
+            {d.dark ? <Sun /> : <Moon />}
+          </button>
+          <button className="primary" onClick={() => create("收件箱")}>
+            <Plus />
+            <span>快速记录</span>
+          </button>
+        </div>
+        <article>
+          {page !== "此刻" && page !== "专注" && (
+            <div className="heading">
+              <h1>
+                <PageIcon />
+                {page}
+              </h1>
+              {intro[page] && <small>{intro[page]}</small>}
+            </div>
+          )}
+          {body()}
+        </article>
+      </main>
+      {timer && active && page !== "专注" && (
+        <div className="bar">
+          <button onClick={() => go("专注")}>
+            <Watch />
+            <span>{active.title}</span> {clock(secs)}
+          </button>
+          <button aria-label={timer.start ? "暂停" : "继续"} onClick={hold}>
+            {timer.start ? <Pause /> : <Play />}
+          </button>
+          <button aria-label="结束" onClick={end}>
+            <Square />
+          </button>
+        </div>
+      )}
+      <div className="bottom">
+        {nav("此刻")}
+        {nav("今天")}
+        <button
+          className="primary"
+          aria-label="快速添加"
+          onClick={() => create("收件箱")}
+        >
+          <Plus />
+        </button>
+        {nav("收件箱")}
+        <button className="nav" onClick={() => open(true)}>
+          <Menu />
+          更多
+        </button>
+      </div>
+      {modal && (
+        <Modal
+          key={modal}
+          title={
+            modal === "edit"
+              ? byId(draft.id)
+                ? "编辑" + draft.kind
+                : "快速记录"
+              : modal
+          }
+          close={close}
+        >
+          {panel()}
+          {msg && <small role="status">{msg}</small>}
+        </Modal>
+      )}
+      {((!modal && msg) || error) && (
+        <div className="toast" role="status">
+          {error ? "本地写入失败，请导出当前数据" : msg}
+        </div>
+      )}
+    </div>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

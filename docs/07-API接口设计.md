@@ -1,0 +1,50 @@
+# 07 · API接口设计
+
+[目录](../README.md) · 时光屿 TimeIsle · 需求基线 1
+
+## 协议约定
+
+以下是计划中的接口契约。所有路径以 /api/v1 为前缀，JSON 字段使用 snake_case，时间点带偏移，纯日期无时区。凭据放在 Authorization 请求头，服务端从登录身份派生 owner。列表用 limit（建议 50，最大 200）和 cursor，返回 items、next_cursor。版本冲突提供当前版本和可见的差异信息。修改带 Idempotency-Key，编辑带 If-Match 版本。相同键及内容重试返回原结果，键相同内容不同返回 409。
+
+| 方法 | 路径 | 契约 |
+|---|---|---|
+| POST | /auth/sessions、/auth/refresh | 登录或轮换会话，绑定设备 |
+| GET / DELETE | /devices、/devices/{id} | 查看活动设备或撤销 |
+| GET / POST | /items | kind、q、tag、state 筛选；保存 title、body_md、url、privacy |
+| PATCH / DELETE | /items/{id} | 修改允许字段或软删除，保留可恢复版本 |
+| POST | /items/{id}/convert | target_kind、title、project_id；返回 source 和 target，对应 INBOX-002 |
+| GET / POST | /tasks、/projects、/pools、/directions | 资源列表与创建。任务带 pool_ids、planned_day、estimated_min |
+| PATCH | /tasks/{id} | 校验项目和池归属、状态、参与抽取条件 |
+| POST | /tasks/{id}/complete、/tasks/{id}/restore | 返回状态和可能的新周期实例 |
+| POST | /sessions | task_id、started_at、zone，冲突返回 active_session_id |
+| POST | /sessions/{id}/pause、/resume、/finish、/discard | 后三项沿用相同会话前缀。计时版本控制状态机 |
+| POST / PATCH | /records、/records/{id} | 补记或修正区间，重叠先返回冲突候选 |
+| GET | /stats | from、until、zone、day_boundary、group_by；返回秒、次数、可查的 record_ids |
+| POST / GET | /sync/push、/sync/pull | 批量操作回执；按游标增量拉取 |
+| POST | /uploads、/uploads/{id}/complete | 预留上传和分片，核验大小、所有者、摘要后可引用 |
+| GET / POST | /search、/ai/drafts、/ai/drafts/{id}/confirm | 返回获准来源、变更预览、确认结果 |
+| POST | /imports/preview、/imports/{id}/apply、/exports | 预览、版本确认、异步导出 |
+| POST | /trash/{id}/restore、/shares、/tokens | 恢复、授权和签发最小权限凭据 |
+
+## 示例 · 保存一次续做
+
+```http
+POST /api/v1/sessions/{id}/finish
+Content-Type: application/json
+If-Match: "4"
+Idempotency-Key: example-piano-finish-1
+
+{"ended_at":"2026-12-18T20:23:00+08:00","result":"continue","note":"右手已顺","next_step":"第二小节左手"}
+```
+
+```json
+{"state":"saved","seconds":1080,"segments":2,"practice_count":1,"version":5,"task_state":"todo"}
+```
+
+先前区间 20:00–20:10、20:15–20:23，服务端据此计算。第二台设备用另一个键结束已完成会话，返回已有结果和冲突提示，不创建新记录。
+
+错误对象含 code、message、request_id、retryable、details。400/422 提示修正，401 暂停队列等待重新认证，403 停止对应动作，409/412 进入冲突处理，413 提示份额限制，429 按 Retry-After，网络失败与 5xx 退避重试。
+
+---
+
+下一篇 [离线同步与冲突处理](08-离线同步与冲突处理.md)

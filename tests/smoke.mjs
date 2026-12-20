@@ -1,0 +1,92 @@
+import { chromium } from "playwright-core";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { mkdirSync } from "node:fs";
+import assert from "node:assert/strict";
+mkdirSync("test-output", { recursive: true });
+const browser = await chromium.launch({
+  channel: process.env.BROWSER_CHANNEL || "chrome",
+  headless: true,
+});
+try {
+  for (const [width, height] of [
+    [1440, 960],
+    [820, 1080],
+    [390, 844],
+  ]) {
+    const p = await browser.newPage({ viewport: { width, height } });
+    const errors = [];
+    p.on("pageerror", (err) => errors.push(err.message));
+    p.setDefaultTimeout(4000);
+    await p.goto(pathToFileURL(resolve("TimeIsle.html")).href);
+    const button = (name, root = p) =>
+      root
+        .getByRole("button", { name, exact: true })
+        .filter({ visible: true })
+        .first();
+    const click = async (name, root) => button(name, root).click();
+    const nav = async (name) => {
+      if (width <= 900) await click("菜单");
+      await click(name, p.locator("aside"));
+    };
+    const dialog = p.locator("dialog");
+    await p.waitForSelector("h1");
+    await p.screenshot({ path: "test-output/" + width + ".png" });
+    await click("记下此刻的想法…");
+    await dialog.locator("input").first().fill("新的灵感");
+    await click("保存", dialog);
+    await nav("收件箱");
+    await click("新的灵感");
+    await click("转为待办", dialog);
+    await click("保存", dialog);
+    await nav("待办");
+    await p.getByText("新的灵感", { exact: true }).first().waitFor();
+    await nav("项目");
+    await click("新增项目");
+    await dialog.locator("input").first().fill("电纸书");
+    await click("保存", dialog);
+    await p.getByText("电纸书", { exact: true }).waitFor();
+    await nav("此刻");
+    await click("帮我选一件事");
+    await click("换一个");
+    await click("开始专注");
+    await p.waitForTimeout(1150);
+    await click("暂停");
+    await p.reload();
+    await click("结束");
+    await dialog.locator("textarea").fill("第一步完成");
+    await dialog.locator("input").fill("继续第二步");
+    await click("下次继续", dialog);
+    await p.getByText("继续第二步", { exact: true }).waitFor();
+    await nav("统计");
+    await p.getByText("第一步完成", { exact: true }).waitFor();
+    await click("切换主题");
+    for (const name of [
+      "今天",
+      "日历",
+      "习惯",
+      "资料库",
+      "任务池",
+      "方向",
+      "灵感",
+      "笔记",
+      "愿望",
+      "回顾",
+      "AI 助手",
+      "设置",
+      "此刻",
+    ]) {
+      await nav(name);
+      assert.ok(
+        await p.evaluate(() => document.body.scrollWidth <= innerWidth),
+        name + " overflow",
+      );
+    }
+    await p.screenshot({ path: "test-output/dark-" + width + ".png" });
+    assert.deepEqual(errors, []);
+    console.log(width, "passed");
+    await p.close();
+  }
+} finally {
+  await browser.close();
+}
