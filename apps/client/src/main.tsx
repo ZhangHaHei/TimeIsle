@@ -66,6 +66,8 @@ import {
   type Kind,
 } from "./model";
 import { connect, stale, type Workspace } from "./storage";
+import { useShares } from "./shares";
+import { useDesktop } from "./desktop";
 import { Island } from "./Island";
 import "./style.css";
 const icons: Record<string, LucideIcon> = {
@@ -302,6 +304,14 @@ function App({ workspace }: { workspace: Workspace }) {
     choose(t?.id || "none");
     remember(t ? [...(seen.length >= options.length ? [] : seen), t.id] : []);
   }
+  useShares(persisted, set, toast);
+  const controls = useDesktop(workspace, modal, persisted === d, (command) => {
+    if (command === "capture") create("收件箱");
+    if (command === "task") create("待办", { date: today });
+    if (command === "today") go("今天");
+    if (command === "timer") go(timer ? "专注" : "此刻");
+    if (command === "quit") toast("请先保存或关闭当前窗口，再退出");
+  });
   function reset() {
     choose("");
     remember([]);
@@ -823,6 +833,7 @@ function App({ workspace }: { workspace: Workspace }) {
     if (page === "设置")
       return (
         <section>
+          {controls.settings}
           <div className="row">
             深色模式
             <button className="soft" onClick={() => patch({ dark: !d.dark })}>
@@ -1180,6 +1191,17 @@ function App({ workspace }: { workspace: Workspace }) {
             onChange={(e) => update({ title: e.target.value })}
           />
         </label>
+        {draft.image && (
+          <img
+            src={draft.image}
+            alt="分享的图片"
+            style={{
+              maxWidth: "100%",
+              maxHeight: "40vh",
+              objectFit: "contain",
+            }}
+          />
+        )}
         {draft.kind === "笔记" && (
           <button
             type="button"
@@ -1504,6 +1526,7 @@ function App({ workspace }: { workspace: Workspace }) {
             <Menu />
           </button>
           <b>{page}</b>
+          {controls.button}
           <button
             className="search"
             aria-label="搜索"

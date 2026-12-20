@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { closeToTray } from "./desktop";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { kinds, seed, type Data } from "./model";
 
@@ -163,7 +164,8 @@ export async function connect() {
     await getCurrentWindow().onCloseRequested(async (event) => {
       try {
         await workspace.flush();
-        if (workspace.pending()) event.preventDefault();
+        if (workspace.pending() || (await closeToTray()))
+          event.preventDefault();
       } catch {
         if (!window.confirm("还有未保存的修改。确定放弃这些修改并退出吗？"))
           event.preventDefault();

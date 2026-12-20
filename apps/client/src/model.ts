@@ -23,6 +23,7 @@ export type Item = {
   energy: number;
   project: string;
   source?: string;
+  image?: string;
   checks?: string[];
   created: string;
 };

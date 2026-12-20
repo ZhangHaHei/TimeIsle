@@ -1,4 +1,5 @@
 // The dedicated build uses a hidden window and a separate application identifier.
+import { mkdir, writeFile, access } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -83,10 +84,30 @@ async function launch(test) {
     await browser?.close();
   }
 }
+const queue = resolve(
+  process.env.APPDATA,
+  "com.zhanghahei.timeisle.smoketest",
+  "incoming",
+);
+await mkdir(queue, { recursive: true });
+const shared = resolve(queue, crypto.randomUUID() + ".json");
+await writeFile(
+  shared,
+  JSON.stringify({ title: "分享 " + id, note: "https://example.org" }),
+  { flag: "wx" },
+);
 await launch(async (p, click) => {
-  await click("快速记录");
+  await p.locator("#global-key").selectOption("i");
+  await p.getByText(/已注册 · 托盘已启用/).waitFor();
+  await p.evaluate(() =>
+    window.__TAURI_INTERNALS__.invoke("plugin:event|emit", {
+      event: "desktop-action",
+      payload: ["capture", true],
+    }),
+  );
   await p.locator("dialog input").first().fill(id);
   await click("保存");
+  await p.locator('main[aria-busy="false"]').waitFor();
   await click("此刻");
   await click("帮我选一件事");
   await click("开始专注");
@@ -95,8 +116,13 @@ await launch(async (p, click) => {
   await p.getByText(/已暂停/).waitFor();
 });
 await launch(async (p, click) => {
+  assert.equal(await p.locator("#global-key").inputValue(), "i");
+  await p.locator("#global-key").selectOption("off");
+  await p.getByText(/已关闭 · 托盘已启用/).waitFor();
   await click("收件箱");
   await p.getByText(id, { exact: true }).waitFor();
+  await p.getByText("分享 " + id, { exact: true }).waitFor();
+  await assert.rejects(access(shared), { code: "ENOENT" });
   await click("结束");
   await p.locator("dialog textarea").fill(id + " 练习成果");
   await click("下次继续");
@@ -104,5 +130,5 @@ await launch(async (p, click) => {
   await p.getByText(id + " 练习成果", { exact: true }).waitFor();
 });
 console.log(
-  "WebView2 + SQLite: close, restart, capture and paused timer passed",
+  "WebView2 + SQLite: close, restart, shortcut registration, tray, capture and paused timer passed",
 );

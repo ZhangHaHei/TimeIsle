@@ -1,3 +1,6 @@
+#[cfg(desktop)]
+mod desktop;
+mod shares;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{fs, path::Path, time::Duration};
 use tauri::Manager;
@@ -66,10 +69,32 @@ fn save_workspace(app: tauri::AppHandle, expected: i64, payload: String) -> Resu
     write(&database(&app)?, expected, &payload)
 }
 
+#[tauri::command]
+async fn desktop_shortcut(app: tauri::AppHandle, key: String) -> Result<bool, String> {
+    #[cfg(desktop)]
+    {
+        desktop::register(&app, &key)
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, key);
+        Ok(false)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![load_workspace, save_workspace])
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = desktop::configure(builder);
+    builder
+        .invoke_handler(tauri::generate_handler![
+            load_workspace,
+            save_workspace,
+            desktop_shortcut,
+            shares::pending_shares,
+            shares::ack_share
+        ])
         .run(tauri::generate_context!())
         .expect("无法启动时光屿");
 }

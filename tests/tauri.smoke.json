@@ -22,7 +22,10 @@
             "core:event:allow-unlisten",
             "core:window:allow-destroy",
             "core:app:allow-identifier",
-            "core:window:allow-close"
+            "core:window:allow-close",
+            "core:window:allow-hide",
+            "core:event:allow-emit",
+            "core:window:allow-is-visible"
           ]
         }
       ]

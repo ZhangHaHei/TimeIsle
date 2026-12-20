@@ -2,6 +2,7 @@ name: Verify TimeIsle
 on:
   push:
     branches: [main]
+    paths-ignore: ["apps/server/**", "docs/**", "*.md", ".github/workflows/sync.yml", ".gitignore"]
   pull_request:
   workflow_dispatch:
 
