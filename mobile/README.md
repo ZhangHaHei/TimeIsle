@@ -4,6 +4,8 @@
 
 ## Android
 
+GitHub Actions 的 Verify mobile capture 成功后在 Artifacts 中保留 ARM64 调试 APK 七天，供验证使用。CI 调试签名可能随构建改变，不能保证覆盖升级，请使用测试设备和样例数据。
+
 安装 Android SDK、NDK、JDK 与 Rust Android 目标，并配置 ANDROID_HOME、NDK_HOME、JAVA_HOME。
 
 ```sh
@@ -25,7 +27,7 @@ ruby scripts/ios.rb
 npm run native -- ios open
 ```
 
-主程序与扩展都要选择同一开发团队，注册 com.zhanghahei.timeisle 和 com.zhanghahei.timeisle.Share，两个目标均授权 group.com.zhanghahei.timeisle。扩展读取单个分享项目，优先取图片，其次取网址或文本，不拼接多个附件。文本上限 32000 UTF-8 字节。图片转 JPEG，限制约 1600 万像素与 4 MiB，透明度和部分元数据可能丢失。CI 的 Swift 类型检查与 Objective-C 语法检查没有覆盖宿主工程生成、签名及设备权限。
+主程序与扩展都要选择同一开发团队，注册 com.zhanghahei.timeisle 和 com.zhanghahei.timeisle.Share，两个目标均授权 group.com.zhanghahei.timeisle。扩展读取单个分享项目，优先取图片，其次取网址或文本，不拼接多个附件。文本上限 32000 UTF-8 字节。图片转 JPEG，限制约 1600 万像素与 4 MiB，透明度和部分元数据可能丢失。CI 检查 Swift、Objective-C、工程生成与未签名模拟器扩展构建。完整宿主应用、签名及设备权限需要另验。
 
 ## P02 实机清单
 
