@@ -146,6 +146,7 @@ function Modal({
 }
 function App({ workspace }: { workspace: Workspace }) {
   const [d, set] = useState<Data>(workspace.initial),
+    [persisted, markSaved] = useState(workspace.initial),
     [now, tick] = useState(Date.now),
     [page, setPage] = useState("此刻"),
     [modal, show] = useState(""),
@@ -328,7 +329,10 @@ function App({ workspace }: { workspace: Workspace }) {
     let current = true;
     workspace.save(d).then(
       () => {
-        if (current) fail("");
+        if (current) {
+          markSaved(d);
+          fail("");
+        }
       },
       (reason) => {
         if (current)
@@ -1487,7 +1491,7 @@ function App({ workspace }: { workspace: Workspace }) {
         </nav>
         {nav("设置")}
       </aside>
-      <main>
+      <main aria-busy={persisted !== d}>
         <div className="top">
           <button
             className="collapse"
@@ -1580,7 +1584,7 @@ function App({ workspace }: { workspace: Workspace }) {
           {msg && <small role="status">{msg}</small>}
         </Modal>
       )}
-      {((!modal && msg) || error) && (
+      {((!modal && (msg || persisted !== d)) || error) && (
         <div className="toast" role="status">
           {error ? (
             <>
@@ -1588,6 +1592,8 @@ function App({ workspace }: { workspace: Workspace }) {
               <button onClick={() => tryAgain((n) => n + 1)}>重试</button>
               <button onClick={() => go("设置")}>前往设置</button>
             </>
+          ) : persisted !== d ? (
+            "正在保存到本机…"
           ) : (
             msg
           )}

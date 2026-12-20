@@ -52,6 +52,7 @@ try {
     await click("开始专注");
     await p.waitForTimeout(1150);
     await click("暂停");
+    await p.locator('main[aria-busy="false"]').waitFor();
     await p.reload();
     await click("结束");
     await dialog.locator("textarea").fill("第一步完成");
@@ -111,6 +112,7 @@ try {
   await other.locator('html[data-theme="dark"]').waitFor();
   await first.getByRole("button", { name: "切换主题" }).click();
   await first.locator('html[data-theme="light"]').waitFor();
+  await first.locator('main[aria-busy="false"]').waitFor();
   await first.reload();
   await first.locator('html[data-theme="light"]').waitFor();
   await other.getByRole("button", { name: "快速记录" }).click();
