@@ -6,5 +6,8 @@ dist/
 .DS_Store
 TimeIsle.html
 test-output/
+__pycache__/
+.venv/
+apps/server/*.sqlite*
 apps/client/src-tauri/target/
 apps/client/src-tauri/gen/
