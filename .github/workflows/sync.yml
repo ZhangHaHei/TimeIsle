@@ -2,7 +2,7 @@ name: Verify workspace sync
 on:
   push:
     branches: [main]
-    paths: ["apps/server/**", "apps/client/src/**", "tests/transfer*.mjs", ".github/workflows/sync.yml"]
+    paths: ["apps/server/**", "apps/client/src/**", "tests/transfer*.mjs", "tests/planning.mjs", ".github/workflows/sync.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -41,3 +41,4 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: python -B apps/server/browser_smoke.py
+      - run: node --import tsx tests/planning.mjs

@@ -54,6 +54,7 @@ npm run dev
 npm test
 npm run build
 npm run smoke
+node --import tsx tests/planning.mjs
 ```
 
 - build 先做严格类型检查，构建 apps/client/dist，再生成可独立使用的 TimeIsle.html。

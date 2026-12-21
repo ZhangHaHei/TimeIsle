@@ -4,6 +4,7 @@ import os
 import secrets
 import sqlite3
 from contextlib import closing
+from datetime import date as calendar_date, datetime as local_datetime
 from pathlib import Path
 from typing import Literal
 
@@ -53,6 +54,20 @@ class Item(Strict):
     source: str | None = None
     checks: list[str] | None = None
     demo: bool | None = None
+
+
+    @model_validator(mode="after")
+    def scheduling(self):
+        for day in (self.date, self.due):
+            if day and calendar_date.fromisoformat(day).isoformat() != day:
+                raise ValueError("invalid calendar day")
+        if self.cadence and (self.repeat or not self.date or self.kind != "待办"):
+            raise ValueError("recurrence requires a scheduled task, not free practice")
+        if self.remind:
+            value = local_datetime.strptime(self.remind, "%Y-%m-%dT%H:%M")
+            if value.isoformat(timespec="minutes") != self.remind:
+                raise ValueError("invalid reminder")
+        return self
 
 
 class Log(Strict):

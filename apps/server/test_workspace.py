@@ -80,6 +80,19 @@ class WorkspaceTest(unittest.TestCase):
             self.assertIsNone(s.call(c)[1]["data"])
             self.assertEqual(409, s.call(b, payload)[0])
 
+    def test_recurrence_does_not_corrupt_snapshot(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as server:
+            item = dict(id="task", title="练琴", kind="待办", note="", date="2026-12-28",
+                        min=15, dir="", pool="", done=False, repeat=True, energy=1,
+                        project="", created="2026-12-21", cadence="weekly", priority=2,
+                        remind="2026-12-28T08:00", steps=[dict(text="复习", done=False)])
+            data = dict(items=[item], logs=[], timer=None, pools=[], dirs=[], dark=False)
+            payload = dict(space="one", revision=0, data=data)
+            self.assertEqual(server.call(server.keys[0], payload)[0], 422)
+            item["repeat"] = False
+            self.assertEqual(server.call(server.keys[0], payload)[0], 200)
+            self.assertEqual(server.call(server.keys[1])[1]["data"], data)
+
     def test_restart_revocation_and_history_limit(self):
         import sqlite3
         from contextlib import closing
