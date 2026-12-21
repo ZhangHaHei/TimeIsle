@@ -22,6 +22,15 @@ export type Item = {
   repeat: boolean;
   energy: number;
   project: string;
+  priority?: 0 | 1 | 2;
+  due?: string;
+  cadence?: "daily" | "weekly" | "monthly";
+  series?: string;
+  monthDay?: number;
+  steps?: { text: string; done: boolean }[];
+  archived?: boolean;
+  acknowledged?: boolean;
+  remind?: string;
   source?: string;
   demo?: boolean;
   image?: string;

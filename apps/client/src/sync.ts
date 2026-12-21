@@ -100,6 +100,14 @@ export function reconcile(
     return choices[key] === "remote" ? r : l;
   }
   const fields: Record<string, string> = {
+    priority: "优先级",
+    due: "截止日期",
+    cadence: "周期",
+    series: "系列",
+    monthDay: "重复日",
+    steps: "子任务",
+    archived: "归档",
+    remind: "提醒",
     title: "标题",
     note: "内容",
     date: "日期",
@@ -165,15 +173,17 @@ export function reconcile(
           lines.push(
             (fields[key] || key) +
               " · " +
-              (key === "image"
-                ? x
-                  ? "已附图"
-                  : "无图"
-                : x === true
-                  ? "是"
-                  : x === false
-                    ? "否"
-                    : x || "（空）"),
+              (key === "steps"
+                ? JSON.stringify(x)
+                : key === "image"
+                  ? x
+                    ? "已附图"
+                    : "无图"
+                  : x === true
+                    ? "是"
+                    : x === false
+                      ? "否"
+                      : x || "（空）"),
           );
         }
         return lines.join("\n");

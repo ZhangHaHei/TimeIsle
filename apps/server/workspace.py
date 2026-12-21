@@ -21,6 +21,11 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
 
+class Step(Strict):
+    text: str = Field(min_length=1)
+    done: bool
+
+
 class Item(Strict):
     id: str = Field(min_length=1)
     kind: Literal["收件箱", "灵感", "资料库", "笔记", "待办", "项目", "愿望", "习惯"]
@@ -36,6 +41,15 @@ class Item(Strict):
     project: str
     created: str
     image: str | None = None
+    priority: int = Field(default=0, ge=0, le=2)
+    due: str = ""
+    cadence: Literal["daily", "weekly", "monthly"] | None = None
+    series: str | None = None
+    monthDay: int | None = Field(default=None, ge=1, le=31)
+    steps: list[Step] = []
+    archived: bool = False
+    acknowledged: bool = False
+    remind: str = ""
     source: str | None = None
     checks: list[str] | None = None
     demo: bool | None = None

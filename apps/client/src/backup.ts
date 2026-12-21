@@ -73,6 +73,33 @@ export function checked(value: unknown): Snapshot {
     check(
       i.title.trim() &&
         calendar(i.created) &&
+        (i.due === undefined || i.due === "" || calendar(i.due)) &&
+        (i.priority === undefined || [0, 1, 2].includes(i.priority)) &&
+        (i.acknowledged === undefined || typeof i.acknowledged === "boolean") &&
+        (i.archived === undefined || typeof i.archived === "boolean") &&
+        (i.series === undefined || typeof i.series === "string") &&
+        (i.monthDay === undefined ||
+          (Number.isInteger(i.monthDay) &&
+            i.monthDay >= 1 &&
+            i.monthDay <= 31)) &&
+        (i.remind === undefined ||
+          i.remind === "" ||
+          (typeof i.remind === "string" &&
+            calendar(i.remind.slice(0, 10)) &&
+            /^.{10}T([01]\d|2[0-3]):[0-5]\d$/.test(i.remind))) &&
+        (i.cadence === undefined ||
+          (!!i.date &&
+            !i.repeat &&
+            ["daily", "weekly", "monthly"].includes(i.cadence))) &&
+        (i.steps === undefined ||
+          (Array.isArray(i.steps) &&
+            i.steps.every(
+              (s) =>
+                s &&
+                typeof s.text === "string" &&
+                s.text.trim() &&
+                typeof s.done === "boolean",
+            ))) &&
         (!i.date || calendar(i.date)) &&
         (!i.project || projects.has(i.project)) &&
         (!i.pool || d.pools.includes(i.pool)) &&

@@ -66,6 +66,15 @@ import {
 import { connect, stale, type Workspace } from "./storage";
 import { useShares } from "./shares";
 import { useDesktop } from "./desktop";
+import { Planning, Checklist, Reminder } from "./TaskFields";
+import {
+  alerts,
+  complete,
+  onDay,
+  status,
+  cadenceLabels,
+  priorities,
+} from "./planning";
 import { Transfer } from "./Transfer";
 import { checkpoint } from "./backup";
 import { Island } from "./Island";
@@ -173,11 +182,16 @@ function App({ workspace }: { workspace: Workspace }) {
     [ai, ask] = useState(""),
     [answer, reply] = useState(""),
     [preview, showPreview] = useState(false);
+  const [batch, mark] = useState<string[]>([]),
+    [archived, archiveView] = useState(false),
+    [undo, rememberUndo] = useState<string[]>([]);
   const today = date(now),
     current = new Date(now),
     hour = current.getHours();
   const of = (kind: Kind) => d.items.filter((x) => x.kind === kind);
-  const tasks = of("待办"),
+  const tasks = of("待办").sort(
+      (a, b) => (b.priority || 0) - (a.priority || 0),
+    ),
     daily = tasks.filter((t) => t.date === today),
     done = daily.filter((t) => t.done).length;
   const timer = d.timer,
@@ -222,6 +236,8 @@ function App({ workspace }: { workspace: Workspace }) {
     search("");
   }
   function go(name: string) {
+    mark([]);
+    archiveView(false);
     setPage(name);
     open(false);
     close();
@@ -289,11 +305,14 @@ function App({ workspace }: { workspace: Workspace }) {
     patch({
       timer: null,
       logs: [entry, ...d.logs],
-      items: tasks.includes(active)
-        ? d.items.map((t) =>
-            t.id === active.id ? { ...t, done: !more && !t.repeat } : t,
-          )
-        : d.items,
+      items:
+        !more && active.cadence
+          ? complete(d.items, active, today)
+          : tasks.includes(active)
+            ? d.items.map((t) =>
+                t.id === active.id ? { ...t, done: !more && !t.repeat } : t,
+              )
+            : d.items,
     });
     choose("");
     go("此刻");
@@ -329,6 +348,12 @@ function App({ workspace }: { workspace: Workspace }) {
           ? list.filter((x) => x !== today)
           : [...list, today],
       });
+      return;
+    }
+    if (t.kind === "待办" && !t.done && t.cadence) {
+      patch({ items: complete(d.items, t, today) });
+      toast("已完成本期");
+      reset();
       return;
     }
     save({ ...t, done: !t.done });
@@ -393,7 +418,7 @@ function App({ workspace }: { workspace: Workspace }) {
         name === "今天"
           ? daily.length - done
           : name === "收件箱"
-            ? of("收件箱").length
+            ? of("收件箱").filter((i) => !i.archived).length
             : 0;
     return (
       <button
@@ -417,6 +442,21 @@ function App({ workspace }: { workspace: Workspace }) {
         Icon = icons[t.kind];
       return (
         <div className="row" key={t.id}>
+          {page === "收件箱" && (
+            <input
+              className="batch-check"
+              aria-label={"选择 " + t.title}
+              type="checkbox"
+              checked={batch.includes(t.id)}
+              onChange={() =>
+                mark(
+                  batch.includes(t.id)
+                    ? batch.filter((x) => x !== t.id)
+                    : [...batch, t.id],
+                )
+              }
+            />
+          )}
           {checkable ? (
             <button
               aria-label={checked ? "恢复 " + t.title : "完成 " + t.title}
@@ -435,7 +475,18 @@ function App({ workspace }: { workspace: Workspace }) {
                 {[
                   t.dir,
                   t.project && byId(t.project)?.title,
-                  t.date,
+                  t.priority ? priorities[t.priority] : "",
+                  t.date && "计划 " + t.date,
+                  t.due && "截止 " + t.due,
+                  status(t, today),
+                  t.remind && "提醒 " + t.remind.replace("T", " "),
+                  t.cadence && cadenceLabels[t.cadence],
+                  t.steps?.length
+                    ? "子任务 " +
+                      t.steps.filter((s) => s.done).length +
+                      "/" +
+                      t.steps.length
+                    : "",
                   t.repeat && "自由实践",
                   t.kind === "习惯" &&
                     "累计 " + (t.checks?.length || 0) + " 天",
@@ -761,6 +812,16 @@ function App({ workspace }: { workspace: Workspace }) {
               结束
             </button>
           </footer>
+          <Checklist
+            task={active}
+            update={(changes) =>
+              patch({
+                items: d.items.map((t) =>
+                  t.id === active.id ? { ...t, ...changes } : t,
+                ),
+              })
+            }
+          />
           <p>{active.note || d.logs.find((l) => l.tid === active.id)?.next}</p>
           <footer>
             <button onClick={() => create("收件箱")}>
@@ -938,6 +999,12 @@ function App({ workspace }: { workspace: Workspace }) {
                 >
                   {+a.slice(-2)}
                   {tasks.some((t) => t.date === a) && <i />}
+                  {tasks.some((t) => !t.done && t.due === a) && (
+                    <i className="due-dot" />
+                  )}
+                  {tasks.some((t) => !t.done && t.remind?.startsWith(a)) && (
+                    <i className="remind-dot" />
+                  )}
                 </button>
               ))}
             </div>
@@ -947,7 +1014,8 @@ function App({ workspace }: { workspace: Workspace }) {
               <b>{day}</b>
               {primary("添加待办", () => create("待办", { date: day }))}
             </header>
-            {list(tasks.filter((t) => t.date === day))}
+            <small>绿点为计划 · 橙点为截止 · 蓝点为提醒</small>
+            {list(tasks.filter((t) => onDay(t, day)))}
           </section>
         </div>
       );
@@ -1015,13 +1083,34 @@ function App({ workspace }: { workspace: Workspace }) {
       );
     }
     const kind = page === "今天" ? "待办" : (page as Kind);
-    const base = page === "今天" ? daily : of(kind);
+    const base =
+      page === "今天"
+        ? daily
+        : kind === "待办"
+          ? tasks
+          : kind === "收件箱"
+            ? of(kind).filter((t) => !!t.archived === archived)
+            : of(kind);
+    function archive(ids: string[], flag: boolean) {
+      patch({
+        items: d.items.map((t) =>
+          t.kind === "收件箱" && ids.includes(t.id)
+            ? { ...t, archived: flag }
+            : t,
+        ),
+      });
+      mark([]);
+      rememberUndo(flag ? ids : []);
+    }
     return (
       <div className="stack">
         <header>
           <div className="inline">
             {kind === "待办" ? (
-              ["全部", "待做", "已完成"].map((s) => (
+              (page === "今天"
+                ? ["全部", "待做", "已完成"]
+                : ["全部", "待做", "待重排", "已逾期", "已完成"]
+              ).map((s) => (
                 <button
                   key={s}
                   className={filter === s ? "soft" : ""}
@@ -1038,6 +1127,30 @@ function App({ workspace }: { workspace: Workspace }) {
             create(kind, page === "今天" ? { date: today } : {}),
           )}
         </header>
+        {kind === "收件箱" && (
+          <div className="inline">
+            <button
+              className="soft"
+              onClick={() => {
+                archiveView(!archived);
+                mark([]);
+              }}
+            >
+              {archived ? "返回收件箱" : "已归档"}
+            </button>
+            {batch.length > 0 && (
+              <button
+                className="soft"
+                onClick={() => archive(batch, !archived)}
+              >
+                {archived ? "移回" : "归档"} {batch.length} 项
+              </button>
+            )}
+            {undo.length > 0 && (
+              <button onClick={() => archive(undo, false)}>撤销归档</button>
+            )}
+          </div>
+        )}
         {["灵感", "资料库", "愿望", "笔记"].includes(kind) &&
         base.length > 0 ? (
           <div className="deck">
@@ -1105,7 +1218,11 @@ function App({ workspace }: { workspace: Workspace }) {
           <section>
             {list(
               base.filter(
-                (t) => filter === "全部" || t.done === (filter === "已完成"),
+                (t) =>
+                  filter === "全部" ||
+                  (filter === "已逾期" || filter === "待重排"
+                    ? status(t, today) === filter
+                    : t.done === (filter === "已完成")),
               ),
             )}
           </section>
@@ -1128,11 +1245,23 @@ function App({ workspace }: { workspace: Workspace }) {
             toast("请填写内容");
             return;
           }
+          if (isTask && draft.cadence && !draft.date) {
+            toast("周期任务需要计划日期");
+            return;
+          }
           if (isTask && draft.pool && (!draft.dir || !draft.min)) {
             toast("加入任务池需要方向与预计时长");
             return;
           }
           const item = { ...draft, title: draft.title.trim() };
+          const pendingStep = String(
+            new FormData(e.currentTarget).get("newStep") || "",
+          ).trim();
+          if (isTask && pendingStep)
+            item.steps = [
+              ...(item.steps || []),
+              { text: pendingStep, done: false },
+            ];
           if (
             !existing &&
             draft.source &&
@@ -1246,7 +1375,9 @@ function App({ workspace }: { workspace: Workspace }) {
                 <input
                   type="date"
                   value={draft.date}
-                  onChange={(e) => update({ date: e.target.value })}
+                  onChange={(e) =>
+                    update({ date: e.target.value, monthDay: undefined })
+                  }
                 />
               </label>
               <label>
@@ -1311,14 +1442,7 @@ function App({ workspace }: { workspace: Workspace }) {
                 </select>
               </label>
             </div>
-            <label className="inline">
-              <input
-                type="checkbox"
-                checked={draft.repeat}
-                onChange={(e) => update({ repeat: e.target.checked })}
-              />
-              自由实践，结束专注后继续保留
-            </label>
+            <Planning task={draft} update={update} />
           </>
         )}
         {existing &&
@@ -1546,6 +1670,17 @@ function App({ workspace }: { workspace: Workspace }) {
               {intro[page] && <small>{intro[page]}</small>}
             </div>
           )}
+          <Reminder
+            items={alerts(tasks, now)}
+            edit={editor}
+            clear={(t) =>
+              patch({
+                items: d.items.map((i) =>
+                  i.id === t.id ? { ...i, acknowledged: true } : i,
+                ),
+              })
+            }
+          />
           {body()}
         </article>
       </main>

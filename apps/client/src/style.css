@@ -1148,3 +1148,67 @@ progress {
   opacity: 0.55;
   cursor: not-allowed;
 }
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--wash);
+  padding: 8px 16px;
+  border-radius: 15px;
+  margin-bottom: 14px;
+}
+.notice > svg,
+.notice small {
+  color: var(--gold);
+}
+.plan-fields {
+  margin: 12px 0;
+}
+.plan-fields input,
+.grid input,
+.grid select {
+  min-width: 0;
+  max-width: 100%;
+}
+.grid label {
+  min-width: 0;
+}
+.checklist {
+  margin: 16px 0;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg);
+  font-size: 14px;
+}
+.checklist label {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.checklist .inline input[type="checkbox"],
+.batch-check {
+  width: 18px;
+  min-height: 18px;
+  flex: 0 0 18px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.checklist > .inline {
+  margin-top: 10px;
+}
+.calendar i.due-dot {
+  margin-left: 16px;
+  background: var(--gold);
+}
+.calendar i.remind-dot {
+  margin-left: -16px;
+  background: #5598c1;
+}
+@media (max-width: 520px) {
+  .plan-fields label:last-child {
+    grid-column: 1/-1;
+  }
+  .plan-fields label:nth-last-child(2) {
+    grid-column: 1/-1;
+  }
+}
