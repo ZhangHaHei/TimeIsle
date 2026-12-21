@@ -49,11 +49,17 @@ async function launch(test) {
       await wait(150);
     }
     browser = await chromium.connectOverCDP(endpoint, { timeout: 5000 });
-    const p = browser
-      .contexts()[0]
-      .pages()
-      .find((p) => p.url().includes("tauri.localhost"));
-    assert.ok(p);
+    const pages = () => browser.contexts().flatMap((c) => c.pages());
+    const find = () => pages().find((p) => p.url().includes("tauri.localhost"));
+    for (let attempt = 0; attempt < 50 && !find(); attempt++) await wait(100);
+    const p = find();
+    assert.ok(
+      p,
+      "Expected WebView2 window, received " +
+        pages()
+          .map((p) => p.url().split("?")[0].slice(0, 80))
+          .join(","),
+    );
     p.setDefaultTimeout(5000);
     p.on("console", (m) => {
       if (m.type() === "error") console.log(m.text());
@@ -84,6 +90,13 @@ async function launch(test) {
     await browser?.close();
   }
 }
+// Throwaway profiles can contain a link to a prior loopback port.
+if (process.env.SMOKE_URL)
+  await launch(async (p, click) => {
+    await click("恢复初始示例");
+    await click("确认");
+    await p.locator('main[aria-busy="false"]').waitFor();
+  });
 const queue = resolve(
   process.env.APPDATA,
   "com.zhanghahei.timeisle.smoketest",
@@ -97,6 +110,19 @@ await writeFile(
   { flag: "wx" },
 );
 await launch(async (p, click) => {
+  if (process.env.SMOKE_URL) {
+    await p.locator(".syncbox summary").click();
+    await p.getByLabel("服务器地址").fill(process.env.SMOKE_URL);
+    await p.getByLabel("设备令牌").fill(process.env.SMOKE_KEY);
+    await click("预览同步");
+    await p.getByText("同步预览", { exact: true }).waitFor();
+    await p.getByLabel("处理方式").selectOption("merge");
+    await click("确认同步");
+    await p.getByText("同步完成，已保存到本机", { exact: true }).waitFor();
+    await click("收件箱");
+    await p.getByText("手机离线记录", { exact: true }).first().waitFor();
+    await click("设置");
+  }
   await p.locator("#global-key").selectOption("i");
   await p.getByText(/已注册 · 托盘已启用/).waitFor();
   await p.evaluate(() =>
@@ -120,6 +146,8 @@ await launch(async (p, click) => {
   await p.locator("#global-key").selectOption("off");
   await p.getByText(/已关闭 · 托盘已启用/).waitFor();
   await click("收件箱");
+  if (process.env.SMOKE_URL)
+    await p.getByText("手机离线记录", { exact: true }).first().waitFor();
   await p.getByText(id, { exact: true }).waitFor();
   await p.getByText("分享 " + id, { exact: true }).waitFor();
   await assert.rejects(access(shared), { code: "ENOENT" });

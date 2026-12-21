@@ -1,4 +1,41 @@
-# TASK-004 · 双客户端离线同步试验
+# 私人同步服务 · 手动预览版
+
+默认关闭。客户端在本机离线使用，配置后仍需点「预览同步」和「确认同步」。服务端按空间保存工作区快照。适用于个人测试，未提供公网运维、防滥用、端到端加密或自动异地备份。请在可信的个人设备上使用。拥有设备令牌就能读写对应空间。
+
+## 在本机启动
+
+从仓库根目录运行，使用 Python 3.11。先用密码管理器生成两串独立随机令牌，每串至少 32 个 ASCII 字符，不含空格。以下 PowerShell 示例从隐藏输入读取令牌，不要把实际值写入脚本、仓库或日志。
+
+~~~powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r apps/server/requirements.txt
+npm ci
+npm run build
+$env:TIMEISLE_DB = Join-Path $env:LOCALAPPDATA 'TimeIsleServer\workspace.sqlite'
+$env:TIMEISLE_SERVE_WEB = '1'
+$env:TIMEISLE_DEVICES = @{ personal = @((Read-Host '桌面令牌' -MaskInput), (Read-Host '第二设备令牌' -MaskInput)) } | ConvertTo-Json -Compress
+try {
+    .\.venv\Scripts\python.exe -m uvicorn workspace:factory --factory --app-dir apps/server --host 127.0.0.1 --port 8765
+} finally {
+    Remove-Item Env:TIMEISLE_DEVICES
+}
+~~~
+
+请用 PowerShell 7。浏览器打开 http://127.0.0.1:8765，客户端设置中填同一地址及各自的令牌。只需要 API 时可省略 npm 命令和 TIMEISLE_SERVE_WEB。单文件网页的来源可能为 null，请用服务自带网页测试同步。上面命令只监听本机，手机上的 127.0.0.1 指向手机自己。
+
+## 第二台设备
+
+在自有主机上配置同样的环境变量，使用可由设备访问的 HTTPS 根地址。以反向代理转发到回环服务，限制请求体并关闭带令牌的请求头日志。数据库和凭据只允许服务账号访问。网页可与 API 同源，跨源时 TIMEISLE_ORIGINS 用逗号列出完整来源，保留所需的 Tauri 来源。客户端拒绝非本机明文 HTTP、含口令的 URL 和重定向。
+
+TIMEISLE_DEVICES 的结构为 JSON 对象，键为稳定空间名，值为该空间各设备令牌的数组。设备撤销时移除该令牌并重启所有实例。不同空间用独立本机用户或浏览器配置，服务器撤销不会远程清除已下载的数据。服务端保留十版完整快照，不提供自助版本浏览。停服后备份数据库与配置，并分开保管。回退数据库时使用新空间或新地址，避免旧设备沿用过时基线。
+
+首次将已有内容的设备同步到空空间，再在空白设备选择「采用服务器版本」。两端有独立内容时选合并并核对变更，相同标题和不同 ID 会同时保留。预览只读取，确认才写入，令牌只留在当前设置页。跨端计时时，每次切换设备前先同步发送端，再同步接收端。未联网的两台设备独立开始计时仍可能重叠。
+
+## 复测
+
+在构建网页并安装 Python 依赖后运行 python -B apps/server/browser_smoke.py。使用临时回环端口、随机测试令牌和独立浏览器。Windows 开发机先执行 npm run smoke:windows，再设置 TEST_WINDOWS=1 可追加 WebView2 联测，仅重置隔离测试标识的样例数据。
+
+## TASK-004 · 双客户端离线同步试验
 
 独立测试样本。测试在本机随机回环端口启动单空间 FastAPI，建两份设备 SQLite 和一份服务端 SQLite，结束后释放临时目录。只使用生成的练习文本，不读应用数据库，不向外部地址发送记录。没有身份认证、鉴权、加密传输、限流或生产部署入口，请勿接入个人数据或暴露到局域网。
 

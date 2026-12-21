@@ -1068,3 +1068,83 @@ progress {
 .md p {
   margin: 4px 0;
 }
+.transfer {
+  margin: 22px 0 10px;
+  padding: 20px 0;
+  border-block: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.transfer h2,
+.transfer .actions,
+.transfer .balance,
+.transfer .rollback,
+.transfer .syncbox > summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.transfer .actions {
+  margin: 12px 0;
+}
+.transfer .rollback {
+  font-size: 13px;
+  color: var(--accent);
+  padding-left: 0;
+}
+.transfer .balance {
+  justify-content: space-between;
+  margin: 10px 0;
+  font-size: 14px;
+}
+.transfer .review,
+.transfer .feedback {
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--soft);
+  margin-top: 16px;
+}
+.transfer .feedback {
+  color: var(--ink);
+}
+.transfer .decision {
+  padding: 12px;
+  background: var(--paper);
+  border-radius: 12px;
+  margin: 12px 0;
+}
+.transfer input[type="radio"] {
+  width: auto;
+  min-height: 0;
+  margin: 0 8px 0 0;
+}
+.transfer pre {
+  white-space: pre-wrap;
+  max-height: 140px;
+  overflow: auto;
+  font: inherit;
+  color: var(--ink);
+}
+.transfer summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent);
+  padding: 8px 0;
+}
+.transfer .syncbox > summary:after {
+  content: "＋";
+  margin-left: auto;
+}
+.transfer .syncbox[open] > summary:after {
+  content: "−";
+}
+.transfer .syncbox {
+  margin-top: 12px;
+}
+.transfer input[hidden] {
+  display: none;
+}
+.transfer button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

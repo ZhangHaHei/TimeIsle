@@ -1,0 +1,105 @@
+"""Run the workspace API against real HTTP and temporary account databases."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import secrets
+import socket
+import tempfile
+from threading import Thread
+from time import monotonic, sleep
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, ProxyHandler, build_opener
+
+import uvicorn
+
+from workspace import create_app
+
+
+class Server:
+    def __init__(self, folder):
+        self.keys = [secrets.token_urlsafe(32) for _ in range(3)]
+        self.path = Path(folder) / "workspace.db"
+        self.api = create_app(
+            self.path,
+            {"one": self.keys[:2], "two": self.keys[2:]},
+            ["http://tauri.localhost", "https://tauri.localhost"],
+        )
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.url = "http://127.0.0.1:" + str(self.sock.getsockname()[1])
+
+    def __enter__(self):
+        self.server = uvicorn.Server(
+            uvicorn.Config(self.api, log_level="error", lifespan="off", ws="none", loop="asyncio")
+        )
+        self.thread = Thread(target=self.server.run, kwargs={"sockets": [self.sock]}, daemon=True)
+        self.thread.start()
+        deadline = monotonic() + 5
+        while not self.server.started:
+            if monotonic() > deadline:
+                raise RuntimeError("Server failed to start")
+            sleep(0.01)
+        return self
+
+    def __exit__(self, *args):
+        self.server.should_exit = True
+        self.thread.join(timeout=5)
+        self.sock.close()
+
+    def call(self, key, write=None):
+        req = Request(
+            self.url + "/api/v1/workspace",
+            headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+            method="PUT" if write else "GET",
+            data=json.dumps(write).encode() if write else None,
+        )
+        try:
+            with build_opener(ProxyHandler({})).open(req, timeout=4) as r:
+                return r.status, json.load(r)
+        except HTTPError as error:
+            return error.code, json.load(error)
+
+
+class WorkspaceTest(unittest.TestCase):
+    def test_compare_and_swap_and_isolation(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as s:
+            a, b, c = s.keys
+            self.assertEqual(401, s.call("revoked")[0])
+            data = dict(items=[], logs=[], timer=None, pools=[], dirs=[], dark=False)
+            payload = dict(space="one", revision=0, data=data)
+            self.assertEqual(409, s.call(c, payload)[0])
+            self.assertEqual(422, s.call(a, {**payload, "data": {**data, "local": {}}})[0])
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                outcomes = list(pool.map(lambda k: s.call(k, payload)[0], [a, b]))
+            self.assertEqual(sorted(outcomes), [200, 409])
+            saved = s.call(b)[1]
+            self.assertEqual(saved["revision"], 1)
+            self.assertEqual(s.call(a, saved)[1], saved)
+            self.assertIsNone(s.call(c)[1]["data"])
+            self.assertEqual(409, s.call(b, payload)[0])
+
+    def test_restart_revocation_and_history_limit(self):
+        import sqlite3
+        from contextlib import closing
+
+        with tempfile.TemporaryDirectory() as root:
+            with Server(root) as server:
+                device, other, _ = server.keys
+                for i in range(12):
+                    data = dict(items=[], logs=[], timer=None, pools=[], dirs=[str(i)], dark=False)
+                    self.assertEqual(
+                        server.call(device, dict(space="one", revision=i, data=data))[0], 200
+                    )
+            with closing(sqlite3.connect(server.path)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM versions").fetchone()[0], 10)
+            restarted = Server(root)
+            restarted.api = create_app(server.path, {"one": [other]}, [])
+            with restarted:
+                self.assertEqual(restarted.call(device)[0], 401)
+                self.assertEqual(restarted.call(other)[1]["revision"], 12)
+
+    def test_configuration(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaises(ValueError):
+                create_app(Path(root) / "unused", {"space": ["too-short"]}, [])

@@ -1,0 +1,300 @@
+import {
+  date,
+  make,
+  pause,
+  type Data,
+  type Snapshot,
+  type SyncPoint,
+} from "./model";
+import { decode } from "./validate";
+
+export const LIMIT = 32 * 1024 * 1024;
+export function snapshot({
+  items,
+  logs,
+  pools,
+  dirs,
+  dark,
+  timer,
+}: Snapshot): Snapshot {
+  return { items, logs, pools, dirs, dark, timer };
+}
+export function paused(d: Snapshot, now = Date.now()): Snapshot {
+  return { ...snapshot(d), timer: d.timer ? pause(d.timer, now) : null };
+}
+export function checkpoint(
+  current: Data,
+  result: Snapshot,
+  sync?: SyncPoint,
+): Data {
+  return {
+    ...snapshot(result),
+    local: { recovery: paused(current), savedAt: Date.now(), sync },
+  };
+}
+
+function check(ok: unknown, reason: string): asserts ok {
+  if (!ok) throw Error(reason);
+}
+function unique(ids: string[], name: string) {
+  check(
+    ids.every((x) => typeof x === "string" && x.trim()) &&
+      new Set(ids).size === ids.length,
+    name + "重复或为空",
+  );
+}
+function calendar(day: string) {
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+    date(+new Date(day + "T12:00:00")) === day
+  );
+}
+
+export function checked(value: unknown): Snapshot {
+  const d = decode(JSON.stringify(value));
+  check(
+    !Object.keys(d).some((k) => !Object.hasOwn(snapshot(d), k)),
+    "不支持的快照字段",
+  );
+  unique(
+    d.items.map((i) => i.id),
+    "条目编号",
+  );
+  unique(
+    d.logs.map((l) => l.id),
+    "记录编号",
+  );
+  unique(d.pools, "任务池");
+  unique(d.dirs, "方向");
+  const projects = new Set(
+    d.items.filter((x) => x.kind === "项目").map((x) => x.id),
+  );
+  for (const i of d.items) {
+    check(
+      i.title.trim() &&
+        calendar(i.created) &&
+        (!i.date || calendar(i.date)) &&
+        (!i.project || projects.has(i.project)) &&
+        (!i.pool || d.pools.includes(i.pool)) &&
+        (i.source === undefined || typeof i.source === "string") &&
+        (i.checks === undefined ||
+          (Array.isArray(i.checks) && i.checks.every(calendar))),
+      "条目字段或关联无效 · " + i.title,
+    );
+    if (i.image !== undefined)
+      check(
+        typeof i.image === "string" &&
+          /^data:image\/(jpeg|png|webp);base64,[a-zA-Z0-9+/]+={0,2}$/.test(
+            i.image,
+          ),
+        "图片数据无效",
+      );
+  }
+  for (const l of d.logs)
+    check(
+      typeof l.more === "boolean" &&
+        Number.isSafeInteger(l.sec) &&
+        Number.isFinite(+new Date(l.time)),
+      "时间记录无效 · " + l.title,
+    );
+  if (d.timer)
+    check(
+      [d.timer.begin, d.timer.start, d.timer.ms].every(Number.isSafeInteger) &&
+        Number.isFinite(+new Date(d.timer.begin)),
+      "计时数据无效",
+    );
+  return snapshot(d);
+}
+
+async function digest(data: Snapshot) {
+  const bytes = new TextEncoder().encode(JSON.stringify(data));
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), (x) =>
+    x.toString(16).padStart(2, "0"),
+  ).join("");
+}
+export async function backup(d: Data) {
+  const data = paused(d);
+  const raw = JSON.stringify({
+    format: "TimeIsle",
+    version: 1,
+    createdAt: new Date().toISOString(),
+    data,
+    sha256: await digest(data),
+  });
+  check(new Blob([raw]).size <= LIMIT, "备份超过 32 MiB，暂不支持导出");
+  return raw;
+}
+
+type LegacyTask = {
+  id: string;
+  name: string;
+  c: number;
+  min: number;
+  pool: string;
+  repeat?: boolean;
+  done?: boolean;
+  hint?: string;
+  demo?: boolean;
+};
+type LegacyLog = {
+  id: string;
+  name: string;
+  c: number;
+  date: string;
+  time: string;
+  tid?: string;
+  sec: number;
+  note?: string;
+  more?: boolean;
+  demo?: boolean;
+};
+interface Legacy {
+  tasks: LegacyTask[];
+  logs: LegacyLog[];
+  pools: { id: string; name: string }[];
+  extra: string[];
+  goals: Record<string, { goal: string; min: number }>;
+  timer: (LegacyLog & { ms: number; start: number; min: number }) | null;
+}
+function migrate(d: Legacy) {
+  const dirs = [
+    "Godot",
+    "剪视频",
+    "木工雕刻",
+    "钢琴",
+    "硬件",
+    "PCB",
+    "理财量化",
+    "读书",
+    "健身",
+    "做饭",
+    "考证",
+    ...d.extra,
+  ];
+  const direction = (c: number) => {
+    check(Number.isInteger(c) && dirs[c], "旧版方向索引无效");
+    return dirs[c];
+  };
+  const pools = new Map(d.pools.map((p) => [p.id, p.name]));
+  unique(
+    d.pools.map((p) => p.id),
+    "旧版任务池编号",
+  );
+  unique(
+    d.tasks.map((t) => t.id),
+    "旧版任务编号",
+  );
+  unique(
+    d.logs.map((l) => l.id),
+    "旧版记录编号",
+  );
+  const label = (v: string) => {
+    check(typeof v === "string" && v.trim(), "旧版名称为空");
+    return v;
+  };
+  const stamp = (l: LegacyLog) => {
+    check(
+      calendar(l.date) && /^([01]\d|2[0-3]):[0-5]\d$/.test(l.time),
+      "旧版日期或时间无效",
+    );
+    return +new Date(l.date + "T" + l.time + ":00");
+  };
+  const items = d.tasks.map((t) => {
+    check(Number.isFinite(t.min) && t.min > 0, "旧版预计时长无效");
+    check(!t.pool || pools.has(t.pool), "旧版任务引用了未知任务池");
+    return make("待办", label(t.name), {
+      id: "v2-task-" + t.id,
+      dir: direction(t.c),
+      min: t.min,
+      pool: pools.get(t.pool) || "",
+      repeat: t.repeat ?? false,
+      done: t.done ?? false,
+      note: t.hint ?? "",
+      demo: t.demo,
+    });
+  });
+  check(
+    d.goals && typeof d.goals === "object" && !Array.isArray(d.goals),
+    "旧版目标无效",
+  );
+  for (const [key, g] of Object.entries(d.goals)) {
+    const dir = direction(Number(key));
+    check(
+      Number.isFinite(g.min) && g.min >= 0 && typeof g.goal === "string",
+      "旧版目标无效",
+    );
+    items.push(
+      make("笔记", dir + " · 旧版阶段目标", {
+        id: "v2-goal-" + key,
+        dir,
+        note: g.goal + "\n月度目标 " + g.min + " 分钟",
+      }),
+    );
+  }
+  const logs = d.logs.map((l) => ({
+    id: "v2-log-" + l.id,
+    tid: l.tid ? "v2-task-" + l.tid : "",
+    title: label(l.name),
+    time: stamp(l),
+    dir: direction(l.c),
+    sec: l.sec,
+    note: l.note ?? "",
+    next: "",
+    more: l.more ?? false,
+    demo: l.demo,
+  }));
+  const t = d.timer;
+  let timer = null;
+  if (t) {
+    check(Number.isFinite(t.start) && t.start >= 0, "旧版计时无效");
+    const id = t.tid ? "v2-task-" + t.tid : "v2-active";
+    if (!items.some((i) => i.id === id))
+      items.push(
+        make("待办", label(t.name), { id, dir: direction(t.c), min: t.min }),
+      );
+    timer = { id, begin: stamp(t), ms: t.ms, start: 0 };
+  }
+  return checked({
+    items,
+    logs,
+    timer,
+    dark: false,
+    dirs,
+    pools: [...pools.values()],
+  });
+}
+export async function parseBackup(text: string) {
+  let obj;
+  try {
+    obj = JSON.parse(text);
+  } catch {
+    throw Error("无法读取 JSON，请检查文件是否完整");
+  }
+  if (obj?.format === "TimeIsle") {
+    check(obj.version === 1, "暂不支持该备份版本");
+    check(
+      obj.sha256 === (await digest(obj.data)),
+      "备份校验失败，请选择完整文件",
+    );
+    const data = checked(obj.data);
+    check(!data.timer?.start, "备份中的计时必须已暂停");
+    return { data, source: "TimeIsle · 已校验" };
+  }
+  if (Array.isArray(obj?.tasks)) {
+    try {
+      return {
+        data: migrate(obj),
+        source: "课余时光 V2 · 按本机时区迁入，目标转为笔记",
+      };
+    } catch (e) {
+      if (e instanceof TypeError) throw Error("旧版文件结构不完整");
+      throw e;
+    }
+  }
+  const data = checked(obj);
+  return {
+    data: { ...data, timer: data.timer ? { ...data.timer, start: 0 } : null },
+    source: "TimeIsle 旧快照 · 无校验码",
+  };
+}

@@ -1,0 +1,166 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { seed, make } from "../apps/client/src/model.ts";
+import {
+  parseBackup,
+  backup,
+  checkpoint,
+  checked,
+  paused,
+} from "../apps/client/src/backup.ts";
+import { anchor, reconcile, endpointOf } from "../apps/client/src/sync.ts";
+
+test("备份校验、暂停与恢复点隔离", async () => {
+  const d = seed();
+  d.timer = { id: d.items[0].id, begin: 100, start: 200, ms: 300 };
+  assert.equal(paused(d, 1200).timer.ms, 1300);
+  const next = checkpoint(d, d, {
+    endpoint: "https://private.example",
+    space: "test",
+    revision: 1,
+    base: d,
+  });
+  const raw = await backup(next);
+  assert.ok(!raw.includes("private.example") && !raw.includes("recovery"));
+  const copy = (await parseBackup(raw)).data;
+  assert.equal(copy.timer.start, 0);
+  assert.equal(d.timer.start, 200);
+  await assert.rejects(parseBackup(raw.replace("钢琴", "管弦")), /校验失败/);
+  await assert.rejects(parseBackup("{"));
+  await assert.rejects(
+    parseBackup(JSON.stringify({ ...d, logs: [d.logs[0], d.logs[0]] })),
+    /重复/,
+  );
+  await assert.rejects(
+    parseBackup(JSON.stringify({ ...d, timer: { ...d.timer, id: "missing" } })),
+  );
+  assert.throws(() => checked({ ...d, local: {} }));
+  assert.equal(checkpoint(next, seed()).local.recovery.local, undefined);
+});
+
+test("D02 旧版 V2 两次导入与非法日期", async () => {
+  const old = {
+    extra: [],
+    pools: [{ id: "p", name: "下班放松" }],
+    tasks: [
+      { id: "a", name: "慢练两小节", c: 3, min: 20, pool: "p", repeat: true },
+    ],
+    logs: [
+      {
+        id: "l",
+        tid: "a",
+        name: "慢练两小节",
+        c: 3,
+        date: "2026-12-18",
+        time: "20:00",
+        sec: 1080,
+        more: true,
+        note: "右手已顺",
+      },
+    ],
+    timer: null,
+    goals: { 3: { goal: "双手合练", min: 120 } },
+  };
+  const load = async () => (await parseBackup(JSON.stringify(old))).data;
+  const d = await load();
+  const { data, conflicts } = reconcile(d, await load());
+  assert.equal(conflicts.length, 0);
+  assert.equal(data.items.length, 2);
+  assert.equal(data.logs.length, 1);
+  assert.equal(data.logs[0].sec, 1080);
+  assert.equal(data.logs[0].tid, data.items[0].id);
+  assert.equal(data.logs[0].dir, "钢琴");
+  assert.match(data.items[1].note, /120/);
+  old.logs[0].date = "2026-02-29";
+  await assert.rejects(load(), /日期/);
+});
+
+test("D03 千篇笔记、五百图片和三千实践往返", async () => {
+  const d = seed();
+  const items = Array.from({ length: 1000 }, (_, i) =>
+    make("笔记", "笔记" + i, {
+      image: i < 500 ? "data:image/png;base64,AAAA" : undefined,
+    }),
+  );
+  const logs = Array.from({ length: 3000 }, (_, i) => ({
+    ...d.logs[0],
+    id: "l" + i,
+  }));
+  const source = { ...d, items: [...d.items, ...items], logs };
+  assert.deepEqual(
+    (await parseBackup(await backup(source))).data,
+    JSON.parse(JSON.stringify(source)),
+  );
+});
+
+test("S01 S02 多设备新增、同时修改与删除", () => {
+  const base = seed(),
+    id = base.items[0].id;
+  const a = {
+    ...base,
+    items: [...base.items.slice(1), make("笔记", "本机新增")],
+  };
+  const b = {
+    ...base,
+    items: [
+      { ...base.items[0], title: "另一端修改" },
+      ...base.items.slice(1),
+      make("笔记", "远端新增"),
+    ],
+  };
+  const { data, conflicts } = reconcile(a, b, base, {
+    ["items/" + id]: "remote",
+  });
+  assert.equal(conflicts.length, 1);
+  assert.equal(data.items.length, base.items.length + 2);
+  assert.ok(data.items.find((x) => x.title === "另一端修改"));
+  assert.equal(
+    reconcile(a, base, base).data.items.some((i) => i.id === id),
+    false,
+  );
+  assert.equal(
+    reconcile(base, a, base).data.items.some((i) => i.id === id),
+    false,
+  );
+});
+
+test("S03 同一会话重复结束只保留一条记录", () => {
+  const d = seed();
+  const timer = { id: d.items[0].id, begin: 123, start: 0, ms: 3000000 };
+  const record = {
+    ...d.logs[0],
+    time: 123,
+    sec: 3000,
+    id: "session-123-" + timer.id,
+  };
+  const a = { ...d, logs: [record] },
+    b = { ...d, logs: [{ ...record, note: "手机结束" }] };
+  const { data, conflicts } = reconcile(a, b, { ...d, logs: [], timer });
+  assert.equal(conflicts.length, 1);
+  assert.equal(data.logs.length, 1);
+  assert.equal(data.logs[0].sec, 3000);
+  assert.equal(data.timer, null);
+});
+
+test("不同账号、服务器和回退版本不能共用同步基线", () => {
+  const d = seed(),
+    endpoint = endpointOf("https://sync.example/"),
+    head = { space: "A", revision: 5, data: d };
+  const saved = checkpoint(d, d, {
+    endpoint,
+    space: "A",
+    revision: 4,
+    base: d,
+  });
+  assert.ok(anchor(saved, endpoint, head));
+  assert.ok(!anchor(saved, endpoint, { ...head, space: "B" }));
+  assert.ok(!anchor(saved, "https://other.example", head));
+  assert.ok(!anchor(saved, endpoint, { ...head, revision: 3 }));
+  for (const url of [
+    "http://192.168.0.1",
+    "https://example.org/path",
+    "https://x:y@host",
+    "file:///tmp/a",
+  ])
+    assert.throws(() => endpointOf(url));
+});

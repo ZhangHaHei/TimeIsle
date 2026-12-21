@@ -1,0 +1,230 @@
+import { checked, LIMIT, snapshot } from "./backup";
+import type { Data, Snapshot, SyncPoint } from "./model";
+
+export function endpointOf(input: string) {
+  let u: URL;
+  try {
+    u = new URL(input.trim());
+  } catch {
+    throw Error("请填写完整服务器地址");
+  }
+  if (
+    u.username ||
+    u.password ||
+    u.search ||
+    u.hash ||
+    u.pathname !== "/" ||
+    !(
+      u.protocol === "https:" ||
+      (u.protocol === "http:" &&
+        ["localhost", "127.0.0.1"].includes(u.hostname))
+    )
+  )
+    throw Error("仅接受 HTTPS 根地址，本机调试可用 http://127.0.0.1:端口");
+  return u.origin;
+}
+export type Head = { space: string; revision: number; data: Snapshot | null };
+export async function exchange(
+  endpoint: string,
+  token: string,
+  write?: { space: string; revision: number; data: Snapshot },
+): Promise<Head> {
+  if (!token.trim()) throw Error("请输入设备令牌");
+  const body = write
+    ? JSON.stringify({ ...write, data: snapshot(write.data) })
+    : undefined;
+  if (body && new Blob([body]).size > LIMIT)
+    throw Error("工作区超过 32 MiB，无法同步");
+  const response = await fetch(endpointOf(endpoint) + "/api/v1/workspace", {
+    method: write ? "PUT" : "GET",
+    headers: {
+      Authorization: "Bearer " + token.trim(),
+      "Content-Type": "application/json",
+    },
+    body,
+    credentials: "omit",
+    cache: "no-store",
+    redirect: "error",
+    referrerPolicy: "no-referrer",
+    signal: AbortSignal.timeout(20000),
+  });
+  if (response.status === 401) throw Error("设备令牌无效或已撤销");
+  if (response.status === 409) throw Error("远端已变化，请重新预览后再同步");
+  if (!response.ok) throw Error("同步服务返回错误 " + response.status);
+  const result = await response.json();
+  if (
+    typeof result.space !== "string" ||
+    !result.space ||
+    !Number.isSafeInteger(result.revision) ||
+    result.revision < 0 ||
+    (result.data === null) !== (result.revision === 0)
+  )
+    throw Error("服务器返回的工作区格式无效");
+  const data = result.data === null ? null : checked(result.data);
+  if (write && (result.space !== write.space || !same(data, write.data)))
+    throw Error("服务器回执与提交内容不一致，请重新预览");
+  return { space: result.space, revision: result.revision, data };
+}
+
+function canonical(v: unknown) {
+  return JSON.stringify(v, (_, x) =>
+    x && typeof x === "object" && !Array.isArray(x)
+      ? Object.fromEntries(
+          Object.keys(x)
+            .sort()
+            .map((k) => [k, x[k]]),
+        )
+      : x,
+  );
+}
+export const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+type Choice = "local" | "remote";
+export type Conflict = { key: string; local: string; remote: string };
+export function reconcile(
+  local: Snapshot,
+  remote: Snapshot,
+  base?: Snapshot,
+  choices: Record<string, Choice> = {},
+) {
+  const conflicts: Conflict[] = [];
+  function resolve<T>(
+    key: string,
+    l: T,
+    r: T,
+    b: T,
+    describe: (x: T) => string,
+  ): T {
+    if (same(l, r) || same(r, b)) return l;
+    if (same(l, b)) return r;
+    conflicts.push({ key, local: describe(l), remote: describe(r) });
+    return choices[key] === "remote" ? r : l;
+  }
+  const fields: Record<string, string> = {
+    title: "标题",
+    note: "内容",
+    date: "日期",
+    min: "预计分钟",
+    dir: "方向",
+    pool: "任务池",
+    done: "完成",
+    repeat: "重复",
+    energy: "精力",
+    checks: "打卡",
+    project: "项目",
+    kind: "类型",
+    image: "图片",
+    source: "来源",
+    sec: "投入秒数",
+    next: "下一步",
+    more: "待续",
+    time: "时间",
+    tid: "关联任务",
+    created: "创建日期",
+    demo: "示例",
+  };
+  function rows<T extends { id: string; title: string; note: string }>(
+    kind: "items" | "logs",
+    left: T[],
+    right: T[],
+    before: T[] = [],
+  ) {
+    const index = (a: T[]) => new Map(a.map((t) => [t.id, t]));
+    const [l, r, b] = [index(left), index(right), index(before)];
+    const result: T[] = [];
+    const order = [...l.keys()]
+      .filter((id) => !r.has(id))
+      .concat([...r.keys()]);
+    for (const id of order) {
+      const a = l.get(id),
+        z = r.get(id),
+        old = b.get(id);
+      const changed = new Set(
+        [...Object.keys(a ?? {}), ...Object.keys(z ?? {})].filter(
+          (k) => k !== "id" && !same(a?.[k as keyof T], z?.[k as keyof T]),
+        ),
+      );
+      if (a && z && old && kind === "items") {
+        const merged = { ...a };
+        let overlap = false;
+        for (const key of changed) {
+          const field = key as keyof T;
+          if (same(a[field], old[field])) merged[field] = z[field];
+          else if (!same(z[field], old[field])) overlap = true;
+        }
+        if (!overlap) {
+          result.push(merged);
+          continue;
+        }
+      }
+      const row = resolve(kind + "/" + id, a, z, old, (v) => {
+        if (!v) return "已删除";
+        const lines = [v.title];
+        for (const key of changed) {
+          if (key === "title") continue;
+          const x = v[key as keyof T];
+          lines.push(
+            (fields[key] || key) +
+              " · " +
+              (key === "image"
+                ? x
+                  ? "已附图"
+                  : "无图"
+                : x === true
+                  ? "是"
+                  : x === false
+                    ? "否"
+                    : x || "（空）"),
+          );
+        }
+        return lines.join("\n");
+      });
+      if (row) result.push(row);
+    }
+    return result;
+  }
+  const items = rows("items", local.items, remote.items, base?.items);
+  const logs = rows("logs", local.logs, remote.logs, base?.logs).sort(
+    (a, b) => b.time - a.time,
+  );
+  const timer = resolve(
+    "timer",
+    local.timer,
+    remote.timer,
+    base?.timer ?? null,
+    (t) =>
+      t
+        ? (items.find((i) => i.id === t.id)?.title ?? "计时") +
+          " · " +
+          new Date(t.begin).toLocaleString() +
+          (t.start ? " 计时中" : " 已暂停") +
+          " · 累计 " +
+          Math.floor(t.ms / 1000) +
+          " 秒"
+        : "无计时",
+  );
+  // An ended session cannot be resurrected from a stale client.
+  const ended =
+    timer && logs.some((l) => l.tid === timer.id && l.time === timer.begin);
+  const data: Snapshot = {
+    items,
+    logs,
+    timer: ended ? null : timer,
+    dark: local.dark,
+    dirs: [...new Set([...remote.dirs, ...local.dirs])],
+    pools: [...new Set([...remote.pools, ...local.pools])],
+  };
+  return { data, conflicts };
+}
+export function anchor(
+  d: Data,
+  endpoint: string,
+  head: Head,
+): SyncPoint | undefined {
+  const s = d.local?.sync;
+  return s &&
+    s.endpoint === endpoint &&
+    s.space === head.space &&
+    s.revision <= head.revision
+    ? s
+    : undefined;
+}

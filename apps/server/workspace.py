@@ -1,0 +1,191 @@
+"""Opt-in private workspace transport. No public registration or default accounts."""
+import json
+import os
+import secrets
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from typing import Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from starlette.concurrency import run_in_threadpool
+
+LIMIT = 32 * 1024 * 1024
+bearer = HTTPBearer(auto_error=False)
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+class Item(Strict):
+    id: str = Field(min_length=1)
+    kind: Literal["收件箱", "灵感", "资料库", "笔记", "待办", "项目", "愿望", "习惯"]
+    title: str = Field(min_length=1)
+    note: str
+    date: str
+    min: float = Field(ge=0)
+    dir: str
+    pool: str
+    done: bool
+    repeat: bool
+    energy: float = Field(ge=0)
+    project: str
+    created: str
+    image: str | None = None
+    source: str | None = None
+    checks: list[str] | None = None
+    demo: bool | None = None
+
+
+class Log(Strict):
+    id: str = Field(min_length=1)
+    tid: str
+    title: str
+    dir: str
+    time: int = Field(ge=0)
+    sec: int = Field(ge=0)
+    note: str
+    next: str
+    more: bool
+    demo: bool | None = None
+
+
+class Timer(Strict):
+    id: str
+    begin: int = Field(ge=0)
+    start: int = Field(ge=0)
+    ms: int = Field(ge=0)
+
+
+class Snapshot(Strict):
+    items: list[Item]
+    logs: list[Log]
+    timer: Timer | None
+    dark: bool
+    pools: list[str]
+    dirs: list[str]
+
+    @model_validator(mode="after")
+    def validate_links(self):
+        for ids in ([i.id for i in self.items], [l.id for l in self.logs], self.pools, self.dirs):
+            if len(set(ids)) != len(ids):
+                raise ValueError("duplicate identifier")
+        if self.timer and not any(i.id == self.timer.id and i.kind == "待办" for i in self.items):
+            raise ValueError("orphan timer")
+        return self
+
+
+class Commit(Strict):
+    space: str
+    revision: int = Field(ge=0)
+    data: Snapshot
+
+
+def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
+    if not isinstance(devices, dict) or not devices:
+        raise ValueError("Configure TIMEISLE_DEVICES before starting")
+    tokens = {}
+    for name, keys in devices.items():
+        if not name or not isinstance(keys, list) or not keys:
+            raise ValueError("Missing space or device")
+        for key in keys:
+            if (
+                not isinstance(key, str)
+                or not key.isascii()
+                or len(key) < 32
+                or not key.isprintable()
+                or " " in key
+                or key in tokens
+            ):
+                raise ValueError("Invalid or duplicate device token")
+            tokens[key] = name
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db:
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS versions (
+            owner TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL,
+            PRIMARY KEY (owner, revision))"""
+        )
+
+    api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    api.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_methods=["GET", "PUT"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+    def owner(response: Response, auth: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        response.headers["Cache-Control"] = "no-store"
+        if auth and auth.credentials.isascii():
+            for key, name in tokens.items():
+                if secrets.compare_digest(auth.credentials, key):
+                    return name
+        raise HTTPException(401, "unauthorized")
+
+    def transact(name: str, commit: Commit | None = None):
+        with closing(sqlite3.connect(path, timeout=10)) as db, db:
+            if commit:
+                db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT revision,payload FROM versions WHERE owner=? "
+                "ORDER BY revision DESC LIMIT 1",
+                (name,),
+            ).fetchone()
+            revision, raw = row or (0, "null")
+            if commit:
+                if commit.space != name or commit.revision != revision:
+                    raise HTTPException(409, "revision_changed")
+                payload = commit.data.model_dump_json(exclude_unset=True)
+                if json.loads(payload) != json.loads(raw):
+                    revision += 1
+                    raw = payload
+                    db.execute("INSERT INTO versions VALUES(?,?,?)", (name, revision, raw))
+                    db.execute(
+                        "DELETE FROM versions WHERE owner=? AND revision<=?", (name, revision - 10)
+                    )
+            return {"space": name, "revision": revision, "data": json.loads(raw)}
+
+    @api.get("/api/v1/workspace")
+    def read(name: str = Depends(owner)):
+        return transact(name)
+
+    @api.put("/api/v1/workspace")
+    async def update(request: Request, name: str = Depends(owner)):
+        buffer = bytearray()
+        async for chunk in request.stream():
+            if len(buffer) + len(chunk) > LIMIT:
+                raise HTTPException(413, "workspace_too_large")
+            buffer.extend(chunk)
+        try:
+            commit = Commit.model_validate_json(buffer)
+        except ValidationError:
+            raise HTTPException(422, "invalid_workspace") from None
+        return await run_in_threadpool(transact, name, commit)
+
+    return api
+
+
+def factory():
+    devices = json.loads(os.environ["TIMEISLE_DEVICES"])
+    allowed = os.getenv(
+        "TIMEISLE_ORIGINS", "http://tauri.localhost,https://tauri.localhost,tauri://localhost"
+    )
+    origins = [origin.strip() for origin in allowed.split(",") if origin.strip()]
+    if "*" in origins:
+        raise ValueError("Configure explicit client origins")
+    path = Path(os.environ["TIMEISLE_DB"]).resolve()
+    web = Path(__file__).resolve().parents[1] / "client" / "dist"
+    if path.is_relative_to(web):
+        raise ValueError("Keep the database outside the public web folder")
+    app = create_app(path, devices, origins)
+    if os.getenv("TIMEISLE_SERVE_WEB") == "1":
+        from fastapi.staticfiles import StaticFiles
+
+        app.mount("/", StaticFiles(directory=web, html=True))
+    return app

@@ -23,6 +23,7 @@ export type Item = {
   energy: number;
   project: string;
   source?: string;
+  demo?: boolean;
   image?: string;
   checks?: string[];
   created: string;
@@ -37,15 +38,25 @@ export type Log = {
   note: string;
   next: string;
   more: boolean;
+  demo?: boolean;
 };
 export type Timer = { id: string; begin: number; start: number; ms: number };
-export type Data = {
+export type Snapshot = {
   items: Item[];
   logs: Log[];
   timer: Timer | null;
   dark: boolean;
   pools: string[];
   dirs: string[];
+};
+export type SyncPoint = {
+  endpoint: string;
+  space: string;
+  revision: number;
+  base: Snapshot;
+};
+export type Data = Snapshot & {
+  local?: { recovery: Snapshot; savedAt: number; sync?: SyncPoint };
 };
 export const uid = () => crypto.randomUUID();
 export const pad = (n: number) => String(n).padStart(2, "0");

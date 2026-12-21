@@ -45,13 +45,11 @@ import {
   ChevronLeft,
   BatteryMedium,
   SlidersHorizontal,
-  Download,
   type LucideIcon,
 } from "lucide-react";
 import {
   date,
   add,
-  uid,
   make,
   kinds,
   draw,
@@ -68,6 +66,8 @@ import {
 import { connect, stale, type Workspace } from "./storage";
 import { useShares } from "./shares";
 import { useDesktop } from "./desktop";
+import { Transfer } from "./Transfer";
+import { checkpoint } from "./backup";
 import { Island } from "./Island";
 import "./style.css";
 const icons: Record<string, LucideIcon> = {
@@ -276,7 +276,7 @@ function App({ workspace }: { workspace: Workspace }) {
       return;
     }
     const entry = {
-      id: uid(),
+      id: "session-" + timer.begin + "-" + active.id,
       tid: active.id,
       title: active.title,
       time: timer.begin,
@@ -840,30 +840,18 @@ function App({ workspace }: { workspace: Workspace }) {
               {d.dark ? "切换浅色" : "切换深色"}
             </button>
           </div>
-          <div className="row">
-            本地演示数据
-            <button
-              className="soft"
-              onClick={() => {
-                const a = document.createElement("a");
-                a.href = URL.createObjectURL(
-                  new Blob([JSON.stringify(d, null, 2)], {
-                    type: "application/json",
-                  }),
-                );
-                a.download = "TimeIsle-demo-" + today + ".json";
-                a.click();
-                setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-              }}
-            >
-              <Download />
-              导出 JSON
-            </button>
-          </div>
-          <p>
-            当前存储：{workspace.name} ·
-            保存在本机，桌面应用与浏览器的数据独立。演示导出仅供查看。
-          </p>
+          <small>当前存储 · {workspace.name} · 默认仅保存到本机</small>
+          <Transfer
+            data={d}
+            saved={d === persisted}
+            apply={(next) => {
+              set(next);
+              tick(Date.now());
+              reset();
+              select("");
+              roll(0);
+            }}
+          />
           <button onClick={() => show("重置示例")}>
             <RotateCcw />
             恢复初始示例
@@ -1438,7 +1426,7 @@ function App({ workspace }: { workspace: Workspace }) {
       <>
         <p>
           {modal === "重置示例"
-            ? "当前空间的原型记录和计时将被初始示例替换。"
+            ? "当前数据将替换为示例，保留此次重置前的本机副本。"
             : modal === "删除条目"
               ? "移除「" +
                 draft.title +
@@ -1451,7 +1439,7 @@ function App({ workspace }: { workspace: Workspace }) {
             className="primary"
             onClick={() => {
               if (modal === "重置示例") {
-                set(seed());
+                set(checkpoint(d, seed()));
                 select("");
                 roll(0);
                 go("此刻");

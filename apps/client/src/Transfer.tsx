@@ -1,0 +1,418 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Cloud, Download, Upload, History } from "lucide-react";
+import { date, duration, type Data, type Snapshot } from "./model";
+import {
+  backup,
+  checked,
+  checkpoint,
+  LIMIT,
+  parseBackup,
+  snapshot,
+} from "./backup";
+import {
+  anchor,
+  endpointOf,
+  exchange,
+  reconcile,
+  same,
+  type Head,
+} from "./sync";
+
+type Preview = {
+  current: Data;
+  source: string;
+  incoming: Snapshot | null;
+  remote?: { endpoint: string; head: Head };
+};
+function Summary({ value, label }: { value: Snapshot; label: string }) {
+  const photos = value.items.filter((i) => i.image).length;
+  return (
+    <div className="balance">
+      <b>{label}</b>
+      <span>
+        {value.items.length} 条内容 · {value.logs.length} 次投入 ·{" "}
+        {duration(value.logs.reduce((s, l) => s + l.sec, 0))}
+        {photos ? " · " + photos + " 张图片" : ""}
+        {value.timer ? (value.timer.start ? " · 计时中" : " · 计时暂停") : ""}
+      </span>
+    </div>
+  );
+}
+function delta(current: Snapshot, next: Snapshot) {
+  const changes: string[] = [];
+  for (const field of ["items", "logs"] as const) {
+    const before = new Map(current[field].map((x) => [x.id, x] as const));
+    for (const x of next[field]) {
+      const y = before.get(x.id);
+      if (!same(x, y)) changes.push((y ? "修改" : "新增") + " · " + x.title);
+      before.delete(x.id);
+    }
+    for (const x of before.values()) changes.push("移除 · " + x.title);
+  }
+  if (!same(current.timer, next.timer)) changes.push("变更活动计时");
+  if (!same(current.dirs, next.dirs)) changes.push("更新方向列表");
+  if (!same(current.pools, next.pools)) changes.push("更新任务池");
+  return changes;
+}
+export function Transfer({
+  data,
+  saved,
+  apply,
+}: {
+  data: Data;
+  saved: boolean;
+  apply: (d: Data) => void;
+}) {
+  const previous = data.local;
+  const [server, address] = useState(previous?.sync?.endpoint ?? "");
+  const [secret, token] = useState("");
+  const [preview, set] = useState<Preview | null>(null);
+  const [replace, mode] = useState(false);
+  const [picks, pick] = useState<Record<string, "local" | "remote">>({});
+  const [busy, working] = useState(false);
+  const [message, say] = useState("");
+  const [pending, wait] = useState<Data | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const mounted = useRef(false);
+  const live = useRef(data);
+  live.current = data;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (pending && saved) {
+      say(pending.local?.sync ? "同步完成，已保存到本机" : "已恢复到本机");
+      wait(null);
+    }
+  }, [pending, saved]);
+  function stage(value: Preview | null, useIncoming = false) {
+    set(value);
+    pick({});
+    mode(useIncoming);
+    say("");
+  }
+  async function run(fn: () => Promise<void>) {
+    say("");
+    working(true);
+    try {
+      await fn();
+    } catch (error) {
+      say(
+        error instanceof Error &&
+          !(error instanceof TypeError) &&
+          !(error instanceof DOMException)
+          ? error.message
+          : "操作未完成，请检查文件或服务器地址、网络与跨域配置",
+      );
+    } finally {
+      working(false);
+    }
+  }
+  const remote = preview?.remote;
+  const link = remote && anchor(data, remote.endpoint, remote.head);
+  const plan = useMemo(() => {
+    if (!preview) return null;
+    const { incoming, current } = preview;
+    const merged = !incoming
+      ? { data: snapshot(current), conflicts: [] }
+      : replace
+        ? { data: incoming, conflicts: [] }
+        : reconcile(current, incoming, link?.base, picks);
+    const result = {
+      ...merged.data,
+      dark: remote ? current.dark : merged.data.dark,
+    };
+    return {
+      ...merged,
+      data: result,
+      changes: delta(current, result),
+      uploads: remote && incoming ? delta(incoming, result) : [],
+    };
+  }, [preview, replace, picks, link, remote]);
+  async function download() {
+    const blob = new Blob([await backup(data)], { type: "application/json" });
+    const file = new File([blob], "TimeIsle-" + date() + ".json", {
+      type: "application/json",
+    });
+    if (
+      /Android|iPhone|iPad/.test(navigator.userAgent) &&
+      navigator.canShare?.({ files: [file] })
+    ) {
+      await navigator.share({ files: [file] });
+      return;
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "TimeIsle-" + date() + "-" + Date.now() + ".json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  }
+  async function load(file: File) {
+    stage(null);
+    if (file.size > LIMIT) throw Error("请选择 32 MiB 以内的文件");
+    const incoming = await parseBackup(await file.text());
+    stage(
+      { current: data, source: incoming.source, incoming: incoming.data },
+      true,
+    );
+  }
+  async function inspect() {
+    stage(null);
+    const endpoint = endpointOf(server);
+    const head = await exchange(endpoint, secret);
+    const linked = anchor(data, endpoint, head);
+    if (previous?.sync && !linked)
+      throw Error(
+        "当前工作区已关联其他空间，或服务器版本发生回退。请先导出本机备份，在独立浏览器配置中连接新空间。",
+      );
+    stage(
+      {
+        current: data,
+        source: endpoint + " · " + head.space + " · 版本 " + head.revision,
+        incoming: head.data,
+        remote: { endpoint, head },
+      },
+      !!head.data && !linked,
+    );
+  }
+  async function commit() {
+    if (!plan || !preview || preview.current !== data || !saved) return;
+    const value = checked(plan.data);
+    let next = checkpoint(data, value);
+    if (remote) {
+      const { endpoint, head } = remote;
+      const ack = await exchange(endpoint, secret, {
+        space: head.space,
+        revision: head.revision,
+        data: { ...value, dark: head.data?.dark ?? value.dark },
+      });
+      next = checkpoint(data, value, {
+        endpoint,
+        space: ack.space,
+        revision: ack.revision,
+        base: value,
+      });
+    }
+    if (remote && previous && next.local && same(snapshot(data), value)) {
+      next.local.recovery = previous.recovery;
+      next.local.savedAt = previous.savedAt;
+    }
+    if (!mounted.current) return;
+    if (live.current !== data) throw Error("本机已有新修改，请重新预览");
+    stage(null);
+    wait(next);
+    apply(next);
+  }
+  return (
+    <div className="transfer">
+      <h2>
+        <Download />
+        备份与恢复
+      </h2>
+      <p>
+        备份包含笔记、图片和记录原文，文件未加密。运行中的计时按导出时刻暂停保存。
+      </p>
+      <div className="actions">
+        <button className="soft" disabled={busy} onClick={() => run(download)}>
+          <Download />
+          导出 JSON
+        </button>
+        <button
+          className="soft"
+          disabled={busy || !saved}
+          onClick={() => input.current?.click()}
+        >
+          <Upload />
+          导入备份
+        </button>
+        <input
+          aria-label="备份文件"
+          type="file"
+          hidden
+          accept=".json,application/json"
+          ref={input}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void run(() => load(file));
+          }}
+        />
+      </div>
+      {previous && (
+        <button
+          className="rollback"
+          disabled={busy || !saved}
+          onClick={() =>
+            stage(
+              {
+                current: data,
+                source: "上次操作前的本机副本",
+                incoming: previous.recovery,
+              },
+              true,
+            )
+          }
+        >
+          <History />
+          回退到 {new Date(previous.savedAt).toLocaleString()}
+        </button>
+      )}
+      <details className="syncbox">
+        <summary>
+          <Cloud />
+          私人服务器同步
+        </summary>
+        <p>
+          仅在确认时提交本机内容，包含图片、原文和计时。令牌只在本页临时使用。请核对服务器和空间。
+        </p>
+        {previous?.sync && (
+          <small>
+            上次同步 · {previous.sync.space} · 版本 {previous.sync.revision}
+          </small>
+        )}
+        <label>
+          服务器地址
+          <input
+            disabled={busy}
+            value={server}
+            onChange={(e) => {
+              address(e.target.value);
+              token("");
+              stage(null);
+            }}
+            placeholder="https://sync.example.com"
+            inputMode="url"
+            autoCapitalize="none"
+            autoComplete="off"
+          />
+        </label>
+        <label>
+          设备令牌
+          <input
+            disabled={busy}
+            value={secret}
+            type="password"
+            autoComplete="off"
+            onChange={(e) => {
+              token(e.target.value);
+              stage(null);
+            }}
+          />
+        </label>
+        <button
+          className="soft"
+          disabled={busy || !saved || !server || !secret}
+          onClick={() => run(inspect)}
+        >
+          预览同步
+        </button>
+      </details>
+      {preview && plan && (
+        <div className="review">
+          <h3>{remote ? "同步预览" : "恢复预览"}</h3>
+          <p>{preview.source}</p>
+          {remote && !link && (
+            <p>
+              首次连接此空间。请确认是否保留本机内容，合并会保留两端各自的示例。
+            </p>
+          )}
+          <Summary label="本机" value={preview.current} />
+          {preview.incoming ? (
+            <>
+              <Summary
+                label={remote ? "服务器" : "备份"}
+                value={preview.incoming}
+              />
+              <select
+                aria-label="处理方式"
+                disabled={busy}
+                value={replace ? "replace" : "merge"}
+                onChange={(e) => mode(e.target.value === "replace")}
+              >
+                <option value="replace">
+                  {remote ? "采用服务器版本，替换本机" : "用备份替换本机"}
+                </option>
+                <option value="merge">
+                  {remote ? "合并两端修改" : "合并到本机"}
+                </option>
+              </select>
+            </>
+          ) : (
+            <p>服务器为空，确认后将上传当前工作区。</p>
+          )}
+          {plan.conflicts.map((x) => (
+            <div className="decision" key={x.key}>
+              <b>同一内容有两个版本，请选择</b>
+              {(["local", "remote"] as const).map((side) => (
+                <label key={side}>
+                  <input
+                    type="radio"
+                    disabled={busy}
+                    name={x.key}
+                    checked={picks[x.key] === side}
+                    onChange={() => pick({ ...picks, [x.key]: side })}
+                  />
+                  {side === "local" ? "本机" : remote ? "服务器" : "备份"}
+                  <pre>{x[side]}</pre>
+                </label>
+              ))}
+            </div>
+          ))}
+          <Summary label="应用后" value={plan.data} />
+          <details>
+            <summary>
+              本机变更 {plan.changes.length} 项
+              {remote
+                ? " · 远端变更 " +
+                  (preview.incoming
+                    ? plan.uploads.length
+                    : plan.data.items.length + plan.data.logs.length) +
+                  " 项"
+                : ""}
+            </summary>
+            {[...plan.changes, ...plan.uploads.map((x) => "远端 " + x)]
+              .slice(0, 80)
+              .map((x, i) => (
+                <div key={i}>{x}</div>
+              ))}
+            {plan.changes.length + plan.uploads.length > 80 && (
+              <small>仅列出前 80 项</small>
+            )}
+          </details>
+          <p>
+            确认后仅保留此次操作前的一份本机副本。
+            {remote
+              ? "两端计时以本次选择为准。"
+              : "恢复后需重新确认同步空间。旧文件只恢复已累计的计时。"}
+          </p>
+          {preview.current !== data && <p>本机已有新修改，请重新预览。</p>}
+          <div className="actions">
+            <button disabled={busy} onClick={() => stage(null)}>
+              取消
+            </button>
+            <button
+              className="primary"
+              disabled={
+                !saved ||
+                busy ||
+                preview.current !== data ||
+                plan.conflicts.some((x) => !picks[x.key])
+              }
+              onClick={() => run(commit)}
+            >
+              {remote ? "确认同步" : "确认恢复"}
+            </button>
+          </div>
+        </div>
+      )}
+      {(message || busy) && (
+        <p className="feedback" role="status">
+          {busy ? "正在处理…" : message}
+        </p>
+      )}
+    </div>
+  );
+}
