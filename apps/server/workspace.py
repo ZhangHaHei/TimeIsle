@@ -1,7 +1,6 @@
 """Opt-in private workspace transport. No public registration or default accounts."""
 import json
 import os
-import secrets
 import sqlite3
 from contextlib import closing
 from datetime import date as calendar_date, datetime as local_datetime
@@ -13,6 +12,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
+
+from pairing import Registry
 
 LIMIT = 32 * 1024 * 1024
 bearer = HTTPBearer(auto_error=False)
@@ -141,20 +142,22 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
             PRIMARY KEY (owner, revision))"""
         )
 
+    registry = Registry(path.with_name(path.name + ".devices.sqlite"), tokens)
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    registry.install(api)
     api.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
-        allow_methods=["GET", "PUT"],
+        allow_methods=["GET", "PUT", "POST"],
         allow_headers=["Authorization", "Content-Type"],
     )
 
     def owner(response: Response, auth: HTTPAuthorizationCredentials | None = Depends(bearer)):
         response.headers["Cache-Control"] = "no-store"
         if auth and auth.credentials.isascii():
-            for key, name in tokens.items():
-                if secrets.compare_digest(auth.credentials, key):
-                    return name
+            name = registry.lookup(auth.credentials)
+            if name:
+                return name
         raise HTTPException(401, "unauthorized")
 
     def transact(name: str, commit: Commit | None = None):

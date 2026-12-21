@@ -60,12 +60,14 @@ async function browserStore(): Promise<Store> {
 // Do not seed over an unreadable database or an invalid legacy export.
 export async function openWorkspace(store: Store, legacy: () => string | null) {
   let snapshot = await store.load();
+  let fresh = false;
   if (!snapshot) {
     const previous = legacy();
     const initial = previous === null ? seed() : decode(previous);
     const payload = JSON.stringify(initial);
     try {
       snapshot = [await store.save(0, payload), payload];
+      fresh = previous === null;
     } catch (e) {
       if (e !== stale) throw e;
       snapshot = await store.load();
@@ -78,6 +80,7 @@ export async function openWorkspace(store: Store, legacy: () => string | null) {
   let dirty = false;
   return {
     name: store.name,
+    fresh,
     initial,
     save(data: Data) {
       const payload = JSON.stringify(data);

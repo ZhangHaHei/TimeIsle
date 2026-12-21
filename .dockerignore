@@ -12,4 +12,5 @@
 !apps/server/
 !apps/server/requirements.txt
 !apps/server/workspace.py
+!apps/server/pairing.py
 !apps/server/copy_workspace.py

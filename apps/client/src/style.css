@@ -1212,3 +1212,41 @@ progress {
     grid-column: 1/-1;
   }
 }
+
+.device-panel {
+  margin: 14px 0;
+  padding: 16px;
+  background: var(--soft);
+  border-radius: 16px;
+  overflow-wrap: anywhere;
+}
+.device-panel h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+.device-panel .pair-qr {
+  display: block;
+  width: min(230px, 100%);
+  height: auto;
+  margin: 14px auto;
+  border-radius: 10px;
+}
+.device-panel .pair-code {
+  display: block;
+  font: bold 32px/1.6 monospace;
+  letter-spacing: 0.12em;
+  text-align: center;
+  color: var(--accent);
+}
+.device-panel small {
+  display: block;
+}
+.device-panel .balance > div {
+  min-width: 0;
+}
+.device-panel button {
+  min-height: 42px;
+}
+.syncbox .device-panel + label {
+  margin-top: 14px;
+}

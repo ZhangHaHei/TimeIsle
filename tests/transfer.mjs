@@ -116,6 +116,59 @@ try {
   await a.getByText("断网自动重连", { exact: true }).waitFor();
   await nav(a, "设置");
   await a.locator(".syncbox summary").click();
+  // Pair using an actual image of the rendered code, with an isolated mobile profile.
+  const phone = await device(390);
+  await nav(phone, "设置");
+  await phone.locator(".syncbox summary").click();
+  await click(phone, "扫码加入");
+  const created = a.waitForResponse((r) => r.url().endsWith("/devices/create"));
+  await click(a, "生成配对二维码");
+  const { invite } = await (await created).json();
+  const qr = await a.locator(".pair-qr").screenshot();
+  const camera = await device(390);
+  await camera.goto(url + "/#pair=" + invite);
+
+  await camera.getByText("获取确认码", { exact: true }).waitFor();
+  assert.ok(!camera.url().includes(invite));
+  await camera.close();
+  await phone
+    .getByLabel("配对二维码图片")
+    .setInputFiles({ name: "scan.png", mimeType: "image/png", buffer: qr });
+  await phone.getByLabel("设备名称").fill("新手机");
+  await click(phone, "获取确认码");
+  const digits = await phone.locator(".pair-code").innerText();
+  assert.match(digits, /^[0-9]{6}$/);
+  assert.equal(await phone.locator(".review").count(), 0);
+  await a.getByLabel("新设备上的确认码").fill(digits);
+  await click(a, "授权这台设备");
+  await a.getByText("新手机", { exact: true }).waitFor();
+  await phone
+    .getByText("同步预览", { exact: true })
+    .waitFor({ timeout: 10000 });
+  await confirm(phone);
+  await click(phone, "开启本次自动同步");
+  await click(phone, "记住此设备");
+  await phone.getByText("停止同步并忘记此设备", { exact: true }).waitFor();
+  await phone.reload();
+  await nav(phone, "设置");
+  await phone.locator(".syncbox summary").click();
+  await phone.getByText(/已同步 ·/).waitFor();
+  assert.ok(
+    await phone.evaluate(() => document.body.scrollWidth <= innerWidth),
+  );
+  a.once("dialog", (dialog) => dialog.accept());
+  await click(a, "撤销授权");
+  await a.getByText("已撤销授权", { exact: true }).waitFor();
+  await phone.evaluate(() => window.dispatchEvent(new Event("online")));
+  await phone.getByRole("alert").filter({ hasText: "已撤销" }).waitFor();
+  await phone.reload();
+  await nav(phone, "设置");
+  await phone.locator(".syncbox summary").click();
+  assert.equal(await phone.getByLabel("设备令牌").inputValue(), "");
+  await phone.close();
+  console.log(
+    "QR image and link, approval, remember, restart and revocation passed",
+  );
   await click(a, "停止自动同步");
   await b.reload();
   await nav(b, "设置");

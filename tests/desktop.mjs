@@ -119,6 +119,9 @@ await launch(async (p, click) => {
     await p.getByLabel("处理方式").selectOption("merge");
     await click("确认同步");
     await p.getByText("同步完成，已保存到本机", { exact: true }).waitFor();
+    await click("开启本次自动同步");
+    await click("记住此设备");
+    await p.getByText("停止同步并忘记此设备", { exact: true }).waitFor();
     await click("收件箱");
     await p.getByText("手机离线记录", { exact: true }).first().waitFor();
     await click("设置");
@@ -142,6 +145,13 @@ await launch(async (p, click) => {
   await p.getByText(/已暂停/).waitFor();
 });
 await launch(async (p, click) => {
+  if (process.env.SMOKE_URL) {
+    await p.locator(".syncbox summary").click();
+    await p.getByText(/已同步 ·/).waitFor({ timeout: 10000 });
+    await click("停止同步并忘记此设备");
+    await p.getByLabel("设备令牌").waitFor();
+    console.log("WebView2 login restored after process restart and forgotten");
+  }
   assert.equal(await p.locator("#global-key").inputValue(), "i");
   await p.locator("#global-key").selectOption("off");
   await p.getByText(/已关闭 · 托盘已启用/).waitFor();

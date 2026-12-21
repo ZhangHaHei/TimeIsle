@@ -13,7 +13,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 TIMEISLE_DB=/data/workspace.sqlite TIMEISLE_SERVE_WEB=1
 COPY apps/server/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt && mkdir -p /data && chown 10001:10001 /data
-COPY apps/server/workspace.py apps/server/copy_workspace.py apps/server/
+COPY apps/server/workspace.py apps/server/pairing.py apps/server/copy_workspace.py apps/server/
 COPY --from=build /app/apps/client/dist/ apps/client/dist/
 USER 10001:10001
 EXPOSE 8765

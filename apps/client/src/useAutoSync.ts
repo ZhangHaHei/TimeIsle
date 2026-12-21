@@ -1,8 +1,14 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type { Data } from "./model";
 import { RetrySync, syncOnce } from "./sync";
 
-type Session = { endpoint: string; space: string; token: string };
+import { forget, remember, restore, type Session } from "./deviceVault";
 export type AutoSync = ReturnType<typeof useAutoSync>;
 
 export function useAutoSync(
@@ -13,7 +19,37 @@ export function useAutoSync(
   const [session, connect] = useState<Session | null>(null);
   const [status, report] = useState("");
   const [warning, warn] = useState("");
+  const [paused, pause] = useState(false);
+  const [verified, verify] = useState(false);
+  const [storing, store] = useState(false);
+  const startup = useRef(data.local?.sync);
+  const changed = useRef(false);
+  useEffect(() => {
+    const point = startup.current;
+    if (!point) return;
+    let alive = true;
+    restore(point)
+      .then((login) => {
+        if (alive && !changed.current && login) {
+          connect(login);
+          report("正在恢复同步");
+        }
+      })
+      .catch(() => {
+        if (alive && !changed.current) warn("无法恢复设备登录，请重新验证");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  function clearStored() {
+    void forget().catch(() => warn("无法移除已保存的登录，请在原设备撤销授权"));
+  }
   function stop() {
+    changed.current = true;
+    pause(false);
+    clearStored();
+    verify(false);
     connect(null);
     report("");
     warn("");
@@ -21,12 +57,18 @@ export function useAutoSync(
   function start(token: string) {
     const point = data.local?.sync;
     if (!point || !token.trim()) return;
+    changed.current = true;
+    pause(false);
     warn("");
+    if (session?.remembered && session.token !== token.trim()) clearStored();
+    verify(false);
     report("等待同步");
     connect({
       endpoint: point.endpoint,
       space: point.space,
       token: token.trim(),
+      remembered:
+        session?.remembered === true && session.token === token.trim(),
     });
   }
   useEffect(() => {
@@ -37,11 +79,10 @@ export function useAutoSync(
       point.endpoint !== session.endpoint ||
       point.space !== session.space
     ) {
-      connect(null);
-      report("");
+      stop();
       return;
     }
-    if (!ready) return;
+    if (!ready || paused) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number;
@@ -57,6 +98,7 @@ export function useAutoSync(
       try {
         const next = await syncOnce(data, session.token, signal);
         if (signal.aborted) return;
+        verify(true);
         if (next !== data) {
           report("正在保存同步结果");
           apply((current) => (current === data ? next : current));
@@ -76,7 +118,8 @@ export function useAutoSync(
           schedule(delay);
           delay = Math.min(60000, delay * 2);
         } else {
-          connect(null);
+          if (error instanceof Error && error.message.includes("令牌")) stop();
+          else pause(true);
           report("");
           warn(
             "自动同步已暂停 · " +
@@ -99,6 +142,32 @@ export function useAutoSync(
       window.removeEventListener("online", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [data, ready, session, apply]);
-  return { enabled: !!session, start, stop, status, warning };
+  }, [data, ready, session, apply, paused]);
+  const latest = useRef(session);
+  latest.current = session;
+  async function keep() {
+    if (!session || storing) return;
+    store(true);
+    try {
+      await remember(session);
+      if (latest.current === session) connect({ ...session, remembered: true });
+      else clearStored();
+    } catch {
+      report("无法记住设备，请检查本机存储权限。本次同步仍可用");
+    } finally {
+      store(false);
+    }
+  }
+  return {
+    enabled: !!session && !paused,
+    session,
+    start,
+    stop,
+    status,
+    warning,
+    keep,
+    storing,
+    verified,
+    dismiss: () => warn(""),
+  };
 }

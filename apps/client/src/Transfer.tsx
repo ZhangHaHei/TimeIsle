@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { JoinDevice, ManageDevices } from "./Devices";
+import type { Invitation } from "./pairing";
 import type { AutoSync } from "./useAutoSync";
 import { Cloud, Download, Upload, History } from "lucide-react";
 import { date, duration, type Data, type Snapshot } from "./model";
@@ -56,19 +58,44 @@ function delta(current: Snapshot, next: Snapshot) {
   return changes;
 }
 export function Transfer({
+  fresh,
+  initial,
+  consumed,
   auto,
   data,
   saved,
   apply,
 }: {
+  fresh: boolean;
+  initial: Invitation | null;
+  consumed: () => void;
   auto: AutoSync;
   data: Data;
   saved: boolean;
   apply: (d: Data) => void;
 }) {
   const previous = data.local;
-  const [server, address] = useState(previous?.sync?.endpoint ?? "");
+  const [server, address] = useState(
+    previous?.sync?.endpoint ??
+      (location.protocol === "https:" && location.hostname !== "tauri.localhost"
+        ? location.origin
+        : ""),
+  );
   const [secret, token] = useState("");
+  useEffect(() => {
+    if (!auto.enabled && auto.session) {
+      address(auto.session.endpoint);
+      token(auto.session.token);
+    } else token("");
+  }, [auto.enabled, auto.session]);
+  const details = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (initial && details.current) {
+      details.current.open = true;
+      details.current.scrollIntoView();
+      consumed();
+    }
+  }, []);
   const [preview, set] = useState<Preview | null>(null);
   const [replace, mode] = useState(false);
   const [picks, pick] = useState<Record<string, "local" | "remote">>({});
@@ -162,10 +189,10 @@ export function Transfer({
       true,
     );
   }
-  async function inspect() {
+  async function inspect(input = server, credential = secret) {
     stage(null);
-    const endpoint = endpointOf(server);
-    const head = await exchange(endpoint, secret);
+    const endpoint = endpointOf(input);
+    const head = await exchange(endpoint, credential);
     const linked = anchor(data, endpoint, head);
     if (previous?.sync && !linked)
       throw Error(
@@ -178,7 +205,7 @@ export function Transfer({
         incoming: head.data,
         remote: { endpoint, head },
       },
-      !!head.data && !linked,
+      !!head.data && !linked && fresh,
     );
   }
   async function commit() {
@@ -205,6 +232,7 @@ export function Transfer({
     }
     if (!mounted.current) return;
     if (live.current !== data) throw Error("本机已有新修改，请重新预览");
+    if (!remote) auto.stop();
     stage(null);
     wait(next);
     apply(next);
@@ -263,13 +291,13 @@ export function Transfer({
           回退到 {new Date(previous.savedAt).toLocaleString()}
         </button>
       )}
-      <details className="syncbox">
+      <details className="syncbox" ref={details}>
         <summary>
           <Cloud />
           私人服务器同步
         </summary>
         <p>
-          首次请预览并确认同步。开启后，图片、原文和计时会自动同步到已确认的空间。令牌只留在内存，退出或刷新后需重新开启。
+          首次请预览并确认同步。开启后，图片、原文和计时会自动同步到已确认的空间。可在同步成功后选择记住此设备。仅在自己信任的设备上开启。
         </p>
         {previous?.sync && (
           <small>
@@ -281,12 +309,61 @@ export function Transfer({
             <p>{previous?.sync?.endpoint}</p>
             <p role="status">{auto.status}</p>
             <p>手动同步、导入或回退前，请先停止自动同步。</p>
-            <button className="soft" onClick={auto.stop}>
-              停止自动同步
+            {auto.session?.remembered ? (
+              <small>已记住此设备，重启将自动同步。</small>
+            ) : (
+              <button
+                className="primary"
+                disabled={auto.storing || !auto.verified}
+                onClick={() => void auto.keep()}
+              >
+                记住此设备
+              </button>
+            )}
+            <button
+              className="soft"
+              disabled={auto.storing}
+              onClick={() => {
+                auto.stop();
+                token("");
+                say("");
+              }}
+            >
+              {auto.session?.remembered
+                ? "停止同步并忘记此设备"
+                : "停止自动同步"}
             </button>
+            {auto.session && !auto.session.token.startsWith("ti_paired_") && (
+              <ManageDevices
+                server={auto.session.endpoint}
+                token={auto.session.token}
+              />
+            )}
           </>
         ) : (
           <>
+            {!busy && !preview && !auto.session && (
+              <JoinDevice
+                initial={initial}
+                linked={previous?.sync?.endpoint}
+                onReady={(endpoint, credential) => {
+                  address(endpoint);
+                  token(credential);
+                  void run(() => inspect(endpoint, credential));
+                }}
+              />
+            )}
+            {auto.session && (
+              <button
+                onClick={() => {
+                  auto.stop();
+                  token("");
+                  say("");
+                }}
+              >
+                忘记此设备
+              </button>
+            )}
             <label>
               服务器地址
               <input
@@ -323,6 +400,11 @@ export function Transfer({
             >
               预览同步
             </button>
+            {!busy &&
+              !preview &&
+              secret.trim() &&
+              !secret.trim().startsWith("ti_paired_") &&
+              server.trim() && <ManageDevices server={server} token={secret} />}
             {previous?.sync && (
               <button
                 className="primary"

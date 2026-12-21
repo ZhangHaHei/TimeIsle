@@ -76,6 +76,7 @@ import {
   priorities,
 } from "./planning";
 import { useAutoSync } from "./useAutoSync";
+import { takeInvitation } from "./pairing";
 import { Transfer } from "./Transfer";
 import { checkpoint } from "./backup";
 import { Island } from "./Island";
@@ -156,11 +157,12 @@ function Modal({
     </dialog>
   );
 }
+const firstInvite = takeInvitation();
 function App({ workspace }: { workspace: Workspace }) {
   const [d, set] = useState<Data>(workspace.initial),
     [persisted, markSaved] = useState(workspace.initial),
     [now, tick] = useState(Date.now),
-    [page, setPage] = useState("此刻"),
+    [page, setPage] = useState(firstInvite ? "设置" : "此刻"),
     [modal, show] = useState(""),
     [draft, edit] = useState<Item>(make("收件箱")),
     [query, search] = useState(""),
@@ -324,6 +326,23 @@ function App({ workspace }: { workspace: Workspace }) {
     choose(t?.id || "none");
     remember(t ? [...(seen.length >= options.length ? [] : seen), t.id] : []);
   }
+  const [offer, offerUsed] = useState(firstInvite);
+  useEffect(() => {
+    function receive() {
+      const next = takeInvitation();
+      if (!next) return;
+      if (modal || page === "设置") {
+        toast("请先退出编辑或设置，再重新扫码");
+        return;
+      }
+      offerUsed(next);
+      go("设置");
+    }
+    window.addEventListener("hashchange", receive);
+    // The invitation can arrive while the local database is opening.
+    receive();
+    return () => window.removeEventListener("hashchange", receive);
+  }, [modal, page]);
   const auto = useAutoSync(d, d === persisted && !modal && !error, set);
   useShares(persisted, set, toast);
   const controls = useDesktop(workspace, modal, persisted === d, (command) => {
@@ -905,6 +924,9 @@ function App({ workspace }: { workspace: Workspace }) {
           </div>
           <small>当前存储 · {workspace.name} · 默认仅保存到本机</small>
           <Transfer
+            fresh={workspace.fresh && d === workspace.initial}
+            initial={offer}
+            consumed={() => offerUsed(null)}
             auto={auto}
             data={d}
             saved={d === persisted}
@@ -1670,7 +1692,7 @@ function App({ workspace }: { workspace: Workspace }) {
               {auto.warning}{" "}
               <button
                 onClick={() => {
-                  auto.stop();
+                  auto.dismiss();
                   go("设置");
                 }}
               >

@@ -1,0 +1,80 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
+import sqlite3
+from contextlib import closing
+import tempfile
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, ProxyHandler, build_opener
+
+from test_workspace import Server
+from workspace import create_app
+
+
+def call(s, action, token="", **body):
+    req = Request(
+        s.url + "/api/v1/devices/" + action,
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        data=json.dumps(body).encode(),
+    )
+    try:
+        with build_opener(ProxyHandler({})).open(req, timeout=5) as r:
+            assert r.headers["Cache-Control"] == "no-store"
+            return r.status, json.load(r)
+    except HTTPError as e:
+        return e.code, json.load(e)
+
+
+class PairingTest(unittest.TestCase):
+    def test_pair_approve_restart_revoke(self):
+        with tempfile.TemporaryDirectory() as root:
+            with Server(root) as s:
+                a, b, c = s.keys
+                self.assertEqual(call(s, "create")[0], 403)
+                ticket = call(s, "create", a)[1]["invite"]
+                with ThreadPoolExecutor(2) as pool:
+                    attempts = list(
+                        pool.map(lambda n: call(s, "claim", label=n, invite=ticket), ["甲", "乙"])
+                    )
+                self.assertEqual(sorted(r[0] for r in attempts), [200, 410])
+                claim = next(value for status, value in attempts if status == 200)
+                token = claim["token"]
+                self.assertEqual(s.call(token)[0], 401)
+                self.assertFalse(call(s, "poll", token)[1]["approved"])
+                for other in [b, c]:
+                    self.assertEqual(
+                        call(s, "approve", other, invite=ticket, code=claim["code"])[0], 403
+                    )
+                bad = str((int(claim["code"]) + 1) % 1000000).zfill(6)
+                self.assertEqual(call(s, "approve", a, invite=ticket, code=bad)[0], 409)
+                self.assertEqual(call(s, "approve", a, invite=ticket, code=claim["code"])[0], 200)
+                self.assertEqual(call(s, "approve", a, invite=ticket, code=claim["code"])[0], 410)
+                self.assertTrue(call(s, "poll", token)[1]["approved"])
+                self.assertEqual(s.call(token)[1]["space"], "one")
+                self.assertEqual(call(s, "create", token)[0], 403)
+                self.assertEqual(call(s, "list", c)[1]["devices"], [])
+                ident = call(s, "list", a)[1]["devices"][0]["id"]
+                self.assertEqual(call(s, "revoke", c, id=ident)[0], 404)
+                for f in [s.path, s.path.with_name(s.path.name + ".devices.sqlite")]:
+                    self.assertNotIn(token.encode(), f.read_bytes())
+            server = Server(root)
+            server.api = create_app(server.path, {"one": [a, b]}, [])
+            with server:
+                self.assertEqual(server.call(token)[0], 200)
+                self.assertEqual(call(server, "revoke", b, id=ident)[0], 200)
+                self.assertEqual(server.call(token)[0], 401)
+                self.assertEqual(call(server, "poll", token)[0], 410)
+                self.assertEqual(server.call(a)[0], 200)
+
+    def test_cancel_expiry_reissue(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as s:
+            a = s.keys[0]
+            first = call(s, "create", a)[1]["invite"]
+            second = call(s, "create", a)[1]["invite"]
+            self.assertEqual(call(s, "claim", label="手机", invite=first)[0], 410)
+            self.assertEqual(call(s, "cancel", a, invite=second)[0], 200)
+            self.assertEqual(call(s, "claim", label="手机", invite=second)[0], 410)
+            third = call(s, "create", a)[1]["invite"]
+            with closing(sqlite3.connect(str(s.path) + ".devices.sqlite")) as db, db:
+                db.execute("UPDATE invitations SET expires=0")
+            self.assertEqual(call(s, "claim", label="手机", invite=third)[0], 410)
