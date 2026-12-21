@@ -1,4 +1,4 @@
-import { checked, LIMIT, snapshot } from "./backup";
+import { checked, checkpoint, LIMIT, snapshot } from "./backup";
 import type { Data, Snapshot, SyncPoint } from "./model";
 
 export function endpointOf(input: string) {
@@ -24,44 +24,75 @@ export function endpointOf(input: string) {
   return u.origin;
 }
 export type Head = { space: string; revision: number; data: Snapshot | null };
-export async function exchange(
+export class RetrySync extends Error {}
+
+type Write = { space: string; revision: number; data: Snapshot };
+async function request(
   endpoint: string,
   token: string,
-  write?: { space: string; revision: number; data: Snapshot },
-): Promise<Head> {
+  write?: Write,
+  signal?: AbortSignal,
+  revisionOnly = false,
+) {
   if (!token.trim()) throw Error("请输入设备令牌");
   const body = write
     ? JSON.stringify({ ...write, data: snapshot(write.data) })
     : undefined;
   if (body && new Blob([body]).size > LIMIT)
     throw Error("工作区超过 32 MiB，无法同步");
-  const response = await fetch(endpointOf(endpoint) + "/api/v1/workspace", {
-    method: write ? "PUT" : "GET",
-    headers: {
-      Authorization: "Bearer " + token.trim(),
-      "Content-Type": "application/json",
+  const response = await fetch(
+    endpointOf(endpoint) +
+      "/api/v1/workspace" +
+      (revisionOnly ? "/revision" : ""),
+    {
+      method: write ? "PUT" : "GET",
+      headers: {
+        Authorization: "Bearer " + token.trim(),
+        "Content-Type": "application/json",
+      },
+      body,
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(20000)])
+        : AbortSignal.timeout(20000),
     },
-    body,
-    credentials: "omit",
-    cache: "no-store",
-    redirect: "error",
-    referrerPolicy: "no-referrer",
-    signal: AbortSignal.timeout(20000),
-  });
+  );
   if (response.status === 401) throw Error("设备令牌无效或已撤销");
-  if (response.status === 409) throw Error("远端已变化，请重新预览后再同步");
+  if (response.status >= 500 || response.status === 429)
+    throw new RetrySync("同步服务暂不可用");
+  if (response.status === 409)
+    throw new RetrySync("远端已变化，请重新预览后再同步");
   if (!response.ok) throw Error("同步服务返回错误 " + response.status);
   const result = await response.json();
   if (
     typeof result.space !== "string" ||
     !result.space ||
     !Number.isSafeInteger(result.revision) ||
-    result.revision < 0 ||
-    (result.data === null) !== (result.revision === 0)
+    result.revision < 0
   )
     throw Error("服务器返回的工作区格式无效");
+  return result;
+}
+
+export async function exchange(
+  endpoint: string,
+  token: string,
+  write?: Write,
+  signal?: AbortSignal,
+): Promise<Head> {
+  const result = await request(endpoint, token, write, signal);
+  if ((result.data === null) !== (result.revision === 0))
+    throw Error("服务器返回的工作区格式无效");
   const data = result.data === null ? null : checked(result.data);
-  if (write && (result.space !== write.space || !same(data, write.data)))
+  if (
+    write &&
+    (result.space !== write.space ||
+      result.revision < write.revision ||
+      !same(data, write.data))
+  )
     throw Error("服务器回执与提交内容不一致，请重新预览");
   return { space: result.space, revision: result.revision, data };
 }
@@ -237,4 +268,52 @@ export function anchor(
     s.revision <= head.revision
     ? s
     : undefined;
+}
+
+export async function syncOnce(
+  current: Data,
+  token: string,
+  signal: AbortSignal,
+): Promise<Data> {
+  const point = current.local?.sync;
+  if (!point) throw Error("请先手动同步");
+  const { endpoint, space, revision, base } = point;
+  const local = snapshot(current);
+  const clean = same(local, { ...base, dark: local.dark });
+  const mismatch = "空间不符或版本回退，请检查服务器";
+  if (clean) {
+    const status = await request(endpoint, token, undefined, signal, true);
+    if (status.space !== space || status.revision < revision)
+      throw Error(mismatch);
+    if (status.revision === revision) return current;
+  }
+  const head = await exchange(endpoint, token, undefined, signal);
+  if (!anchor(current, endpoint, head) || !head.data) throw Error(mismatch);
+  // Fast-forward when only one side changed, including removals and reordering.
+  const remote = { ...head.data, dark: local.dark };
+  let value = local;
+  if (clean) value = remote;
+  else if (!same(remote, { ...base, dark: local.dark })) {
+    const merged = reconcile(local, remote, base);
+    if (merged.conflicts.length)
+      throw Error("两端修改冲突，请在设置中预览同步");
+    value = checked(merged.data);
+  }
+  const ack = same(value, remote)
+    ? head
+    : await exchange(
+        endpoint,
+        token,
+        {
+          space,
+          revision: head.revision,
+          data: { ...value, dark: head.data.dark },
+        },
+        signal,
+      );
+  const sync = { endpoint, space, revision: ack.revision, base: value };
+  if (current.local && same(local, value)) {
+    return { ...current, local: { ...current.local, sync } };
+  }
+  return checkpoint(current, value, sync);
 }

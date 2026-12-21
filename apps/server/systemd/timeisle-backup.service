@@ -1,0 +1,16 @@
+[Unit]
+Description=Verify and archive TimeIsle SQLite data
+After=timeisle.service
+
+[Service]
+Type=oneshot
+UMask=0077
+WorkingDirectory=/opt/timeisle/app/apps/server
+ExecStart=/opt/timeisle/py311/bin/python -B archive_workspace.py
+ProtectSystem=strict
+ReadWritePaths=/var/backups/timeisle
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes

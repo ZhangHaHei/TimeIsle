@@ -15,6 +15,7 @@ import uvicorn
 
 from workspace import create_app
 from copy_workspace import copy_workspace
+from archive_workspace import archive
 
 
 class Server:
@@ -48,9 +49,9 @@ class Server:
         self.thread.join(timeout=5)
         self.sock.close()
 
-    def call(self, key, write=None):
+    def call(self, key, write=None, suffix=""):
         req = Request(
-            self.url + "/api/v1/workspace",
+            self.url + "/api/v1/workspace" + suffix,
             headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
             method="PUT" if write else "GET",
             data=json.dumps(write).encode() if write else None,
@@ -63,6 +64,24 @@ class Server:
 
 
 class WorkspaceTest(unittest.TestCase):
+    def test_scheduled_archive_and_restore(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            with Server(root) as s:
+                data = dict(items=[], logs=[], timer=None, pools=[], dirs=["测试方向"], dark=False)
+                self.assertEqual(200, s.call(s.keys[0], dict(space="one", revision=0, data=data))[0])
+                manual = folder / "manual.sqlite"
+                self.assertEqual(copy_workspace(s.path, manual), 1)
+                for _ in range(15):
+                    self.assertEqual(archive(s.path, folder), 1)
+                snapshots = sorted(folder.glob("daily-*.sqlite"))
+                self.assertEqual(len(snapshots), 14)
+                self.assertTrue(manual.exists())
+                with tempfile.TemporaryDirectory() as restored:
+                    copy_workspace(snapshots[-1], Path(restored) / "workspace.db")
+                    with Server(restored) as duplicate:
+                        self.assertEqual(duplicate.call(duplicate.keys[0])[1]["data"], data)
+
     def test_compare_and_swap_and_isolation(self):
         with tempfile.TemporaryDirectory() as root, Server(root) as s:
             a, b, c = s.keys
@@ -74,6 +93,9 @@ class WorkspaceTest(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=2) as pool:
                 outcomes = list(pool.map(lambda k: s.call(k, payload)[0], [a, b]))
             self.assertEqual(sorted(outcomes), [200, 409])
+            self.assertEqual(s.call("revoked", suffix="/revision")[0], 401)
+            self.assertEqual(s.call(b, suffix="/revision"), (200, {"space": "one", "revision": 1}))
+            self.assertEqual(s.call(c, suffix="/revision"), (200, {"space": "two", "revision": 0}))
             saved = s.call(b)[1]
             self.assertEqual(saved["revision"], 1)
             self.assertEqual(s.call(a, saved)[1], saved)

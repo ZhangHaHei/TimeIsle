@@ -1,0 +1,27 @@
+[Unit]
+Description=TimeIsle private workspace
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=timeisle
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/timeisle/app/apps/server
+Environment=TIMEISLE_DB=/var/lib/timeisle/workspace.sqlite
+Environment=TIMEISLE_SERVE_WEB=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/timeisle/devices.env
+ExecStart=/opt/timeisle/py311/bin/python -m uvicorn workspace:factory --factory --host 127.0.0.1 --port 8765 --no-access-log --no-proxy-headers
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

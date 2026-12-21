@@ -75,6 +75,7 @@ import {
   cadenceLabels,
   priorities,
 } from "./planning";
+import { useAutoSync } from "./useAutoSync";
 import { Transfer } from "./Transfer";
 import { checkpoint } from "./backup";
 import { Island } from "./Island";
@@ -323,6 +324,7 @@ function App({ workspace }: { workspace: Workspace }) {
     choose(t?.id || "none");
     remember(t ? [...(seen.length >= options.length ? [] : seen), t.id] : []);
   }
+  const auto = useAutoSync(d, d === persisted && !modal && !error, set);
   useShares(persisted, set, toast);
   const controls = useDesktop(workspace, modal, persisted === d, (command) => {
     if (command === "capture") create("收件箱");
@@ -903,6 +905,7 @@ function App({ workspace }: { workspace: Workspace }) {
           </div>
           <small>当前存储 · {workspace.name} · 默认仅保存到本机</small>
           <Transfer
+            auto={auto}
             data={d}
             saved={d === persisted}
             apply={(next) => {
@@ -1563,6 +1566,7 @@ function App({ workspace }: { workspace: Workspace }) {
             className="primary"
             onClick={() => {
               if (modal === "重置示例") {
+                auto.stop();
                 set(checkpoint(d, seed()));
                 select("");
                 roll(0);
@@ -1661,6 +1665,19 @@ function App({ workspace }: { workspace: Workspace }) {
           </button>
         </div>
         <article>
+          {auto.warning && (
+            <div role="alert" className="feedback">
+              {auto.warning}{" "}
+              <button
+                onClick={() => {
+                  auto.stop();
+                  go("设置");
+                }}
+              >
+                查看设置
+              </button>
+            </div>
+          )}
           {page !== "此刻" && page !== "专注" && (
             <div className="heading">
               <h1>

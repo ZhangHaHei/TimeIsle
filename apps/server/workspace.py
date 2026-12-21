@@ -180,6 +180,14 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
                     )
             return {"space": name, "revision": revision, "data": json.loads(raw)}
 
+    @api.get("/api/v1/workspace/revision")
+    def revision(name: str = Depends(owner)):
+        with closing(sqlite3.connect(path, timeout=10)) as db:
+            number, = db.execute(
+                "SELECT COALESCE(MAX(revision),0) FROM versions WHERE owner=?", (name,)
+            ).fetchone()
+        return {"space": name, "revision": number}
+
     @api.get("/api/v1/workspace")
     def read(name: str = Depends(owner)):
         return transact(name)

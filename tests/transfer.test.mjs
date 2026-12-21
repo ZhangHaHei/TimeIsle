@@ -8,7 +8,12 @@ import {
   checked,
   paused,
 } from "../apps/client/src/backup.ts";
-import { anchor, reconcile, endpointOf } from "../apps/client/src/sync.ts";
+import {
+  syncOnce,
+  anchor,
+  reconcile,
+  endpointOf,
+} from "../apps/client/src/sync.ts";
 
 test("备份校验、暂停与恢复点隔离", async () => {
   const d = seed();
@@ -163,4 +168,38 @@ test("不同账号、服务器和回退版本不能共用同步基线", () => {
     "file:///tmp/a",
   ])
     assert.throws(() => endpointOf(url));
+});
+
+test("自动同步只查版本，冲突、版本回退、空间不符时禁止提交", async (t) => {
+  const base = seed();
+  const point = {
+    endpoint: "https://sync.example.com",
+    space: "one",
+    revision: 3,
+    base,
+  };
+  const local = checkpoint(base, structuredClone(base), point);
+  const controller = new AbortController();
+  const run = () => syncOnce(local, "test", controller.signal);
+  const calls = [];
+  let reply = { space: "one", revision: 3 };
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push([url, options.method]);
+    return Response.json(reply);
+  });
+  assert.equal(await run(), local);
+  assert.deepEqual(calls, [
+    [point.endpoint + "/api/v1/workspace/revision", "GET"],
+  ]);
+  reply.revision = 2;
+  await assert.rejects(run, /版本回退/);
+  reply = { space: "two", revision: 9 };
+  await assert.rejects(run, /空间不符/);
+  local.items[0].title = "本机修改";
+  const data = structuredClone(base);
+  data.items[0].title = "远端修改";
+  reply = { space: "one", revision: 4, data };
+  await assert.rejects(run, /冲突/);
+  assert.ok(calls.every(([, method]) => method === "GET"));
+  assert.equal(local.items[0].title, "本机修改");
 });

@@ -4,7 +4,7 @@
 
 ## 协议约定
 
-当前客户端仅接入 GET 和 PUT /api/v1/workspace。Bearer 设备令牌决定所属空间。GET 取得 space、revision、data。空空间版本为 0，data 为 null。PUT 发送相同结构与拟写入的完整内容，需要匹配空间及当前版本。相同内容不产生新版本。响应 401 表示令牌失效，409 需重新预览，413 表示超过 32 MiB，422 表示结构错误。下方增量协议仍是目标设计。
+当前客户端接入 GET 和 PUT /api/v1/workspace，以及同样鉴权的 GET /api/v1/workspace/revision。后者只返回 space 和 revision，用于检查变化。Bearer 设备令牌决定所属空间。GET 取得 space、revision、data。空空间版本为 0，data 为 null。PUT 发送相同结构与拟写入的完整内容，需要匹配空间及当前版本。相同内容不产生新版本。响应 401 表示令牌失效，409 需重新预览，413 表示超过 32 MiB，422 表示结构错误。下方增量协议仍是目标设计。
 
 以下是计划中的接口契约。所有路径以 /api/v1 为前缀，JSON 字段使用 snake_case，时间点带偏移，纯日期无时区。凭据放在 Authorization 请求头，服务端从登录身份派生 owner。列表用 limit（建议 50，最大 200）和 cursor，返回 items、next_cursor。版本冲突提供当前版本和可见的差异信息。修改带 Idempotency-Key，编辑带 If-Match 版本。相同键及内容重试返回原结果，键相同内容不同返回 409。
 

@@ -92,6 +92,38 @@ try {
   await nav(a, "统计");
   assert.equal(await a.getByText("跨端接力练习", { exact: true }).count(), 1);
   await nav(a, "设置");
+  // Both devices opt in. An offline save must survive and then arrive on the other device.
+  async function enable(p, credential) {
+    await preview(p, credential);
+    await confirm(p);
+    await click(p, "开启本次自动同步");
+    await p.getByText(/已同步 ·/).waitFor();
+  }
+  await enable(a, key);
+  await enable(b, other);
+  await b.context().setOffline(true);
+  await capture(b, "断网自动重连");
+  await nav(b, "设置");
+  await b.locator(".syncbox summary").click();
+  await b.getByText(/联网后自动重试/).waitFor();
+  const uploaded = b.waitForResponse(
+    (r) => r.request().method() === "PUT" && r.ok(),
+  );
+  await b.context().setOffline(false);
+  await uploaded;
+  await nav(a, "收件箱");
+  await a.evaluate(() => window.dispatchEvent(new Event("online")));
+  await a.getByText("断网自动重连", { exact: true }).waitFor();
+  await nav(a, "设置");
+  await a.locator(".syncbox summary").click();
+  await click(a, "停止自动同步");
+  await b.reload();
+  await nav(b, "设置");
+  await b.locator(".syncbox summary").click();
+  assert.equal(await b.getByLabel("设备令牌").inputValue(), "");
+  assert.ok(
+    await b.getByRole("button", { name: "开启本次自动同步" }).isDisabled(),
+  );
   const downloading = a.waitForEvent("download");
   await click(a, "导出 JSON");
   const contents = await readFile(await (await downloading).path(), "utf8");

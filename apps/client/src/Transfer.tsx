@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { AutoSync } from "./useAutoSync";
 import { Cloud, Download, Upload, History } from "lucide-react";
 import { date, duration, type Data, type Snapshot } from "./model";
 import {
@@ -55,10 +56,12 @@ function delta(current: Snapshot, next: Snapshot) {
   return changes;
 }
 export function Transfer({
+  auto,
   data,
   saved,
   apply,
 }: {
+  auto: AutoSync;
   data: Data;
   saved: boolean;
   apply: (d: Data) => void;
@@ -222,7 +225,7 @@ export function Transfer({
         </button>
         <button
           className="soft"
-          disabled={busy || !saved}
+          disabled={busy || !saved || auto.enabled}
           onClick={() => input.current?.click()}
         >
           <Upload />
@@ -244,7 +247,7 @@ export function Transfer({
       {previous && (
         <button
           className="rollback"
-          disabled={busy || !saved}
+          disabled={busy || !saved || auto.enabled}
           onClick={() =>
             stage(
               {
@@ -266,49 +269,81 @@ export function Transfer({
           私人服务器同步
         </summary>
         <p>
-          仅在确认时提交本机内容，包含图片、原文和计时。令牌只在本页临时使用。请核对服务器和空间。
+          首次请预览并确认同步。开启后，图片、原文和计时会自动同步到已确认的空间。令牌只留在内存，退出或刷新后需重新开启。
         </p>
         {previous?.sync && (
           <small>
             上次同步 · {previous.sync.space} · 版本 {previous.sync.revision}
           </small>
         )}
-        <label>
-          服务器地址
-          <input
-            disabled={busy}
-            value={server}
-            onChange={(e) => {
-              address(e.target.value);
-              token("");
-              stage(null);
-            }}
-            placeholder="https://sync.example.com"
-            inputMode="url"
-            autoCapitalize="none"
-            autoComplete="off"
-          />
-        </label>
-        <label>
-          设备令牌
-          <input
-            disabled={busy}
-            value={secret}
-            type="password"
-            autoComplete="off"
-            onChange={(e) => {
-              token(e.target.value);
-              stage(null);
-            }}
-          />
-        </label>
-        <button
-          className="soft"
-          disabled={busy || !saved || !server || !secret}
-          onClick={() => run(inspect)}
-        >
-          预览同步
-        </button>
+        {auto.enabled ? (
+          <>
+            <p>{previous?.sync?.endpoint}</p>
+            <p role="status">{auto.status}</p>
+            <p>手动同步、导入或回退前，请先停止自动同步。</p>
+            <button className="soft" onClick={auto.stop}>
+              停止自动同步
+            </button>
+          </>
+        ) : (
+          <>
+            <label>
+              服务器地址
+              <input
+                disabled={busy}
+                value={server}
+                onChange={(e) => {
+                  address(e.target.value);
+                  token("");
+                  stage(null);
+                }}
+                placeholder="https://sync.example.com"
+                inputMode="url"
+                autoCapitalize="none"
+                autoComplete="off"
+              />
+            </label>
+            <label>
+              设备令牌
+              <input
+                disabled={busy}
+                value={secret}
+                type="password"
+                autoComplete="off"
+                onChange={(e) => {
+                  token(e.target.value);
+                  stage(null);
+                }}
+              />
+            </label>
+            <button
+              className="soft"
+              disabled={busy || !saved || !server || !secret}
+              onClick={() => run(inspect)}
+            >
+              预览同步
+            </button>
+            {previous?.sync && (
+              <button
+                className="primary"
+                disabled={
+                  busy ||
+                  !saved ||
+                  !!preview ||
+                  !secret.trim() ||
+                  server.trim().replace(/\/$/, "") !== previous.sync.endpoint
+                }
+                onClick={() => {
+                  auto.start(secret);
+                  token("");
+                  say("");
+                }}
+              >
+                开启本次自动同步
+              </button>
+            )}
+          </>
+        )}
       </details>
       {preview && plan && (
         <div className="review">
