@@ -23,6 +23,21 @@ try {
 
 请用 PowerShell 7。浏览器打开 http://127.0.0.1:8765，客户端设置中填同一地址及各自的令牌。只需要 API 时可省略 npm 命令和 TIMEISLE_SERVE_WEB。单文件网页的来源可能为 null，请用服务自带网页测试同步。上面命令只监听本机，手机上的 127.0.0.1 指向手机自己。
 
+## Docker Compose
+
+也可以在仓库根目录使用 Docker Compose。沿用上面的 TIMEISLE_DEVICES 环境变量，执行 docker compose up -d --build --wait。网页和 API 共用本机 8765 端口，数据保存在命名卷 workspace。服务只绑定主机回环地址。命令 docker compose down 停止服务并保留该卷。请限制对 Docker 守护进程、环境变量及配置输出的访问。变更令牌后使用 docker compose up -d --force-recreate --wait。
+
+## 数据库备份
+
+在 Python 环境执行 python apps/server/copy_workspace.py 原库路径 新备份路径。容器环境例如以下命令，每次请更换文件名。
+
+~~~sh
+docker compose exec -T timeisle python apps/server/copy_workspace.py /data/workspace.sqlite /data/backup-001.sqlite
+docker compose cp timeisle:/data/backup-001.sqlite ./backup-001.sqlite
+~~~
+
+将备份转存到独立的受保护目录。备份包含所有账号的原文与图片，没有加密。复制命令使用 SQLite 在线备份，做完整性和基本字段检查，目的目录要存在且支持硬链接。不会覆盖已有文件。恢复时将备份作为源，复制到全新路径，另起隔离实例核对内容、计时与版本，停写后才切换。设备配置另存。异地存储与定时执行需单独配置。
+
 ## 第二台设备
 
 在自有主机上配置同样的环境变量，使用可由设备访问的 HTTPS 根地址。以反向代理转发到回环服务，限制请求体并关闭带令牌的请求头日志。数据库和凭据只允许服务账号访问。网页可与 API 同源，跨源时 TIMEISLE_ORIGINS 用逗号列出完整来源，保留所需的 Tauri 来源。客户端拒绝非本机明文 HTTP、含口令的 URL 和重定向。

@@ -1,0 +1,29 @@
+name: Verify private deployment
+on:
+  push:
+    branches: [main]
+    paths: ["compose.yaml", "apps/server/**", ".dockerignore", ".github/workflows/container.yml"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and verify restart and database copy
+        run: |
+          export TIMEISLE_DEVICES="$(python -c 'import json,secrets;print(json.dumps({"test":[secrets.token_urlsafe(32)]}))')"
+          docker compose config --quiet
+          docker compose up -d --build --wait
+          python apps/server/check_container.py write
+          docker compose exec -T timeisle python apps/server/copy_workspace.py /data/workspace.sqlite /data/check.sqlite
+          docker compose up -d --force-recreate --wait
+          python apps/server/check_container.py read
+          docker compose down

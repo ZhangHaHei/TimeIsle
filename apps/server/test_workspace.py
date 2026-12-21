@@ -14,6 +14,7 @@ from urllib.request import Request, ProxyHandler, build_opener
 import uvicorn
 
 from workspace import create_app
+from copy_workspace import copy_workspace
 
 
 class Server:
@@ -98,6 +99,23 @@ class WorkspaceTest(unittest.TestCase):
             with restarted:
                 self.assertEqual(restarted.call(device)[0], 401)
                 self.assertEqual(restarted.call(other)[1]["revision"], 12)
+
+    def test_live_copy_restores_to_a_new_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            backup = Path(root) / "safe.sqlite"
+            with Server(root) as server:
+                key = server.keys[0]
+                data = dict(items=[], logs=[], timer=None, dirs=["练琴"], pools=[], dark=True)
+                saved = server.call(key, dict(space="one", revision=0, data=data))[1]
+                self.assertEqual(copy_workspace(server.path, backup), 1)
+                with self.assertRaises(ValueError):
+                    copy_workspace(server.path, backup)
+            fresh = Server(root)
+            target = Path(root) / "restored.sqlite"
+            self.assertEqual(copy_workspace(backup, target), 1)
+            fresh.api = create_app(target, {"one": [key]}, [])
+            with fresh:
+                self.assertEqual(fresh.call(key)[1], saved)
 
     def test_configuration(self):
         with tempfile.TemporaryDirectory() as root:

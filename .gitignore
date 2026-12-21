@@ -8,6 +8,9 @@ TimeIsle.html
 test-output/
 __pycache__/
 .venv/
-apps/server/*.sqlite*
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
 apps/client/src-tauri/target/
 apps/client/src-tauri/gen/

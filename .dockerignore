@@ -1,0 +1,15 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!bundle.mjs
+!apps/
+!apps/client/
+!apps/client/index.html
+!apps/client/package.json
+!apps/client/src/
+!apps/client/src/**
+!apps/server/
+!apps/server/requirements.txt
+!apps/server/workspace.py
+!apps/server/copy_workspace.py
