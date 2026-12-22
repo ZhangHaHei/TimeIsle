@@ -5,6 +5,11 @@ on:
     paths: ["mobile/**", "scripts/**", "apps/client/**", "package*.json", ".github/workflows/mobile.yml"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      preview:
+        description: Build an isolated Android preview alongside an existing install
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,6 +18,8 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      PREVIEW: ${{ inputs.preview || (github.event_name == 'push' && contains(github.event.head_commit.message, '[android-preview]')) }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -25,12 +32,23 @@ jobs:
       - run: |
           echo "NDK_HOME=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)" >> "$GITHUB_ENV"
           rustup target add aarch64-linux-android
+      - name: Isolate the preview app before generating the Android project
+        if: env.PREVIEW == 'true'
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from "node:fs";
+          const path = "apps/client/src-tauri/tauri.conf.json";
+          const app = JSON.parse(readFileSync(path, "utf8"));
+          app.identifier += ".preview";
+          app.productName = "TimeIsle Preview";
+          writeFileSync(path, JSON.stringify(app));
+          JS
       - run: npm run native -- android init --ci --skip-targets-install
       - run: node scripts/android.mjs
       - run: npm run native -- android build --debug --apk --target aarch64
       - uses: actions/upload-artifact@v4
         with:
-          name: TimeIsle-Android-arm64-debug
+          name: ${{ env.PREVIEW == 'true' && 'TimeIsle-Preview-Android-arm64-debug' || 'TimeIsle-Android-arm64-debug' }}
           path: apps/client/src-tauri/gen/android/app/build/outputs/apk/**/debug/*.apk
           if-no-files-found: error
           retention-days: 7
