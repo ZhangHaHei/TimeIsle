@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import secrets
 import socket
+import sqlite3
 import tempfile
 from threading import Thread
 from time import monotonic, sleep
@@ -64,6 +65,33 @@ class Server:
 
 
 class WorkspaceTest(unittest.TestCase):
+    def test_history_is_private_bounded_and_read_only(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as s:
+            a, b, c = s.keys
+            self.assertEqual(s.call("missing", suffix="/history")[0], 401)
+            self.assertEqual(s.call("missing", suffix="/history/3")[0], 401)
+            for i in range(12):
+                data = dict(items=[], logs=[], timer=None, pools=[], dirs=[f"方向{i}"], dark=False)
+                self.assertEqual(s.call(a, dict(space="one", revision=i, data=data))[0], 200)
+            latest = s.call(b)[1]
+            self.assertEqual(s.call(a, latest), (200, latest))
+            versions = s.call(b, suffix="/history")[1]["versions"]
+            self.assertEqual([v["revision"] for v in versions], list(range(12, 2, -1)))
+            self.assertTrue(all(v["savedAt"] > 0 and v["bytes"] > 0 for v in versions))
+            self.assertEqual(s.call(c, suffix="/history")[1]["versions"], [])
+            self.assertEqual(s.call(c, suffix="/history/3")[0], 404)
+            self.assertEqual(s.call(b, suffix="/history/2")[0], 404)
+            self.assertEqual(s.call(b, suffix="/history/3")[1]["data"]["dirs"], ["方向2"])
+            self.assertEqual(s.call(a)[1], latest)
+            db = sqlite3.connect(s.path)
+            try:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM version_times").fetchone()[0], 10)
+                db.execute("DELETE FROM version_times WHERE revision=3")
+                db.commit()
+            finally:
+                db.close()
+            self.assertIsNone(s.call(a, suffix="/history")[1]["versions"][-1]["savedAt"])
+
     def test_scheduled_archive_and_restore(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)

@@ -160,6 +160,10 @@ export function useAutoSync(
   }
   return {
     enabled: !!session && !paused,
+    suspend: () => {
+      pause(true);
+      report("");
+    },
     session,
     start,
     stop,

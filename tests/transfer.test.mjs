@@ -76,6 +76,9 @@ test("D02 旧版 V2 两次导入与非法日期", async () => {
   assert.equal(data.logs[0].tid, data.items[0].id);
   assert.equal(data.logs[0].dir, "钢琴");
   assert.match(data.items[1].note, /120/);
+  assert.deepEqual(data.growth, [
+    { dir: "钢琴", target: 120, next: "", outcomes: [] },
+  ]);
   old.logs[0].date = "2026-02-29";
   await assert.rejects(load(), /日期/);
 });

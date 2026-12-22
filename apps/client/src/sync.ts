@@ -1,4 +1,5 @@
 import { checked, checkpoint, LIMIT, snapshot } from "./backup";
+import { noteText } from "./library";
 import type { Data, Snapshot, SyncPoint } from "./model";
 
 export function endpointOf(input: string) {
@@ -23,7 +24,12 @@ export function endpointOf(input: string) {
     throw Error("仅接受 HTTPS 根地址，本机调试可用 http://127.0.0.1:端口");
   return u.origin;
 }
-export type Head = { space: string; revision: number; data: Snapshot | null };
+export type Head = {
+  schema?: number;
+  space: string;
+  revision: number;
+  data: Snapshot | null;
+};
 export class RetrySync extends Error {}
 
 type Write = { space: string; revision: number; data: Snapshot };
@@ -32,7 +38,7 @@ async function request(
   token: string,
   write?: Write,
   signal?: AbortSignal,
-  revisionOnly = false,
+  suffix = "",
 ) {
   if (!token.trim()) throw Error("请输入设备令牌");
   const body = write
@@ -41,9 +47,7 @@ async function request(
   if (body && new Blob([body]).size > LIMIT)
     throw Error("工作区超过 32 MiB，无法同步");
   const response = await fetch(
-    endpointOf(endpoint) +
-      "/api/v1/workspace" +
-      (revisionOnly ? "/revision" : ""),
+    endpointOf(endpoint) + "/api/v1/workspace" + suffix,
     {
       method: write ? "PUT" : "GET",
       headers: {
@@ -65,6 +69,15 @@ async function request(
     throw new RetrySync("同步服务暂不可用");
   if (response.status === 409)
     throw new RetrySync("远端已变化，请重新预览后再同步");
+  if (response.status === 404 && suffix.startsWith("/history"))
+    throw Error(
+      suffix === "/history"
+        ? "服务器尚未支持历史版本，请先升级同步服务"
+        : "此版本已过期，请刷新历史版本",
+    );
+  if (response.status === 422)
+    throw Error("服务器无法识别工作区，请检查数据或升级同步服务");
+  if (response.status === 413) throw Error("工作区超出服务器大小限制");
   if (!response.ok) throw Error("同步服务返回错误 " + response.status);
   const result = await response.json();
   if (
@@ -74,7 +87,10 @@ async function request(
     result.revision < 0
   )
     throw Error("服务器返回的工作区格式无效");
-  return result;
+  const schema = Number(response.headers.get("X-TimeIsle-Schema") ?? 1);
+  if (schema !== 1 && schema !== 2)
+    throw Error("服务器数据版本不兼容，请先更新客户端");
+  return { ...result, schema };
 }
 
 export async function exchange(
@@ -94,7 +110,111 @@ export async function exchange(
       !same(data, write.data))
   )
     throw Error("服务器回执与提交内容不一致，请重新预览");
-  return { space: result.space, revision: result.revision, data };
+  return {
+    space: result.space,
+    revision: result.revision,
+    data,
+    schema: result.schema,
+  };
+}
+
+export const incompatibleMessage =
+  "服务器未声明支持新版字段，已阻止上传。请先升级服务，本机数据仍可导出。";
+export function incompatible(value: Snapshot, head: Head) {
+  if (head.schema === 2) return false;
+  const fields: (keyof Snapshot["items"][number])[] = [
+    "focused",
+    "watched",
+    "stage",
+    "paused",
+    "resumeWhen",
+    "goal",
+    "nextTask",
+    "progressMode",
+    "amount",
+    "target",
+    "devices",
+    "completedAt",
+    "url",
+    "links",
+    "category",
+    "reading",
+  ];
+  return (
+    value.growth !== undefined ||
+    value.timer?.spans !== undefined ||
+    value.items.some((i) => fields.some((k) => i[k] !== undefined)) ||
+    value.logs.some(
+      (l) =>
+        l.project !== undefined ||
+        l.projectTitle !== undefined ||
+        l.spans !== undefined ||
+        l.savedAt !== undefined ||
+        l.manual !== undefined,
+    )
+  );
+}
+export type Version = {
+  revision: number;
+  savedAt: number | null;
+  bytes: number;
+};
+export type HistoryList = {
+  space: string;
+  revision: number;
+  versions: Version[];
+};
+export async function historyList(
+  endpoint: string,
+  token: string,
+): Promise<HistoryList> {
+  const result = await request(
+    endpoint,
+    token,
+    undefined,
+    undefined,
+    "/history",
+  );
+  const versions = result.versions;
+  if (
+    !Array.isArray(versions) ||
+    versions.length > 10 ||
+    !versions.every(
+      (v: Version, i: number) =>
+        v &&
+        Number.isSafeInteger(v.revision) &&
+        v.revision > 0 &&
+        v.revision === result.revision - i &&
+        (v.savedAt === null ||
+          (Number.isSafeInteger(v.savedAt) && v.savedAt > 0)) &&
+        Number.isSafeInteger(v.bytes) &&
+        v.bytes > 0,
+    ) ||
+    (!versions.length && result.revision !== 0)
+  )
+    throw Error("服务器历史列表格式无效");
+  return { space: result.space, revision: result.revision, versions };
+}
+export async function historical(
+  endpoint: string,
+  token: string,
+  space: string,
+  revision: number,
+) {
+  if (!Number.isSafeInteger(revision) || revision <= 0)
+    throw Error("无效的历史版本");
+  const result = await request(
+    endpoint,
+    token,
+    undefined,
+    undefined,
+    "/history/" + revision,
+  );
+  if (result.space !== space || result.revision !== revision)
+    throw Error("历史版本与所选空间不符，请刷新");
+  const value = checked(result.data);
+  // The time since a historical snapshot is not additional practice.
+  return { ...value, timer: value.timer ? { ...value.timer, start: 0 } : null };
 }
 
 function canonical(v: unknown) {
@@ -109,13 +229,19 @@ function canonical(v: unknown) {
   );
 }
 export const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
-type Choice = "local" | "remote";
-export type Conflict = { key: string; local: string; remote: string };
+export type Choice = "local" | "remote" | "both";
+export type Conflict = {
+  canCopy?: boolean;
+  key: string;
+  local: string;
+  remote: string;
+};
 export function reconcile(
   local: Snapshot,
   remote: Snapshot,
   base?: Snapshot,
   choices: Record<string, Choice> = {},
+  copyTag = "copy",
 ) {
   const conflicts: Conflict[] = [];
   function resolve<T>(
@@ -202,25 +328,57 @@ export function reconcile(
           (k) => k !== "id" && !same(a?.[k as keyof T], z?.[k as keyof T]),
         ),
       );
+      let takeLocal = a,
+        takeRemote = z;
       if (a && z && old && kind === "items") {
-        const merged = { ...a };
+        const merged = { ...a },
+          alternate = { ...z };
         let overlap = false;
         for (const key of changed) {
           const field = key as keyof T;
           if (same(a[field], old[field])) merged[field] = z[field];
-          else if (!same(z[field], old[field])) overlap = true;
+          else if (same(z[field], old[field])) alternate[field] = a[field];
+          else overlap = true;
+        }
+        // Treat related state transitions as a unit, even when different keys changed.
+        for (const keys of [
+          ["done", "reading", "completedAt"],
+          ["date", "cadence", "repeat", "monthDay", "focused"],
+          ["stage", "paused", "watched"],
+        ]) {
+          const group = keys
+            .filter((k) => changed.has(k))
+            .map((k) => k as keyof T);
+          if (
+            group.some((k) => !same(a[k], old[k])) &&
+            group.some((k) => !same(z[k], old[k]))
+          ) {
+            overlap = true;
+            for (const k of group) {
+              merged[k] = a[k];
+              alternate[k] = z[k];
+            }
+          }
         }
         if (!overlap) {
           result.push(merged);
           continue;
         }
+        takeLocal = merged;
+        takeRemote = alternate;
       }
-      const row = resolve(kind + "/" + id, a, z, old, (v) => {
+      const key = kind + "/" + id;
+      const priorCount = conflicts.length;
+      const row = resolve(key, takeLocal, takeRemote, old, (v) => {
         if (!v) return "已删除";
         const lines = [v.title];
         for (const key of changed) {
           if (key === "title") continue;
           const x = v[key as keyof T];
+          if (key === "note" && typeof x === "string") {
+            lines.push("内容 · " + noteText(x));
+            continue;
+          }
           lines.push(
             (fields[key] || key) +
               " · " +
@@ -234,12 +392,41 @@ export function reconcile(
                     ? "是"
                     : x === false
                       ? "否"
-                      : x || "（空）"),
+                      : (x ?? "（空）")),
           );
         }
         return lines.join("\n");
       });
       if (row) result.push(row);
+      if (
+        conflicts.length !== priorCount &&
+        kind === "items" &&
+        takeLocal &&
+        takeRemote &&
+        "kind" in takeLocal &&
+        "kind" in takeRemote &&
+        takeLocal.kind === takeRemote.kind &&
+        ["笔记", "资料库", "灵感"].includes(String(takeLocal.kind))
+      ) {
+        conflicts[priorCount].canCopy = true;
+        if (choices[key] === "both") {
+          const prefix = "conflict-" + copyTag + "-" + id;
+          let copyId = prefix,
+            number = 1;
+          while (
+            l.has(copyId) ||
+            r.has(copyId) ||
+            result.some((i) => i.id === copyId)
+          )
+            copyId = prefix + "-" + number++;
+          result.push({
+            ...takeRemote,
+            id: copyId,
+            title: takeRemote.title + "（副本）",
+            demo: undefined,
+          });
+        }
+      }
     }
     return result;
   }
@@ -273,6 +460,43 @@ export function reconcile(
         (l.time === timer.begin ||
           l.id === "session-" + timer.begin + "-" + timer.id),
     );
+  // A project removed on one device can still have new children on another.
+  // Honor the project decision while keeping those children as independent items.
+  const projects = new Set(
+    items.filter((i) => i.kind === "项目").map((i) => i.id),
+  );
+  const detached: string[] = [];
+  for (const [index, i] of items.entries()) {
+    if (i.project && !projects.has(i.project)) {
+      detached.push(i.title);
+      items[index] = { ...i, project: "" };
+    }
+  }
+  if (
+    timer &&
+    !ended &&
+    !items.some((i) => i.id === timer.id && i.kind === "待办")
+  ) {
+    const active = [...local.items, ...remote.items].find(
+      (i) => i.id === timer.id && i.kind === "待办",
+    );
+    if (active) {
+      const key = "active/" + timer.id;
+      const exists = local.items.some((i) => i.id === timer.id);
+      const keep = "保留计时和任务 · " + active.title,
+        remove = "保留删除并放弃未保存的计时";
+      conflicts.push({
+        key,
+        local: exists ? keep : remove,
+        remote: exists ? remove : keep,
+      });
+      if ((choices[key] === "remote") !== exists)
+        items.push({
+          ...active,
+          project: projects.has(active.project) ? active.project : "",
+        });
+    }
+  }
   const dirs = [...new Set([...remote.dirs, ...local.dirs])];
   const growth = dirs.flatMap((dir) => {
     const get = (s?: Snapshot) => s?.growth?.find((g) => g.dir === dir);
@@ -298,12 +522,16 @@ export function reconcile(
     ...(growth.length ? { growth } : {}),
     items,
     logs,
-    timer: ended ? null : timer,
+    timer:
+      ended ||
+      (timer && !items.some((i) => i.id === timer.id && i.kind === "待办"))
+        ? null
+        : timer,
     dark: local.dark,
     dirs,
     pools: [...new Set([...remote.pools, ...local.pools])],
   };
-  return { data, conflicts };
+  return { data, conflicts, detached };
 }
 export function anchor(
   d: Data,
@@ -331,7 +559,13 @@ export async function syncOnce(
   const clean = same(local, { ...base, dark: local.dark });
   const mismatch = "空间不符或版本回退，请检查服务器";
   if (clean) {
-    const status = await request(endpoint, token, undefined, signal, true);
+    const status = await request(
+      endpoint,
+      token,
+      undefined,
+      signal,
+      "/revision",
+    );
     if (status.space !== space || status.revision < revision)
       throw Error(mismatch);
     if (status.revision === revision) return current;
@@ -344,10 +578,12 @@ export async function syncOnce(
   if (clean) value = remote;
   else if (!same(remote, { ...base, dark: local.dark })) {
     const merged = reconcile(local, remote, base);
-    if (merged.conflicts.length)
+    if (merged.conflicts.length || merged.detached.length)
       throw Error("两端修改冲突，请在设置中预览同步");
     value = checked(merged.data);
   }
+  if (!same(value, remote) && incompatible(value, head))
+    throw Error(incompatibleMessage);
   const ack = same(value, remote)
     ? head
     : await exchange(

@@ -1114,6 +1114,9 @@ progress {
   margin: 12px 0;
 }
 .transfer input[type="radio"] {
+  display: inline-block;
+  vertical-align: middle;
+  accent-color: var(--accent);
   width: auto;
   min-height: 0;
   margin: 0 8px 0 0;
@@ -1354,5 +1357,52 @@ progress {
   }
   .triage footer button {
     padding-inline: 6px;
+  }
+}
+
+.transfer .history-load {
+  margin: 6px 0 6px 8px;
+}
+.history-list {
+  margin: 16px 0;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--bg);
+}
+.history-list h3 {
+  margin: 0;
+}
+.history-list .row {
+  padding: 10px 0;
+  flex-wrap: wrap;
+}
+.history-list small,
+.transfer .decision > small {
+  display: block;
+  margin-top: 6px;
+}
+.transfer .sync-alert {
+  background: var(--wash);
+  color: var(--gold);
+  padding: 12px;
+  border-radius: 10px;
+}
+.transfer .decision label {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  cursor: pointer;
+}
+.transfer .decision label:has(:checked) {
+  border-color: var(--accent);
+  background: var(--soft);
+}
+.transfer .decision pre {
+  margin: 6px 0 0 21px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .transfer .history-load {
+    margin-left: 0;
   }
 }

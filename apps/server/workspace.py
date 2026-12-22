@@ -2,6 +2,7 @@
 import json
 import os
 import sqlite3
+import time
 from contextlib import closing
 from datetime import date as calendar_date, datetime as local_datetime
 from pathlib import Path
@@ -237,6 +238,13 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
             PRIMARY KEY (owner, revision))"""
         )
 
+        # Keep the three-column versions table usable by older releases.
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS version_times (
+            owner TEXT NOT NULL, revision INTEGER NOT NULL, saved_at INTEGER NOT NULL,
+            PRIMARY KEY (owner, revision))"""
+        )
+
     registry = Registry(path.with_name(path.name + ".devices.sqlite"), tokens)
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     registry.install(api)
@@ -245,10 +253,12 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
         allow_origins=origins,
         allow_methods=["GET", "PUT", "POST"],
         allow_headers=["Authorization", "Content-Type"],
+        expose_headers=["X-TimeIsle-Schema"],
     )
 
     def owner(response: Response, auth: HTTPAuthorizationCredentials | None = Depends(bearer)):
         response.headers["Cache-Control"] = "no-store"
+        response.headers["X-TimeIsle-Schema"] = "2"
         if auth and auth.credentials.isascii():
             name = registry.lookup(auth.credentials)
             if name:
@@ -274,9 +284,44 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
                     raw = payload
                     db.execute("INSERT INTO versions VALUES(?,?,?)", (name, revision, raw))
                     db.execute(
+                        "INSERT OR REPLACE INTO version_times VALUES(?,?,?)",
+                        (name, revision, time.time_ns() // 1_000_000),
+                    )
+                    db.execute(
+                        "DELETE FROM version_times WHERE owner=? AND revision<=?",
+                        (name, revision - 10),
+                    )
+                    db.execute(
                         "DELETE FROM versions WHERE owner=? AND revision<=?", (name, revision - 10)
                     )
             return {"space": name, "revision": revision, "data": json.loads(raw)}
+
+    @api.get("/api/v1/workspace/history")
+    def history(name: str = Depends(owner)):
+        with closing(sqlite3.connect(path, timeout=10)) as db:
+            versions = [
+                {"revision": number, "savedAt": saved, "bytes": size}
+                for number, saved, size in db.execute(
+                    """SELECT v.revision,t.saved_at,length(cast(v.payload as blob))
+                    FROM versions v LEFT JOIN version_times t USING(owner,revision)
+                    WHERE v.owner=? ORDER BY v.revision DESC LIMIT 10""",
+                    (name,),
+                )
+            ]
+        return {"space": name, "revision": versions[0]["revision"] if versions else 0,
+                "versions": versions}
+
+    @api.get("/api/v1/workspace/history/{number}")
+    def historical(number: int, name: str = Depends(owner)):
+        if not 0 < number <= 9007199254740991:
+            raise HTTPException(404, "version_unavailable")
+        with closing(sqlite3.connect(path, timeout=10)) as db:
+            row = db.execute(
+                "SELECT payload FROM versions WHERE owner=? AND revision=?", (name, number)
+            ).fetchone()
+        if not row:
+            raise HTTPException(404, "version_unavailable")
+        return {"space": name, "revision": number, "data": json.loads(row[0])}
 
     @api.get("/api/v1/workspace/revision")
     def revision(name: str = Depends(owner)):

@@ -150,7 +150,7 @@ async function digest(data: Snapshot) {
   ).join("");
 }
 export async function backup(d: Data) {
-  const data = paused(d);
+  const data = checked(paused(d));
   const raw = JSON.stringify({
     format: "TimeIsle",
     version: 1,
@@ -254,12 +254,15 @@ function migrate(d: Legacy) {
     d.goals && typeof d.goals === "object" && !Array.isArray(d.goals),
     "旧版目标无效",
   );
+  const growth: NonNullable<Snapshot["growth"]> = [];
   for (const [key, g] of Object.entries(d.goals)) {
     const dir = direction(Number(key));
     check(
       Number.isFinite(g.min) && g.min >= 0 && typeof g.goal === "string",
       "旧版目标无效",
     );
+    if (Number.isSafeInteger(g.min) && g.min > 0)
+      growth.push({ dir, target: g.min, next: "", outcomes: [] });
     items.push(
       make("笔记", dir + " · 旧版阶段目标", {
         id: "v2-goal-" + key,
@@ -292,6 +295,7 @@ function migrate(d: Legacy) {
     timer = { id, begin: stamp(t), ms: t.ms, start: 0 };
   }
   return checked({
+    ...(growth.length ? { growth } : {}),
     items,
     logs,
     timer,
@@ -301,6 +305,7 @@ function migrate(d: Legacy) {
   });
 }
 export async function parseBackup(text: string) {
+  check(new Blob([text]).size <= LIMIT, "备份超过 32 MiB");
   let obj;
   try {
     obj = JSON.parse(text);
@@ -321,7 +326,7 @@ export async function parseBackup(text: string) {
     try {
       return {
         data: migrate(obj),
-        source: "课余时光 V2 · 按本机时区迁入，目标转为笔记",
+        source: "课余时光 V2 · 本地时间，整分钟目标迁入方向并保留原文笔记",
       };
     } catch (e) {
       if (e instanceof TypeError) throw Error("旧版文件结构不完整");

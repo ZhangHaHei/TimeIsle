@@ -3,7 +3,7 @@ import { JoinDevice, ManageDevices } from "./Devices";
 import type { Invitation } from "./pairing";
 import type { AutoSync } from "./useAutoSync";
 import { Cloud, Download, Upload, History } from "lucide-react";
-import { date, duration, type Data, type Snapshot } from "./model";
+import { date, duration, uid, type Data, type Snapshot } from "./model";
 import {
   backup,
   checked,
@@ -18,6 +18,12 @@ import {
   exchange,
   reconcile,
   same,
+  incompatible,
+  incompatibleMessage,
+  historical,
+  historyList,
+  type HistoryList,
+  type Choice,
   type Head,
 } from "./sync";
 
@@ -28,14 +34,27 @@ type Preview = {
   remote?: { endpoint: string; head: Head };
 };
 function Summary({ value, label }: { value: Snapshot; label: string }) {
-  const photos = value.items.filter((i) => i.image).length;
+  const photos = value.items.reduce(
+    (sum, i) =>
+      sum +
+      (i.image ? 1 : 0) +
+      (i.note.match(/data:image\/(?:png|webp|jpeg);base64,/g)?.length || 0),
+    0,
+  );
+  const targets = value.growth?.filter((g) => g.target).length || 0;
+  const outcomes =
+    value.growth?.reduce((sum, g) => sum + g.outcomes.length, 0) || 0;
+  const notes = value.items.filter((i) => i.kind === "笔记").length;
   return (
     <div className="balance">
       <b>{label}</b>
       <span>
         {value.items.length} 条内容 · {value.logs.length} 次投入 ·{" "}
         {duration(value.logs.reduce((s, l) => s + l.sec, 0))}
+        {notes ? " · " + notes + " 篇笔记" : ""}
         {photos ? " · " + photos + " 张图片" : ""}
+        {targets ? " · " + targets + " 个月目标" : ""}
+        {outcomes ? " · " + outcomes + " 项成果" : ""}
         {value.timer ? (value.timer.start ? " · 计时中" : " · 计时暂停") : ""}
       </span>
     </div>
@@ -99,8 +118,17 @@ export function Transfer({
     }
   }, []);
   const [preview, set] = useState<Preview | null>(null);
+  const review = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (preview) review.current?.focus();
+  }, [preview]);
   const [replace, mode] = useState(false);
-  const [picks, pick] = useState<Record<string, "local" | "remote">>({});
+  const [picks, pick] = useState<Record<string, Choice>>({});
+  const [versions, history] = useState<HistoryList | null>(null);
+  const [copyTag] = useState(uid);
+  useEffect(() => {
+    history(null);
+  }, [server, secret, auto.enabled]);
   const [busy, working] = useState(false);
   const [message, say] = useState("");
   const [pending, wait] = useState<Data | null>(null);
@@ -152,13 +180,15 @@ export function Transfer({
       ? { data: snapshot(current), conflicts: [] }
       : replace
         ? { data: incoming, conflicts: [] }
-        : reconcile(current, incoming, link?.base, picks);
+        : reconcile(current, incoming, link?.base, picks, copyTag);
     const result = {
       ...merged.data,
       dark: remote ? current.dark : merged.data.dark,
     };
     return {
       ...merged,
+      detached: "detached" in merged ? merged.detached : [],
+      blocked: !!remote && incompatible(result, remote.head),
       data: result,
       changes: delta(current, result),
       uploads: remote && incoming ? delta(incoming, result) : [],
@@ -191,7 +221,44 @@ export function Transfer({
       true,
     );
   }
+  async function listVersions() {
+    stage(null);
+    history(null);
+    const endpoint = endpointOf(server);
+    const record = await historyList(endpoint, secret);
+    if (
+      previous?.sync &&
+      (previous.sync.space !== record.space ||
+        previous.sync.endpoint !== endpoint)
+    )
+      throw Error("当前关联的服务器或工作区不同，请检查地址和设备令牌");
+    history(record);
+  }
+  async function restoreVersion(number: number) {
+    stage(null);
+    if (!versions) return;
+    const incoming = await historical(
+      endpointOf(server),
+      secret,
+      versions.space,
+      number,
+    );
+    stage(
+      {
+        current: data,
+        source:
+          "服务器历史 · " +
+          versions.space +
+          " · 版本 " +
+          number +
+          " · 仅恢复到本机，不覆盖服务器。历史计时只保留已累计的部分。",
+        incoming,
+      },
+      true,
+    );
+  }
   async function inspect(input = server, credential = secret) {
+    history(null);
     stage(null);
     const endpoint = endpointOf(input);
     const head = await exchange(endpoint, credential);
@@ -212,6 +279,9 @@ export function Transfer({
   }
   async function commit() {
     if (!plan || !preview || preview.current !== data || !saved) return;
+    if (plan.blocked) throw Error(incompatibleMessage);
+    if (plan.conflicts.some((c) => !picks[c.key]))
+      throw Error("请先处理所有冲突");
     const value = checked(plan.data);
     let next = checkpoint(data, value);
     if (remote) {
@@ -234,6 +304,7 @@ export function Transfer({
     }
     if (!mounted.current) return;
     if (live.current !== data) throw Error("本机已有新修改，请重新预览");
+    history(null);
     if (!remote) auto.stop();
     stage(null);
     wait(next);
@@ -310,7 +381,17 @@ export function Transfer({
           <>
             <p>{previous?.sync?.endpoint}</p>
             <p role="status">{auto.status}</p>
-            <p>手动同步、导入或回退前，请先停止自动同步。</p>
+            <p>暂停自动同步后可查看历史版本、导入或回退。</p>
+            <button
+              className="soft"
+              disabled={auto.storing}
+              onClick={() => {
+                stage(null);
+                auto.suspend();
+              }}
+            >
+              暂停并管理版本
+            </button>
             {auto.session?.remembered ? (
               <small>已记住此设备，重启将自动同步。</small>
             ) : (
@@ -402,6 +483,48 @@ export function Transfer({
             >
               预览同步
             </button>
+            <button
+              className="soft history-load"
+              disabled={busy || !saved || !server || !secret}
+              onClick={() => run(listVersions)}
+            >
+              <History size={17} />
+              {versions ? "刷新历史版本" : "查看历史版本"}
+            </button>
+            {versions && (
+              <div className="history-list">
+                <h3>版本记录 · {versions.space}</h3>
+                <p>
+                  最多保留最近 10
+                  个不同版本。预览不会写入服务器。恢复只改本机，保留操作前的副本，并清除本机记住的同步登录。
+                </p>
+                {!versions.versions.length && <p>此工作区还没有历史记录。</p>}
+                {versions.versions.map((v) => (
+                  <div className="row" key={v.revision}>
+                    <div>
+                      <b>
+                        版本 {v.revision}
+                        {v.revision === versions.revision ? " · 最新" : ""}
+                      </b>
+                      <small>
+                        {v.savedAt
+                          ? new Date(v.savedAt).toLocaleString()
+                          : "旧版未记录时间"}{" "}
+                        · {Math.ceil(v.bytes / 1024)} KiB
+                      </small>
+                    </div>
+                    <button
+                      className="soft"
+                      aria-label={"预览版本 " + v.revision}
+                      disabled={busy || !saved}
+                      onClick={() => run(() => restoreVersion(v.revision))}
+                    >
+                      预览恢复
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             {!busy &&
               !preview &&
               secret.trim() &&
@@ -430,9 +553,25 @@ export function Transfer({
         )}
       </details>
       {preview && plan && (
-        <div className="review">
+        <div
+          className="review"
+          role="region"
+          aria-label={remote ? "同步预览" : "恢复预览"}
+          ref={review}
+          tabIndex={-1}
+        >
           <h3>{remote ? "同步预览" : "恢复预览"}</h3>
           <p>{preview.source}</p>
+          {plan.blocked && (
+            <p role="alert" className="sync-alert">
+              {incompatibleMessage}
+            </p>
+          )}
+          {!!plan.detached.length && (
+            <p role="alert" className="sync-alert">
+              所属项目已被删除，以下内容将独立保留 · {plan.detached.join("、")}
+            </p>
+          )}
           {remote && !link && (
             <p>
               首次连接此空间。请确认是否保留本机内容，合并会保留两端各自的示例。
@@ -465,6 +604,11 @@ export function Transfer({
           {plan.conflicts.map((x) => (
             <div className="decision" key={x.key}>
               <b>同一内容有两个版本，请选择</b>
+              {x.canCopy && (
+                <small>
+                  未冲突的修改会自动合并。保留两份时，本机版本保留原编号，另一份另存为副本。
+                </small>
+              )}
               {(["local", "remote"] as const).map((side) => (
                 <label key={side}>
                   <input
@@ -478,6 +622,18 @@ export function Transfer({
                   <pre>{x[side]}</pre>
                 </label>
               ))}
+              {x.canCopy && (
+                <label>
+                  <input
+                    type="radio"
+                    disabled={busy}
+                    name={x.key}
+                    checked={picks[x.key] === "both"}
+                    onChange={() => pick({ ...picks, [x.key]: "both" })}
+                  />
+                  保留两份
+                </label>
+              )}
             </div>
           ))}
           <Summary label="应用后" value={plan.data} />
@@ -505,7 +661,7 @@ export function Transfer({
             确认后仅保留此次操作前的一份本机副本。
             {remote
               ? "两端计时以本次选择为准。"
-              : "恢复后需重新确认同步空间。旧文件只恢复已累计的计时。"}
+              : "恢复后会清除本机记住的同步登录。旧文件只恢复已累计的计时。"}
           </p>
           {preview.current !== data && <p>本机已有新修改，请重新预览。</p>}
           <div className="actions">
@@ -517,6 +673,7 @@ export function Transfer({
               disabled={
                 !saved ||
                 busy ||
+                plan.blocked ||
                 preview.current !== data ||
                 plan.conflicts.some((x) => !picks[x.key])
               }
