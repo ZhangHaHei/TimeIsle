@@ -9,6 +9,7 @@ export function Checklist({
   update,
   editing = false,
 }: Props & { editing?: boolean }) {
+  const label = task.kind === "项目" ? "里程碑" : "子任务";
   const steps = task.steps || [];
   const [text, write] = useState("");
   function append() {
@@ -20,7 +21,7 @@ export function Checklist({
   return (
     <div className="checklist">
       <b>
-        子任务 · {steps.filter((x) => x.done).length}/{steps.length}
+        {label} · {steps.filter((x) => x.done).length}/{steps.length}
       </b>
       {steps.map((s, i) => (
         <div className="row" key={i}>
@@ -41,7 +42,7 @@ export function Checklist({
           {editing && (
             <button
               type="button"
-              aria-label={"移除子任务 " + s.text}
+              aria-label={"移除" + label + " " + s.text}
               onClick={() => update({ steps: steps.filter((_, j) => i !== j) })}
             >
               <Trash2 size={16} />
@@ -53,7 +54,7 @@ export function Checklist({
         <div className="inline">
           <input
             name="newStep"
-            placeholder="添加下一步"
+            placeholder={task.kind === "项目" ? "添加里程碑" : "添加下一步"}
             value={text}
             onChange={(e) => write(e.target.value)}
             onKeyDown={(e) => {
@@ -66,7 +67,7 @@ export function Checklist({
           <button
             type="button"
             className="soft"
-            aria-label="添加子任务"
+            aria-label={"添加" + label}
             onClick={append}
           >
             <Plus />

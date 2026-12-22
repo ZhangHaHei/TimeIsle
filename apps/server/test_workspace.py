@@ -102,6 +102,25 @@ class WorkspaceTest(unittest.TestCase):
             self.assertIsNone(s.call(c)[1]["data"])
             self.assertEqual(409, s.call(b, payload)[0])
 
+    def test_day_and_project_snapshots(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as server:
+            task = dict(id="task", title="打样", kind="待办", note="", date="2026-12-28",
+                        min=15, dir="", pool="", done=False, repeat=False, energy=1,
+                        project="p", created="2026-12-21", focused=True)
+            project = dict(task, kind="项目", title="机器人", id="p", project="", date="",
+                           stage="准备", paused=True, resumeWhen="样品到货", watched=True,
+                           nextTask="task", goal="交付", progressMode="amount", amount=2, target=5)
+            del project["focused"]
+            log = dict(id="1", tid="task", title="打样", dir="", time=1, sec=20, note="",
+                       next="", more=True, project="p", projectTitle="机器人")
+            payload = dict(space="one", revision=0, data=dict(
+                items=[project, task], logs=[log], timer=None, pools=[], dirs=[], dark=False))
+            project["amount"] = -1
+            self.assertEqual(server.call(server.keys[0], payload)[0], 422)
+            project["amount"] = 2
+            self.assertEqual(server.call(server.keys[0], payload)[0], 200)
+            self.assertEqual(server.call(server.keys[1])[1]["data"], payload["data"])
+
     def test_recurrence_does_not_corrupt_snapshot(self):
         with tempfile.TemporaryDirectory() as root, Server(root) as server:
             item = dict(id="task", title="练琴", kind="待办", note="", date="2026-12-28",

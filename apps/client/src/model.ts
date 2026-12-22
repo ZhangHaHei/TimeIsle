@@ -9,6 +9,7 @@ export const kinds = [
   "习惯",
 ] as const;
 export type Kind = (typeof kinds)[number];
+export const stages = ["构思", "准备", "进行", "完成", "放弃", "归档"] as const;
 export type Item = {
   id: string;
   title: string;
@@ -22,6 +23,16 @@ export type Item = {
   repeat: boolean;
   energy: number;
   project: string;
+  focused?: boolean;
+  watched?: boolean;
+  stage?: (typeof stages)[number];
+  paused?: boolean;
+  resumeWhen?: string;
+  goal?: string;
+  nextTask?: string;
+  progressMode?: "tasks" | "amount" | "notes";
+  amount?: number;
+  target?: number;
   priority?: 0 | 1 | 2;
   due?: string;
   cadence?: "daily" | "weekly" | "monthly";
@@ -40,6 +51,8 @@ export type Item = {
 export type Log = {
   id: string;
   tid: string;
+  project?: string;
+  projectTitle?: string;
   title: string;
   dir: string;
   time: number;

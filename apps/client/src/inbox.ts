@@ -29,6 +29,7 @@ export function actionFor(item: Item, kind: "待办" | "项目") {
   return make(kind, item.title, {
     note: item.note,
     source: item.id,
+    project: kind === "待办" ? item.project : "",
     dir: item.dir,
     min: kind === "待办" ? 15 : 0,
   });

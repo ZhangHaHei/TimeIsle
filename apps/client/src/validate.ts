@@ -1,4 +1,4 @@
-import { kinds, type Data } from "./model";
+import { stages, kinds, type Data } from "./model";
 export function decode(raw: string): Data {
   const d = JSON.parse(raw);
   const strings = (v: unknown) =>
@@ -24,6 +24,16 @@ export function decode(raw: string): Data {
           i.project,
           i.created,
         ]) &&
+        [i.focused, i.watched, i.paused].every(
+          (x) => x === undefined || typeof x === "boolean",
+        ) &&
+        [i.resumeWhen, i.goal, i.nextTask].every(
+          (x) => x === undefined || typeof x === "string",
+        ) &&
+        (i.stage === undefined || stages.includes(i.stage)) &&
+        (i.progressMode === undefined ||
+          ["tasks", "amount", "notes"].includes(i.progressMode)) &&
+        [i.amount, i.target].every((x) => x === undefined || number(x)) &&
         number(i.min) &&
         number(i.energy) &&
         typeof i.done === "boolean" &&
@@ -35,6 +45,9 @@ export function decode(raw: string): Data {
       (l: Data["logs"][number]) =>
         l &&
         strings([l.id, l.title, l.tid, l.dir, l.note, l.next]) &&
+        [l.project, l.projectTitle].every(
+          (x) => x === undefined || typeof x === "string",
+        ) &&
         number(l.time) &&
         number(l.sec),
     ) &&

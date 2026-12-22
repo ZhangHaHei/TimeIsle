@@ -38,6 +38,7 @@ export function complete(items: Item[], task: Item, today: string) {
       monthDay,
       created: today,
       date: next,
+      focused: undefined,
       done: false,
       acknowledged: false,
       due: task.due ? add(task.due, days) : "",

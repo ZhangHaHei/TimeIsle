@@ -43,6 +43,16 @@ class Item(Strict):
     project: str
     created: str
     image: str | None = None
+    focused: bool = False
+    watched: bool = False
+    stage: Literal["构思", "准备", "进行", "完成", "放弃", "归档"] = "进行"
+    paused: bool = False
+    resumeWhen: str = ""
+    goal: str = ""
+    nextTask: str = ""
+    progressMode: Literal["tasks", "amount", "notes"] = "tasks"
+    amount: float = Field(default=0, ge=0)
+    target: float = Field(default=0, ge=0)
     priority: int = Field(default=0, ge=0, le=2)
     due: str = ""
     cadence: Literal["daily", "weekly", "monthly"] | None = None
@@ -74,6 +84,8 @@ class Item(Strict):
 class Log(Strict):
     id: str = Field(min_length=1)
     tid: str
+    project: str = ""
+    projectTitle: str = ""
     title: str
     dir: str
     time: int = Field(ge=0)

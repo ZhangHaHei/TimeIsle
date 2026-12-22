@@ -1,0 +1,184 @@
+.day-jumps {
+  display: none;
+}
+.planner section[tabindex] {
+  scroll-margin-top: 78px;
+}
+@media (max-width: 1090px) {
+  .day-jumps {
+    display: flex;
+    gap: 4px;
+    border-radius: 12px;
+    background: var(--wash);
+    color: var(--gold);
+    font-size: 14px;
+  }
+  .day-jumps button {
+    flex: 1;
+    min-height: 42px;
+  }
+}
+.day-columns,
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 20px;
+}
+.day-columns {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+}
+.planner section {
+  min-width: 0;
+}
+.planner header {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.planner header h2 {
+  margin: 0;
+}
+.planner header .primary {
+  flex-shrink: 0;
+}
+.planner p,
+.planner small {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.planner p {
+  margin: 10px 0;
+}
+.planner .row > .title {
+  min-width: 0;
+}
+.planner .row > small {
+  white-space: nowrap;
+}
+.planner summary {
+  padding: 13px 0;
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+.planner details {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.planner details:last-child:not([open]) summary {
+  padding-bottom: 0;
+}
+.planner details[open] summary {
+  color: var(--ink);
+}
+.planner .day-star {
+  border-radius: 50%;
+  min-height: 38px;
+  min-width: 38px;
+  color: var(--muted);
+}
+.planner .day-star[aria-pressed="true"] {
+  background: var(--wash);
+  color: var(--gold);
+}
+.planner .day-star:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.focus-panel {
+  background: linear-gradient(120deg, var(--soft), var(--paper) 80%);
+}
+.focus-panel header b,
+.next-action b {
+  color: var(--accent);
+}
+.deadlines b,
+.deadlines h2 svg {
+  color: var(--gold);
+}
+.deadlines > b {
+  display: block;
+  margin: 12px 0 4px;
+}
+.stale-entry + .stale-entry {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.project-card > header:first-child {
+  flex-wrap: nowrap;
+}
+.project-card h2,
+.project-card h2 button {
+  min-width: 0;
+}
+.project-card h2 button {
+  font: inherit;
+  color: inherit;
+  padding-left: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.project-card h2 svg {
+  flex-shrink: 0;
+}
+.next-action {
+  margin: 14px 0;
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: var(--soft);
+}
+.next-action header button {
+  background: var(--paper);
+  margin-right: 0 !important;
+}
+.next-action select {
+  margin: 8px 0 0;
+  width: 100%;
+  max-width: 100%;
+}
+.next-action small {
+  display: block;
+  margin-top: 6px;
+}
+.project-progress {
+  margin: 14px 0;
+}
+.project-progress progress {
+  flex: 1;
+  min-width: 0;
+  max-width: 62%;
+}
+@media (max-width: 1090px) {
+  .day-columns,
+  .project-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .planner,
+  .planner .stack {
+    gap: 14px;
+  }
+}
+@media (max-width: 540px) {
+  .planner .row {
+    gap: 3px;
+  }
+  .planner .row > small {
+    display: none;
+  }
+  .planner button {
+    min-height: 42px;
+  }
+  .planner .row button {
+    padding-inline: 5px;
+  }
+  .planner > header .primary {
+    padding-inline: 12px;
+  }
+  .planner > header h2 {
+    font-size: 16px;
+  }
+  .planner .inline {
+    gap: 3px;
+  }
+}

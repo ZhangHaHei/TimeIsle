@@ -39,7 +39,6 @@ import {
   RefreshCw,
   PanelLeft,
   Timer as Watch,
-  FolderOpen,
   Feather,
   Compass,
   ChevronLeft,
@@ -88,7 +87,11 @@ import {
   type Move,
 } from "./inbox";
 import { Island } from "./Island";
+import { Today } from "./Today";
+import { Projects, ProjectFields } from "./Projects";
+import { blockedProjects, closed, dayPlan, projectStamp } from "./dayPlan";
 import "./style.css";
+import "./planner.css";
 const icons: Record<string, LucideIcon> = {
   此刻: Sun,
   今天: CalendarCheck,
@@ -204,7 +207,9 @@ function App({ workspace }: { workspace: Workspace }) {
   const tasks = of("待办").sort(
       (a, b) => (b.priority || 0) - (a.priority || 0),
     ),
-    daily = tasks.filter((t) => t.date === today),
+    blocked = blockedProjects(d.items),
+    plan = dayPlan(tasks, today),
+    { daily, focus } = plan,
     done = daily.filter((t) => t.done).length;
   const timer = d.timer,
     byId = (id: string) => d.items.find((t) => t.id === id),
@@ -220,13 +225,27 @@ function App({ workspace }: { workspace: Workspace }) {
         l.more &&
         !byId(l.tid)?.done &&
         byId(l.tid) &&
+        !blocked.has(byId(l.tid)!.project) &&
         d.logs.findIndex((y) => y.tid === l.tid) === i,
     )
     .slice(0, 3);
-  const options = eligible(tasks, minutes, pool, energy),
+  const options = eligible(
+      tasks.filter((t) => !blocked.has(t.project)),
+      minutes,
+      pool,
+      energy,
+    ),
     selected = options.find((t) => t.id === choice);
   const patch = (a: Partial<Data>) => set((old) => ({ ...old, ...a }));
   function save(item: Item) {
+    if (
+      active &&
+      ((item.id === active.project && (item.paused || closed(item))) ||
+        (item.id === active.id && item.project !== active.project))
+    ) {
+      toast("请先结束当前专注，再调整项目");
+      return;
+    }
     patch({
       items: byId(item.id)
         ? d.items.map((t) => (t.id === item.id ? item : t))
@@ -303,6 +322,10 @@ function App({ workspace }: { workspace: Workspace }) {
       if (timer.id !== item.id) toast("请先结束当前计时");
       return;
     }
+    if (blocked.has(item.project)) {
+      toast("请先恢复所属项目");
+      return;
+    }
     const n = Date.now();
     tick(n);
     patch({ timer: { id: item.id, begin: n, start: n, ms: 0 } });
@@ -330,6 +353,7 @@ function App({ workspace }: { workspace: Workspace }) {
     const entry = {
       id: "session-" + timer.begin + "-" + active.id,
       tid: active.id,
+      ...projectStamp(active, d.items),
       title: active.title,
       time: timer.begin,
       dir: active.dir || "未分类",
@@ -488,7 +512,7 @@ function App({ workspace }: { workspace: Workspace }) {
       </button>
     );
   }
-  function list(items: Item[]) {
+  function list(items: Item[], extra?: (t: Item) => React.ReactNode) {
     if (!items.length) return <p className="empty">这里暂时没有内容</p>;
     return items.map((t) => {
       const checkable = ["待办", "习惯", "资料库"].includes(t.kind),
@@ -529,9 +553,13 @@ function App({ workspace }: { workspace: Workspace }) {
                 {[
                   t.dir,
                   t.project && byId(t.project)?.title,
+                  blocked.has(t.project) &&
+                    (byId(t.project)?.paused ? "项目已暂停" : "项目已结束"),
                   t.priority ? priorities[t.priority] : "",
-                  t.date && "计划 " + t.date,
-                  t.due && "截止 " + t.due,
+                  t.date &&
+                    (page !== "今天" || t.date !== today) &&
+                    "计划 " + t.date,
+                  t.due && t.due !== today && "截止 " + t.due,
                   status(t, today),
                   t.remind && "提醒 " + t.remind.replace("T", " "),
                   t.cadence && cadenceLabels[t.cadence],
@@ -555,7 +583,8 @@ function App({ workspace }: { workspace: Workspace }) {
           {t.kind === "待办" ? (
             <>
               {t.min > 0 && <small>{t.min} 分</small>}
-              {!t.done && page !== "此刻" && (
+              {extra?.(t)}
+              {!t.done && !blocked.has(t.project) && page !== "此刻" && (
                 <button title="开始专注" onClick={() => begin(t)}>
                   <Play />
                 </button>
@@ -796,7 +825,10 @@ function App({ workspace }: { workspace: Workspace }) {
                 </div>
               </div>
               <header className="focushead">
-                <b>今日重点</b>
+                <button onClick={() => go("今天")}>
+                  <b>{focus.length ? "今日重点" : "今日计划"}</b>
+                  <ArrowRight size={15} />
+                </button>
                 <button
                   aria-label="添加今日任务"
                   onClick={() => create("待办", { date: today })}
@@ -804,7 +836,7 @@ function App({ workspace }: { workspace: Workspace }) {
                   <Plus />
                 </button>
               </header>
-              {list(daily.slice(0, 3))}
+              {list(focus.length ? focus : daily.slice(0, 3))}
             </section>
             <section className="idea">
               <header>
@@ -936,6 +968,7 @@ function App({ workspace }: { workspace: Workspace }) {
                 </header>
                 <small>
                   {date(l.time)} · {l.dir}
+                  {l.projectTitle && " · " + l.projectTitle}
                 </small>
                 {l.note && <p>{l.note}</p>}
                 {l.next && <p>下一步 · {l.next}</p>}
@@ -1141,15 +1174,38 @@ function App({ workspace }: { workspace: Workspace }) {
         </div>
       );
     }
-    const kind = page === "今天" ? "待办" : (page as Kind);
+    if (page === "今天")
+      return (
+        <Today
+          key={today}
+          today={today}
+          plan={plan}
+          list={list}
+          blocked={blocked}
+          create={() => create("待办", { date: today })}
+          save={save}
+        />
+      );
+    if (page === "项目")
+      return (
+        <Projects
+          items={d.items}
+          tasks={tasks}
+          logs={d.logs}
+          list={list}
+          editor={editor}
+          create={create}
+          save={save}
+          begin={begin}
+        />
+      );
+    const kind = page as Kind;
     const base =
-      page === "今天"
-        ? daily
-        : kind === "待办"
-          ? tasks
-          : kind === "收件箱"
-            ? of(kind).filter((t) => !!t.archived === archived)
-            : of(kind);
+      kind === "待办"
+        ? tasks
+        : kind === "收件箱"
+          ? of(kind).filter((t) => !!t.archived === archived)
+          : of(kind);
     const selected =
       kind === "收件箱" ? base.filter((i) => batch.includes(i.id)) : [];
     function review(mode: "批量整理" | "逐条整理") {
@@ -1162,10 +1218,7 @@ function App({ workspace }: { workspace: Workspace }) {
         <header>
           <div className="inline">
             {kind === "待办" ? (
-              (page === "今天"
-                ? ["全部", "待做", "已完成"]
-                : ["全部", "待做", "待重排", "已逾期", "已完成"]
-              ).map((s) => (
+              ["全部", "待做", "待重排", "已逾期", "已完成"].map((s) => (
                 <button
                   key={s}
                   className={filter === s ? "soft" : ""}
@@ -1179,7 +1232,7 @@ function App({ workspace }: { workspace: Workspace }) {
             )}
           </div>
           {primary("新增" + (kind === "资料库" ? "资料" : kind), () =>
-            create(kind, page === "今天" ? { date: today } : {}),
+            create(kind),
           )}
         </header>
         {kind === "收件箱" && (
@@ -1280,32 +1333,6 @@ function App({ workspace }: { workspace: Workspace }) {
               );
             })}
           </div>
-        ) : kind === "项目" ? (
-          base.map((p) => {
-            const linked = tasks.filter((t) => t.project === p.id);
-            return (
-              <section key={p.id}>
-                <header>
-                  <h2>
-                    <FolderOpen />
-                    <button onClick={() => editor(p)}>{p.title}</button>
-                  </h2>
-                  <button
-                    aria-label="添加项目任务"
-                    onClick={() => create("待办", { project: p.id })}
-                  >
-                    <Plus />
-                  </button>
-                </header>
-                <p>{p.note}</p>
-                <progress
-                  max={linked.length || 1}
-                  value={linked.filter((t) => t.done).length}
-                />
-                {list(linked)}
-              </section>
-            );
-          })
         ) : (
           <section>
             {list(
@@ -1313,14 +1340,13 @@ function App({ workspace }: { workspace: Workspace }) {
                 (t) =>
                   filter === "全部" ||
                   (filter === "已逾期" || filter === "待重排"
-                    ? status(t, today) === filter
+                    ? filter === "待重排"
+                      ? !t.done && !!t.date && t.date < today
+                      : status(t, today) === filter
                     : t.done === (filter === "已完成")),
               ),
             )}
           </section>
-        )}
-        {kind === "项目" && !base.length && (
-          <section>添加一个想推进的项目。</section>
         )}
       </div>
     );
@@ -1351,7 +1377,9 @@ function App({ workspace }: { workspace: Workspace }) {
           const pendingStep = String(
             new FormData(e.currentTarget).get("newStep") || "",
           ).trim();
-          if (isTask && pendingStep)
+          if (isTask && existing && existing.date !== item.date)
+            delete item.focused;
+          if ((isTask || draft.kind === "项目") && pendingStep)
             item.steps = [
               ...(item.steps || []),
               { text: pendingStep, done: false },
@@ -1372,7 +1400,18 @@ function App({ workspace }: { workspace: Workspace }) {
           <select
             aria-label="保存位置"
             value={draft.kind}
-            onChange={(e) => update({ kind: e.target.value as Kind })}
+            onChange={(e) =>
+              edit(
+                make(e.target.value as Kind, draft.title, {
+                  note: draft.note,
+                  id: draft.id,
+                  image: draft.image,
+                  project: ["待办", "笔记", "资料库"].includes(e.target.value)
+                    ? draft.project
+                    : "",
+                }),
+              )
+            }
           >
             {kinds.map((k) => (
               <option key={k}>{k}</option>
@@ -1514,20 +1553,6 @@ function App({ workspace }: { workspace: Workspace }) {
                 </select>
               </label>
               <label>
-                所属项目
-                <select
-                  value={draft.project}
-                  onChange={(e) => update({ project: e.target.value })}
-                >
-                  <option value="">独立任务</option>
-                  {of("项目").map((x) => (
-                    <option value={x.id} key={x.id}>
-                      {x.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
                 所需精力
                 <select
                   value={draft.energy}
@@ -1543,6 +1568,25 @@ function App({ workspace }: { workspace: Workspace }) {
             </div>
             <Planning task={draft} update={update} />
           </>
+        )}
+        {draft.kind === "项目" && (
+          <ProjectFields project={draft} update={update} />
+        )}
+        {(isTask || draft.kind === "笔记" || draft.kind === "资料库") && (
+          <label>
+            所属项目
+            <select
+              value={draft.project}
+              onChange={(e) => update({ project: e.target.value })}
+            >
+              <option value="">不关联项目</option>
+              {of("项目").map((x) => (
+                <option value={x.id} key={x.id}>
+                  {x.title}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         {existing &&
           !isTask &&
@@ -1584,15 +1628,17 @@ function App({ workspace }: { workspace: Workspace }) {
             </div>
           )}
         <footer>
-          {existing && existing.id !== timer?.id && (
-            <button
-              type="button"
-              aria-label="删除"
-              onClick={() => show("删除条目")}
-            >
-              <Trash2 />
-            </button>
-          )}
+          {existing &&
+            existing.id !== timer?.id &&
+            existing.id !== active?.project && (
+              <button
+                type="button"
+                aria-label="删除"
+                onClick={() => show("删除条目")}
+              >
+                <Trash2 />
+              </button>
+            )}
           <button type="button" onClick={close}>
             取消
           </button>

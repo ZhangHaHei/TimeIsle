@@ -131,6 +131,17 @@ export function reconcile(
     return choices[key] === "remote" ? r : l;
   }
   const fields: Record<string, string> = {
+    focused: "今日重点",
+    watched: "关注项目",
+    stage: "项目阶段",
+    paused: "暂停项目",
+    resumeWhen: "恢复条件",
+    goal: "项目目标",
+    nextTask: "下一项任务",
+    progressMode: "进度方式",
+    amount: "当前数量",
+    target: "目标数量",
+    projectTitle: "记录时项目名",
     priority: "优先级",
     due: "截止日期",
     cadence: "周期",
