@@ -1250,3 +1250,109 @@ progress {
 .syncbox .device-panel + label {
   margin-top: 14px;
 }
+
+.inbox-actions button,
+.triage button {
+  min-height: 42px;
+}
+.triage-meter,
+.triage-list > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.triage-meter {
+  margin: 10px 0;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.triage-item,
+.triage-source {
+  background: var(--soft);
+  border-radius: 14px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+  margin: 10px 0;
+}
+.triage-source summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.triage-item b {
+  font-size: 18px;
+}
+.triage-item p,
+.triage-source p {
+  white-space: pre-wrap;
+  margin: 8px 0;
+}
+.triage-item img,
+.triage-source img {
+  display: block;
+  max-height: 21dvh;
+  max-width: 100%;
+  border-radius: 8px;
+  margin-top: 12px;
+}
+.triage-item,
+.triage-list {
+  max-height: 31dvh;
+  overflow: auto;
+}
+.triage-choices {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 16px 0;
+}
+.triage-choices button {
+  border: 1px solid var(--line);
+  gap: 6px;
+  flex-direction: column;
+  padding: 12px 4px;
+  font-size: 14px;
+}
+.triage-choices svg,
+.triage-list b,
+.inbox-actions svg {
+  color: var(--accent);
+}
+.triage-choices button[aria-pressed="true"] {
+  background: var(--soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.triage-list > div {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.triage-list span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.triage-list b {
+  font-weight: 500;
+}
+.triage-list svg {
+  width: 15px;
+  color: var(--muted);
+}
+.triage small {
+  display: block;
+  color: var(--muted);
+}
+@media (max-width: 380px) {
+  .triage-choices {
+    gap: 5px;
+  }
+  .triage footer {
+    gap: 4px;
+  }
+  .triage footer button {
+    padding-inline: 6px;
+  }
+}

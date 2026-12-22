@@ -79,6 +79,14 @@ import { useAutoSync } from "./useAutoSync";
 import { takeInvitation } from "./pairing";
 import { Transfer } from "./Transfer";
 import { checkpoint } from "./backup";
+import { InboxReview } from "./InboxReview";
+import {
+  actionFor,
+  organize,
+  undoOrganization,
+  type Change,
+  type Move,
+} from "./inbox";
 import { Island } from "./Island";
 import "./style.css";
 const icons: Record<string, LucideIcon> = {
@@ -187,7 +195,8 @@ function App({ workspace }: { workspace: Workspace }) {
     [preview, showPreview] = useState(false);
   const [batch, mark] = useState<string[]>([]),
     [archived, archiveView] = useState(false),
-    [undo, rememberUndo] = useState<string[]>([]);
+    [undo, rememberUndo] = useState<Change | null>(null),
+    [queue, enqueue] = useState<Item[]>([]);
   const today = date(now),
     current = new Date(now),
     hour = current.getHours();
@@ -235,6 +244,7 @@ function App({ workspace }: { workspace: Workspace }) {
     editor(make(kind, "", attrs));
   }
   function close() {
+    enqueue([]);
     show("");
     search("");
   }
@@ -247,7 +257,7 @@ function App({ workspace }: { workspace: Workspace }) {
     filterBy("全部");
     window.scrollTo(0, 0);
   }
-  function convert(item: Item, kind: Kind = "待办") {
+  function convert(item: Item, kind: "待办" | "项目" = "待办") {
     if (
       modal === "edit" &&
       item.id === draft.id &&
@@ -256,13 +266,36 @@ function App({ workspace }: { workspace: Workspace }) {
       toast("请先保存原文修改");
       return;
     }
-    editor(
-      make(kind, item.title, {
-        source: item.id,
-        note: item.note,
-        min: kind === "待办" ? 15 : 0,
-      }),
+    editor(actionFor(item, kind));
+  }
+  function fileInbox(moves: Move[], action?: Item) {
+    const result = organize(d.items, moves, action);
+    if (!result) {
+      toast("内容已变化，请重新选择");
+      return;
+    }
+    patch({ items: result.items });
+    mark([]);
+    rememberUndo(result.undo);
+    close();
+    toast(
+      action
+        ? "已保留原文并创建" + action.kind
+        : "已" + result.undo.label + " " + moves.length + " 项",
     );
+  }
+  function undoInbox() {
+    if (!undo) return;
+    const items = undoOrganization(d, undo);
+    if (!items) {
+      toast("相关内容已更改或使用，无法直接撤销");
+      return;
+    }
+    patch({ items });
+    rememberUndo(null);
+    mark([]);
+    archiveView(undo.before.every((i) => i.archived));
+    toast("已撤销" + undo.label);
   }
   function begin(item: Item) {
     if (timer) {
@@ -463,7 +496,7 @@ function App({ workspace }: { workspace: Workspace }) {
         Icon = icons[t.kind];
       return (
         <div className="row" key={t.id}>
-          {page === "收件箱" && (
+          {page === "收件箱" && !modal && t.kind === "收件箱" && (
             <input
               className="batch-check"
               aria-label={"选择 " + t.title}
@@ -931,6 +964,7 @@ function App({ workspace }: { workspace: Workspace }) {
             data={d}
             saved={d === persisted}
             apply={(next) => {
+              rememberUndo(null);
               set(next);
               tick(Date.now());
               reset();
@@ -1116,16 +1150,12 @@ function App({ workspace }: { workspace: Workspace }) {
           : kind === "收件箱"
             ? of(kind).filter((t) => !!t.archived === archived)
             : of(kind);
-    function archive(ids: string[], flag: boolean) {
-      patch({
-        items: d.items.map((t) =>
-          t.kind === "收件箱" && ids.includes(t.id)
-            ? { ...t, archived: flag }
-            : t,
-        ),
-      });
-      mark([]);
-      rememberUndo(flag ? ids : []);
+    const selected =
+      kind === "收件箱" ? base.filter((i) => batch.includes(i.id)) : [];
+    function review(mode: "批量整理" | "逐条整理") {
+      toast("");
+      enqueue(selected.length ? selected : base);
+      show(mode);
     }
     return (
       <div className="stack">
@@ -1153,9 +1183,51 @@ function App({ workspace }: { workspace: Workspace }) {
           )}
         </header>
         {kind === "收件箱" && (
-          <div className="inline">
+          <div className="inline inbox-actions">
+            {base.length > 0 && !archived && (
+              <button className="soft" onClick={() => review("逐条整理")}>
+                逐条整理
+              </button>
+            )}
+            {!!base.length && (
+              <button
+                onClick={() =>
+                  mark(
+                    selected.length === base.length
+                      ? []
+                      : base.map((i) => i.id),
+                  )
+                }
+              >
+                {selected.length === base.length ? "取消全选" : "全选"}
+              </button>
+            )}
+            {selected.length > 0 && (
+              <>
+                {!archived && (
+                  <button
+                    className="primary"
+                    onClick={() => review("批量整理")}
+                  >
+                    分类 {selected.length} 项
+                  </button>
+                )}
+                <button
+                  className="soft"
+                  onClick={() =>
+                    fileInbox(
+                      selected.map((original) => ({
+                        original,
+                        to: archived ? "移回" : "归档",
+                      })),
+                    )
+                  }
+                >
+                  {archived ? "移回" : "归档"} {selected.length} 项
+                </button>
+              </>
+            )}
             <button
-              className="soft"
               onClick={() => {
                 archiveView(!archived);
                 mark([]);
@@ -1163,16 +1235,11 @@ function App({ workspace }: { workspace: Workspace }) {
             >
               {archived ? "返回收件箱" : "已归档"}
             </button>
-            {batch.length > 0 && (
-              <button
-                className="soft"
-                onClick={() => archive(batch, !archived)}
-              >
-                {archived ? "移回" : "归档"} {batch.length} 项
+            {undo && (
+              <button onClick={undoInbox}>
+                <RotateCcw />
+                撤销{undo.label}
               </button>
-            )}
-            {undo.length > 0 && (
-              <button onClick={() => archive(undo, false)}>撤销归档</button>
             )}
           </div>
         )}
@@ -1260,6 +1327,8 @@ function App({ workspace }: { workspace: Workspace }) {
   }
   const update = (a: Partial<Item>) => edit({ ...draft, ...a });
   function form() {
+    const source = draft.source ? byId(draft.source) : undefined;
+    const linked = d.items.filter((i) => i.source === draft.id);
     const existing = byId(draft.id),
       isTask = draft.kind === "待办";
     return (
@@ -1287,28 +1356,14 @@ function App({ workspace }: { workspace: Workspace }) {
               ...(item.steps || []),
               { text: pendingStep, done: false },
             ];
+          const original = draft.source && byId(draft.source);
           if (
             !existing &&
-            draft.source &&
-            byId(draft.source)?.kind === "收件箱"
+            original &&
+            original.kind === "收件箱" &&
+            (item.kind === "待办" || item.kind === "项目")
           ) {
-            patch({
-              items: [
-                item,
-                ...d.items.map((t) =>
-                  t.id === draft.source
-                    ? {
-                        ...t,
-                        kind: /^https?:/.test(t.title)
-                          ? ("资料库" as const)
-                          : ("灵感" as const),
-                      }
-                    : t,
-                ),
-              ],
-            });
-            show("");
-            toast("已保留原文并创建" + item.kind);
+            fileInbox([{ original, to: item.kind }], item);
           } else save(item);
           reset();
         }}
@@ -1389,8 +1444,27 @@ function App({ workspace }: { workspace: Workspace }) {
             打开原始链接 ↗
           </a>
         )}
-        {draft.source && (
-          <small>来源 · {byId(draft.source)?.title || "已移除"}</small>
+        {source ? (
+          <details className="triage-source">
+            <summary>
+              来源 · {source.kind} · {source.title}
+            </summary>
+            {source.note && <p>{source.note}</p>}
+            {source.image && <img src={source.image} alt="来源图片" />}
+            <small>收集于 {source.created}</small>
+          </details>
+        ) : (
+          draft.source && <small>来源已移除</small>
+        )}
+        {linked.length > 0 && (
+          <details className="triage-source">
+            <summary>关联内容 · {linked.length} 项</summary>
+            {linked.map((i) => (
+              <p key={i.id}>
+                {i.kind} · {i.title}
+              </p>
+            ))}
+          </details>
         )}
         {isTask && (
           <>
@@ -1485,22 +1559,28 @@ function App({ workspace }: { workspace: Workspace }) {
               <button type="button" onClick={() => convert(existing, "项目")}>
                 建立项目
               </button>
-              {existing.kind === "收件箱" && (
-                <>
+              {existing.kind === "收件箱" &&
+                (["灵感", "资料库", "笔记", "愿望"] as const).map((to) => (
                   <button
                     type="button"
-                    onClick={() => save({ ...draft, kind: "灵感" })}
+                    key={to}
+                    onClick={() => {
+                      if (!draft.title.trim()) {
+                        toast("请填写内容");
+                        return;
+                      }
+                      fileInbox([
+                        {
+                          original: existing,
+                          edited: { ...draft, title: draft.title.trim() },
+                          to,
+                        },
+                      ]);
+                    }}
                   >
-                    移入灵感
+                    移入{to}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => save({ ...draft, kind: "资料库" })}
-                  >
-                    移入资料库
-                  </button>
-                </>
-              )}
+                ))}
             </div>
           )}
         <footer>
@@ -1522,6 +1602,15 @@ function App({ workspace }: { workspace: Workspace }) {
     );
   }
   function panel() {
+    if (modal === "逐条整理" || modal === "批量整理")
+      return (
+        <InboxReview
+          queue={queue}
+          batch={modal === "批量整理"}
+          commit={fileInbox}
+          close={close}
+        />
+      );
     if (modal === "edit") return form();
     if (modal === "搜索")
       return (
@@ -1589,6 +1678,7 @@ function App({ workspace }: { workspace: Workspace }) {
             onClick={() => {
               if (modal === "重置示例") {
                 auto.stop();
+                rememberUndo(null);
                 set(checkpoint(d, seed()));
                 select("");
                 roll(0);
