@@ -18,6 +18,7 @@ import {
   History,
   Sparkles,
   Settings,
+  QrCode,
   Plus,
   Search,
   Moon,
@@ -92,6 +93,7 @@ import {
 import { useAutoSync } from "./useAutoSync";
 import { takeInvitation } from "./pairing";
 import { Attachments } from "./Attachments";
+import { WebDevices, hosted } from "./WebDevices";
 import { Transfer } from "./Transfer";
 import { checkpoint } from "./backup";
 import { InboxReview } from "./InboxReview";
@@ -130,6 +132,7 @@ const icons: Record<string, LucideIcon> = {
   统计: ChartColumn,
   回顾: History,
   "AI 助手": Sparkles,
+  设备管理: QrCode,
   设置: Settings,
   专注: Watch,
 };
@@ -147,6 +150,7 @@ const intro: Record<string, string> = {
   习惯: "每天都可以重新开始",
   回顾: "按时间查看你的实践记录",
   "AI 助手": "本地演示 · 仅根据当前数据生成建议",
+  设备管理: "在网页上添加设备、确认配对或撤销访问权限",
   设置: "当前设备存储 · 示例与个人记录一起统计",
 };
 const levels = ["放松", "适中", "充沛"];
@@ -216,12 +220,17 @@ function Modal({
     </dialog>
   );
 }
+const firstCenter = hosted && location.hash === "#devices";
 const firstInvite = takeInvitation();
 function App({ workspace }: { workspace: Workspace }) {
   const [d, set] = useState<Data>(workspace.initial),
     [persisted, markSaved] = useState(workspace.initial),
     [now, tick] = useState(Date.now),
-    [page, setPage] = useState(firstInvite ? "设置" : "此刻"),
+    [visited, visit] = useState(firstCenter),
+    [manageSync, fromManager] = useState<string | null>(null),
+    [page, setPage] = useState(
+      firstInvite ? "设置" : firstCenter ? "设备管理" : "此刻",
+    ),
     [modal, show] = useState(""),
     [draft, edit] = useState<Item>(make("收件箱")),
     [query, search] = useState(""),
@@ -324,6 +333,20 @@ function App({ workspace }: { workspace: Workspace }) {
     range(span);
   }
   function go(name: string) {
+    fromManager(null);
+    if (hosted && name === "设备管理") {
+      visit(true);
+      window.history.replaceState(
+        null,
+        "",
+        location.pathname + location.search + "#devices",
+      );
+    } else if (location.hash === "#devices")
+      window.history.replaceState(
+        null,
+        "",
+        location.pathname + location.search,
+      );
     setDirection("");
     if (name === "回顾") range(WEEK);
     mark([]);
@@ -484,6 +507,15 @@ function App({ workspace }: { workspace: Workspace }) {
   const [offer, offerUsed] = useState(firstInvite);
   useEffect(() => {
     function receive() {
+      if (
+        hosted &&
+        location.hash === "#devices" &&
+        !modal &&
+        page !== "设备管理"
+      ) {
+        go("设备管理");
+        return;
+      }
       const next = takeInvitation();
       if (!next) return;
       if (modal || page === "设置") {
@@ -1041,6 +1073,7 @@ function App({ workspace }: { workspace: Workspace }) {
   }
 
   function body() {
+    if (page === "设备管理") return null;
     if (page === "此刻") return home();
     if (page === "专注" && timer && active)
       return (
@@ -1123,6 +1156,12 @@ function App({ workspace }: { workspace: Workspace }) {
       return (
         <section>
           {controls.settings}
+          {hosted && (
+            <button className="soft center-link" onClick={() => go("设备管理")}>
+              <QrCode size={18} />
+              设备管理与配对
+            </button>
+          )}
           <div className="row">
             深色模式
             <button className="soft" onClick={() => patch({ dark: !d.dark })}>
@@ -1132,6 +1171,7 @@ function App({ workspace }: { workspace: Workspace }) {
           <small>当前存储 · {workspace.name} · 默认仅保存到本机</small>
           <Attachments data={d} open={editor} />
           <Transfer
+            manageSync={manageSync}
             fresh={workspace.fresh && d === workspace.initial}
             initial={offer}
             consumed={() => offerUsed(null)}
@@ -2063,6 +2103,7 @@ function App({ workspace }: { workspace: Workspace }) {
             </div>
           ))}
         </nav>
+        {hosted && nav("设备管理")}
         {nav("设置")}
       </aside>
       <main aria-busy={persisted !== d}>
@@ -2134,6 +2175,18 @@ function App({ workspace }: { workspace: Workspace }) {
               })
             }
           />
+          {hosted && visited && (
+            <div hidden={page !== "设备管理"}>
+              <WebDevices
+                auto={auto}
+                linked={d.local?.sync?.endpoint}
+                sync={(value) => {
+                  go("设置");
+                  fromManager(value);
+                }}
+              />
+            </div>
+          )}
           {body()}
         </article>
       </main>

@@ -12,6 +12,8 @@
 
 完成依赖安装和 `npm run build` 后，在仓库根目录运行 `python -B apps/server/upgrade_smoke.py`。使用临时数据库、回环地址和两个 Chrome 独立上下文，关闭时释放临时服务。
 
+同源部署的网页可以从 `/#devices` 管理配对。管理员使用该空间的原始设备令牌，扫码加入的设备仅可同步。请保留 `/api/` 的同源代理，不要将管理员令牌写入网页、链接或发布包。
+
 ## HTTPS 反向代理
 
 使用路径白名单时，除已有的设备接口、工作区和 revision，还需允许 `GET /api/v1/workspace/history`、`GET /api/v1/workspace/history/{number}` 和 `POST /api/v1/workspace/parts`。保留 Authorization、Accept 和 OPTIONS 预检，首页每次重新验证。上线前备份程序、工作区、设备授权库和代理配置。升级后以隔离工作区验收，确认匿名工作区请求返回 401。

@@ -1,0 +1,235 @@
+.web-devices {
+  max-width: 1080px;
+  overflow-wrap: anywhere;
+}
+.web-devices h3 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 17px;
+}
+.web-devices h3 svg,
+.manager-status svg {
+  color: var(--accent);
+}
+.web-devices small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.manager-status,
+.manager-status > div,
+.manager-sync,
+.manager-actions,
+.web-devices .actions,
+.web-devices .balance,
+.remember-manager {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.manager-status,
+.web-devices .balance,
+.manager-sync {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.manager-status {
+  padding: 15px 20px;
+  border-radius: 14px;
+  background: var(--soft);
+  margin-bottom: 18px;
+}
+.manager-status > div {
+  min-width: 0;
+}
+.manager-status svg {
+  width: 26px;
+  height: 26px;
+  flex: none;
+}
+.manager-status button {
+  color: var(--accent);
+  font-size: 14px;
+}
+.manager-grid,
+.web-devices .device-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: 18px;
+  background: none;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  align-items: start;
+}
+.manager-grid section,
+.web-devices .invite-pane,
+.web-devices .grant-pane {
+  margin: 0;
+  padding: clamp(18px, 2.6vw, 30px);
+  min-width: 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.web-devices p {
+  font-size: 14px;
+  line-height: 1.7;
+}
+.web-devices .manager-notice,
+.web-devices [role="status"] {
+  background: var(--wash);
+  color: var(--gold);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.manager-grid label {
+  margin: 18px 0 0;
+}
+.manager-grid input[type="password"] {
+  margin-top: 6px;
+}
+.remember-manager {
+  gap: 8px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.remember-manager input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.remember-manager + small {
+  margin: 5px 0 0 25px;
+}
+.manager-actions,
+.web-devices .actions {
+  gap: 9px;
+  flex-wrap: wrap;
+  margin-top: 22px;
+}
+.web-devices button {
+  min-height: 42px;
+}
+.web-devices .primary {
+  gap: 7px;
+}
+.pair-guide ol {
+  padding: 0;
+  list-style: none;
+  counter-reset: pairing;
+  margin: 22px 0;
+}
+.pair-guide li {
+  counter-increment: pairing;
+  position: relative;
+  padding-left: 41px;
+  margin-bottom: 20px;
+  font-size: 14px;
+}
+.pair-guide li:before {
+  content: counter(pairing);
+  display: grid;
+  place-items: center;
+  position: absolute;
+  left: 0;
+  top: 1px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--soft);
+  font-weight: bold;
+}
+.pair-guide li small {
+  margin-top: 4px;
+}
+.pair-guide details {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.pair-guide summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 14px;
+}
+.web-devices .grant-pane header {
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.web-devices .grant-pane header button {
+  font-size: 13px;
+  padding-inline: 12px;
+}
+.web-devices .balance {
+  border-top: 1px solid var(--line);
+  padding: 13px 0;
+}
+.web-devices .balance button {
+  background: var(--wash);
+  color: var(--gold);
+}
+.web-devices .balance br {
+  display: none;
+}
+.web-devices .pair-qr {
+  width: min(245px, 100%);
+  margin: 16px auto 8px;
+  image-rendering: pixelated;
+}
+.web-devices .pair-qr + small {
+  text-align: center;
+}
+.web-devices .invite-pane input {
+  font-size: 18px;
+  letter-spacing: 0.25em;
+  text-align: center;
+  margin-top: 6px;
+}
+.web-devices .invite-pane input::placeholder {
+  font-size: 14px;
+  letter-spacing: normal;
+}
+.manager-sync {
+  margin-top: 18px;
+}
+.manager-sync p {
+  margin: 4px 0 0;
+}
+.manager-sync > div {
+  flex: 1 1 260px;
+}
+.center-link {
+  gap: 8px;
+  margin-bottom: 15px;
+}
+@media (max-width: 1080px) {
+  .manager-grid,
+  .web-devices .device-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 520px) {
+  .manager-actions button {
+    width: 100%;
+  }
+  .manager-status {
+    padding: 14px 16px;
+  }
+  .manager-status button {
+    padding: 2px;
+    min-height: 34px;
+  }
+  .manager-sync button {
+    width: 100%;
+  }
+  .web-devices .grant-pane header h3 {
+    font-size: 16px;
+  }
+}

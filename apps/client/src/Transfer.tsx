@@ -79,6 +79,7 @@ function delta(current: Snapshot, next: Snapshot) {
   return changes;
 }
 export function Transfer({
+  manageSync,
   fresh,
   initial,
   consumed,
@@ -87,6 +88,7 @@ export function Transfer({
   saved,
   apply,
 }: {
+  manageSync?: string | null;
   fresh: boolean;
   initial: Invitation | null;
   consumed: () => void;
@@ -287,6 +289,23 @@ export function Transfer({
       !!head.data && !linked && fresh,
     );
   }
+  const requested = useRef(false);
+  useEffect(() => {
+    if (manageSync == null || requested.current || !details.current || !saved)
+      return;
+    requested.current = true;
+    details.current.open = true;
+    details.current.scrollIntoView();
+    if (
+      !manageSync ||
+      auto.session ||
+      (previous?.sync && previous.sync.endpoint !== location.origin)
+    )
+      return;
+    address(location.origin);
+    token(manageSync);
+    void run(() => inspect(location.origin, manageSync));
+  }, [manageSync, saved, auto.session, previous]);
   async function commit() {
     if (!plan || !preview || preview.current !== data || !saved) return;
     if (plan.blocked) throw Error(incompatibleMessage);

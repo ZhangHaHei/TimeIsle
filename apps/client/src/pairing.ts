@@ -89,7 +89,9 @@ export async function deviceRequest<T extends keyof Replies>(
   if (response.status === 409)
     throw Error("确认码不匹配，请核对新设备上的六位数字");
   if (response.status === 403)
-    throw Error("请在持有原始设备令牌的设备上管理配对");
+    throw Error(
+      "管理验证失败，请使用服务器的原始设备令牌。扫码取得的令牌没有管理权限。",
+    );
   if (!response.ok) throw Error("设备操作失败，请检查服务器与连接后重试");
   return response.json();
 }

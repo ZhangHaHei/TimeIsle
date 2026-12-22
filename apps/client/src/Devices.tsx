@@ -9,7 +9,7 @@ import {
 } from "./pairing";
 import { endpointOf } from "./sync";
 
-function describe(e: unknown) {
+export function describe(e: unknown) {
   return e instanceof Error &&
     !(e instanceof TypeError || e instanceof DOMException)
     ? e.message
@@ -28,24 +28,35 @@ function Expiry({ until, expire }: { until: number; expire: () => void }) {
   return <small>剩余 {Math.max(0, Math.ceil((until - now) / 1000))} 秒</small>;
 }
 
+export type GrantList = Awaited<
+  ReturnType<typeof deviceRequest<"list">>
+>["devices"];
+export async function newInvite(server: string, token: string) {
+  const endpoint = endpointOf(server);
+  const { invite, ttl } = await deviceRequest(endpoint, "create", token);
+  return {
+    invite,
+    until: Date.now() + ttl * 1000,
+    qr: renderQR(endpoint, invite),
+  };
+}
 export function ManageDevices({
   server,
   token,
+  center,
 }: {
   server: string;
   token: string;
+  center?: {
+    devices: GrantList;
+    initial: Awaited<ReturnType<typeof newInvite>> | null;
+  };
 }) {
-  const [active, set] = useState<{
-    invite: string;
-    until: number;
-    qr: string;
-  } | null>(null);
+  const [active, set] = useState(center?.initial ?? null);
   const [code, enter] = useState("");
   const [notice, say] = useState("");
   const [busy, wait] = useState(false);
-  const [list, update] = useState<
-    Awaited<ReturnType<typeof deviceRequest<"list">>>["devices"] | null
-  >(null);
+  const [list, update] = useState<GrantList | null>(center?.devices ?? null);
   async function run(action: () => Promise<void>) {
     wait(true);
     say("");
@@ -58,14 +69,8 @@ export function ManageDevices({
     }
   }
   async function create() {
-    const endpoint = endpointOf(server);
-    const { invite, ttl } = await deviceRequest(endpoint, "create", token);
     enter("");
-    set({
-      invite,
-      until: Date.now() + ttl * 1000,
-      qr: renderQR(endpoint, invite),
-    });
+    set(await newInvite(server, token));
   }
   async function refresh() {
     update((await deviceRequest(server, "list", token)).devices);
@@ -80,95 +85,130 @@ export function ManageDevices({
   }
   return (
     <div className="device-panel">
-      <h3>配对与授权</h3>
-      {!active ? (
-        <div className="actions">
-          <button className="soft" disabled={busy} onClick={() => run(create)}>
-            <QrCode />
-            生成配对二维码
-          </button>
-          <button
-            disabled={busy}
-            onClick={() => (list ? update(null) : run(refresh))}
-          >
-            {list ? "收起设备" : "管理配对设备"}
-          </button>
-        </div>
-      ) : (
-        <>
+      <div className="invite-pane">
+        <h3>{center ? "添加新设备" : "配对与授权"}</h3>
+        {center && !active && (
           <p>
-            用手机相机扫码打开网页版，或在应用内拍照识别。只输入自己设备显示的确认码。
+            生成一次性二维码，在新设备的「设置 →
+            私人服务器同步」中选择「扫码加入」。
           </p>
-          <img className="pair-qr" alt="时光屿临时配对二维码" src={active.qr} />
-          <Expiry
-            until={active.until}
-            expire={() => {
-              set(null);
-              say("邀请已过期，请重新生成");
-            }}
-          />
-          <label>
-            新设备上的确认码
-            <input
-              inputMode="numeric"
-              autoComplete="off"
-              value={code}
-              placeholder="六位数字"
-              onChange={(e) =>
-                enter(e.target.value.replace(/\D/g, "").slice(0, 6))
-              }
-            />
-          </label>
+        )}
+        {!active ? (
           <div className="actions">
             <button
-              className="primary"
-              disabled={busy || code.length !== 6}
-              onClick={() => run(() => finish("approve"))}
+              className={center ? "primary" : "soft"}
+              disabled={busy}
+              onClick={() => run(create)}
             >
-              授权这台设备
+              <QrCode />
+              生成配对二维码
             </button>
-            <button disabled={busy} onClick={() => run(() => finish("cancel"))}>
-              取消邀请
+            {!center && (
+              <button
+                disabled={busy}
+                onClick={() => (list ? update(null) : run(refresh))}
+              >
+                {list ? "收起设备" : "管理配对设备"}
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <p>
+              用手机相机扫码打开网页版，或在应用内拍照识别。只输入自己设备显示的确认码。
+            </p>
+            <img
+              className="pair-qr"
+              alt="时光屿临时配对二维码"
+              src={active.qr}
+            />
+            <Expiry
+              until={active.until}
+              expire={() => {
+                set(null);
+                say("邀请已过期，请重新生成");
+              }}
+            />
+            <label>
+              新设备上的确认码
+              <input
+                inputMode="numeric"
+                autoComplete="off"
+                value={code}
+                placeholder="六位数字"
+                onChange={(e) =>
+                  enter(e.target.value.replace(/\D/g, "").slice(0, 6))
+                }
+              />
+            </label>
+            <div className="actions">
+              <button
+                className="primary"
+                disabled={busy || code.length !== 6}
+                onClick={() => run(() => finish("approve"))}
+              >
+                授权这台设备
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => run(() => finish("cancel"))}
+              >
+                取消邀请
+              </button>
+            </div>
+          </>
+        )}
+        {notice && <p role="status">{notice}</p>}
+      </div>
+      <div className="grant-pane">
+        {center && (
+          <header>
+            <h3>已配对设备 · {list?.length ?? 0}</h3>
+            <button
+              className="soft"
+              disabled={busy}
+              onClick={() => run(refresh)}
+            >
+              刷新列表
             </button>
-          </div>
-        </>
-      )}
-      {list?.length === 0 && <small>暂无已配对设备</small>}
-      {list?.map((device) => (
-        <div className="balance" key={device.id}>
-          <div>
-            <b>{device.label}</b>
-            <br />
-            <small>
-              {new Date(device.created * 1000).toLocaleString()} ·{" "}
-              {device.id.slice(0, 6)}
-            </small>
-          </div>
-          <button
-            className="soft"
-            disabled={busy}
-            onClick={() => {
-              if (
-                window.confirm(
-                  "撤销「" +
-                    device.label +
-                    "」的同步权限？设备上的本地内容会保留。",
+          </header>
+        )}
+        {list?.length === 0 && <small>暂无已配对设备</small>}
+        {list?.map((device) => (
+          <div className="balance" key={device.id}>
+            <div>
+              <b>{device.label}</b>
+              <br />
+              <small>
+                {new Date(device.created * 1000).toLocaleString()} ·{" "}
+                {device.id.slice(0, 6)}
+              </small>
+            </div>
+            <button
+              className="soft"
+              disabled={busy}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "撤销「" +
+                      device.label +
+                      "」的同步权限？设备上的本地内容会保留。",
+                  )
                 )
-              )
-                void run(async () => {
-                  await deviceRequest(server, "revoke", token, {
-                    id: device.id,
+                  void run(async () => {
+                    await deviceRequest(server, "revoke", token, {
+                      id: device.id,
+                    });
+                    await refresh();
+                    say("已撤销授权");
                   });
-                  await refresh();
-                  say("已撤销授权");
-                });
-            }}
-          >
-            撤销授权
-          </button>
-        </div>
-      ))}
-      {notice && <p role="status">{notice}</p>}
+              }}
+            >
+              撤销授权
+            </button>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

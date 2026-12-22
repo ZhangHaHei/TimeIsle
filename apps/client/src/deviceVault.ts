@@ -15,7 +15,10 @@ function context(point: Pick<Session, "endpoint" | "space">) {
 }
 
 // This database never enters the workspace, recovery points, exports or sync.
-async function transact(update?: Entry | null): Promise<Entry | undefined> {
+async function transact(
+  update?: Entry | null,
+  slot = 1,
+): Promise<Entry | undefined> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open("timeisle-device", 1);
     req.onupgradeneeded = () => req.result.createObjectStore("login");
@@ -29,9 +32,9 @@ async function transact(update?: Entry | null): Promise<Entry | undefined> {
         update === undefined ? "readonly" : "readwrite",
       );
       const store = tx.objectStore("login");
-      if (update) store.put(update, 1);
-      if (update === null) store.delete(1);
-      const request = store.get(1);
+      if (update) store.put(update, slot);
+      if (update === null) store.delete(slot);
+      const request = store.get(slot);
       tx.oncomplete = () => resolve(request.result);
       tx.onabort = () => reject(tx.error);
     });
@@ -40,7 +43,7 @@ async function transact(update?: Entry | null): Promise<Entry | undefined> {
   }
 }
 
-export async function remember(session: Session) {
+async function save(session: Session, slot: number) {
   const key = await crypto.subtle.generateKey(
     { name: "AES-GCM", length: 256 },
     false,
@@ -52,11 +55,14 @@ export async function remember(session: Session) {
     key,
     encoder.encode(session.token),
   );
-  await transact({ key, iv, ciphertext });
+  await transact({ key, iv, ciphertext }, slot);
 }
 
-export async function restore(point: SyncPoint): Promise<Session | null> {
-  const entry = await transact();
+async function load(
+  point: Pick<Session, "endpoint" | "space">,
+  slot: number,
+): Promise<Session | null> {
+  const entry = await transact(undefined, slot);
   if (!entry) return null;
   const token = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: entry.iv, additionalData: context(point) },
@@ -70,4 +76,16 @@ export async function restore(point: SyncPoint): Promise<Session | null> {
     remembered: true,
   };
 }
+export const remember = (session: Session) => save(session, 1);
+export const restore = (point: SyncPoint) => load(point, 1);
 export const forget = () => transact(null);
+
+// A web management login never enables background sync. Bind it to this origin.
+const webPoint = () => ({
+  endpoint: location.origin,
+  space: "web-device-management",
+});
+export const saveManager = (token: string) =>
+  save({ ...webPoint(), token, remembered: true }, 2);
+export const loadManager = async () => (await load(webPoint(), 2))?.token;
+export const forgetManager = () => transact(null, 2);
