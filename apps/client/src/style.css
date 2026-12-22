@@ -246,6 +246,60 @@ main {
   padding: 0 clamp(20px, 3.2vw, 60px);
   gap: 15px;
 }
+html:has(.sync-badge) {
+  scroll-padding-top: 76px;
+}
+.top:has(.sync-badge) {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+.sync-badge {
+  flex: none;
+  gap: 5px;
+  padding: 6px 9px;
+  color: var(--accent);
+  background: var(--soft);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.sync-badge:is(
+  [data-state="离线"],
+  [data-state="已暂停"],
+  [data-state="重试中"]
+) {
+  background: var(--wash);
+  color: var(--gold);
+}
+.sync-badge[data-state="手动同步"] {
+  color: var(--muted);
+  background: var(--bg);
+}
+@media (max-width: 440px) {
+  .top:has(.sync-badge) {
+    gap: 4px;
+  }
+  .top .sync-badge {
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 360px) {
+  .top .sync-badge svg {
+    display: none;
+  }
+}
+.sync-choice {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.sync-choice label.inline {
+  display: flex;
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+.sync-choice input[type="checkbox"] {
+  margin: 0;
+}
 .top > b {
   padding-left: 18px;
   border-left: 1px solid var(--line);

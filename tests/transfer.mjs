@@ -30,9 +30,14 @@ async function preview(p, key) {
   await click(p, "预览同步");
   await p.getByText("同步预览", { exact: true }).waitFor();
 }
-async function confirm(p) {
+async function confirm(p, automatic = false) {
+  const choice = p.getByLabel("自动同步并记住此设备");
+  if (automatic) assert.ok(await choice.isChecked());
+  else await choice.uncheck();
   await click(p, "确认同步");
   await p.getByText("同步完成，已保存到本机", { exact: true }).waitFor();
+  if (!automatic)
+    await p.locator('.sync-badge[data-state="手动同步"]').waitFor();
 }
 async function capture(p, title) {
   await nav(p, "此刻");
@@ -102,6 +107,7 @@ try {
   await enable(a, key);
   await enable(b, other);
   await b.context().setOffline(true);
+  await b.locator('.sync-badge[data-state="离线"]').waitFor();
   await capture(b, "断网自动重连");
   await nav(b, "设置");
   await b.locator(".syncbox summary").click();
@@ -111,6 +117,7 @@ try {
   );
   await b.context().setOffline(false);
   await uploaded;
+  await b.locator('.sync-badge[data-state="已同步"]').waitFor();
   await nav(a, "收件箱");
   await a.evaluate(() => window.dispatchEvent(new Event("online")));
   await a.getByText("断网自动重连", { exact: true }).waitFor();
@@ -145,17 +152,36 @@ try {
   await phone
     .getByText("同步预览", { exact: true })
     .waitFor({ timeout: 10000 });
-  await confirm(phone);
-  await click(phone, "开启本次自动同步");
-  await click(phone, "记住此设备");
+  await confirm(phone, true);
   await phone.getByText("停止同步并忘记此设备", { exact: true }).waitFor();
   await phone.reload();
   await nav(phone, "设置");
   await phone.locator(".syncbox summary").click();
   await phone.getByText(/已同步 ·/).waitFor();
-  assert.ok(
-    await phone.evaluate(() => document.body.scrollWidth <= innerWidth),
+  await phone.locator('.sync-badge[data-state="已同步"]').waitFor();
+  for (const width of [320, 390]) {
+    await phone.setViewportSize({ width, height: 800 });
+    await phone.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    assert.ok(
+      await phone.evaluate(() => {
+        const header = document.querySelector(".top");
+        return (
+          document.body.scrollWidth <= innerWidth &&
+          header.getBoundingClientRect().top === 0 &&
+          header.scrollWidth <= innerWidth
+        );
+      }),
+    );
+  }
+  const phoneUpload = phone.waitForResponse(
+    (r) => r.request().method() === "PUT" && r.ok(),
   );
+  await capture(phone, "自动同步重启验证");
+  await phoneUpload;
+  await phone.locator('.sync-badge[data-state="已同步"]').waitFor();
+  await nav(b, "收件箱");
+  await b.evaluate(() => window.dispatchEvent(new Event("online")));
+  await b.getByText("自动同步重启验证", { exact: true }).waitFor();
   a.once("dialog", (dialog) => dialog.accept());
   await click(a, "撤销授权");
   await a.getByText("已撤销授权", { exact: true }).waitFor();

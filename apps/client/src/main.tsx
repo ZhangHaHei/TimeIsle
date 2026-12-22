@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import {
   Sun,
   Sunrise,
+  Cloud,
+  CloudOff,
   Inbox,
   CalendarDays,
   CalendarCheck,
@@ -2120,6 +2122,34 @@ function App({ workspace }: { workspace: Workspace }) {
           </button>
           <b>{page}</b>
           {controls.button}
+          {auto.badge && (
+            <button
+              className="sync-badge"
+              data-state={auto.badge}
+              title={auto.warning || auto.status || auto.badge}
+              aria-label={"同步设置 · " + auto.badge}
+              onClick={() => {
+                if (page === "设置") {
+                  const box =
+                    document.querySelector<HTMLDetailsElement>(".syncbox");
+                  if (box) {
+                    box.open = true;
+                    box.scrollIntoView({ block: "center" });
+                  }
+                } else {
+                  go("设置");
+                  fromManager("");
+                }
+              }}
+            >
+              {auto.badge === "离线" ? (
+                <CloudOff size={15} />
+              ) : (
+                <Cloud size={15} />
+              )}
+              {auto.badge}
+            </button>
+          )}
           <button
             className="search"
             aria-label="搜索"

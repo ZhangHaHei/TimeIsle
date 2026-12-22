@@ -125,6 +125,7 @@ export function Transfer({
   useEffect(() => {
     if (preview) review.current?.focus();
   }, [preview]);
+  const [automatic, setAutomatic] = useState(true);
   const [replace, mode] = useState(false);
   const [picks, pick] = useState<Record<string, Choice>>({});
   const [versions, history] = useState<HistoryList | null>(null);
@@ -342,6 +343,8 @@ export function Transfer({
     if (live.current !== data) throw Error("本机已有新修改，请重新预览");
     history(null);
     if (!remote) auto.stop();
+    else if (automatic && next.local?.sync) auto.start(secret, next.local.sync);
+    else if (auto.session) auto.stop();
     stage(null);
     wait(next);
     apply(next);
@@ -406,7 +409,7 @@ export function Transfer({
           私人服务器同步
         </summary>
         <p>
-          首次请预览并确认同步。开启后，图片、原文和计时会自动同步到已确认的空间。可在同步成功后选择记住此设备。仅在自己信任的设备上开启。
+          首次确认后默认记住此设备。应用打开时，图片、原文和计时会自动同步到已确认的空间。
         </p>
         {previous?.sync && (
           <small>
@@ -417,6 +420,11 @@ export function Transfer({
           <>
             <p>{previous?.sync?.endpoint}</p>
             <p role="status">{auto.status}</p>
+            {auto.saveError && (
+              <p role="alert">
+                无法记住设备，本次仍会自动同步。请检查本机存储权限后重试。
+              </p>
+            )}
             <p>暂停自动同步后可查看历史版本、导入或回退。</p>
             <button
               className="soft"
@@ -724,6 +732,24 @@ export function Transfer({
               ? "两端计时以本次选择为准。"
               : "恢复后会清除本机记住的同步登录。旧文件只恢复已累计的计时。"}
           </p>
+          {remote && (
+            <div className="sync-choice">
+              <label className="inline">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={automatic}
+                  onChange={(event) => setAutomatic(event.target.checked)}
+                />
+                自动同步并记住此设备
+              </label>
+              <small>
+                重新打开后自动同步。共用设备请取消勾选，仅同步这一次。
+                {!secret.trim().startsWith("ti_paired_") &&
+                  "记住原始令牌也会保留设备管理权限。"}
+              </small>
+            </div>
+          )}
           {preview.current !== data && <p>本机已有新修改，请重新预览。</p>}
           <div className="actions">
             <button disabled={busy} onClick={() => stage(null)}>

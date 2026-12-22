@@ -87,7 +87,12 @@ try {
   await click(panel, "预览网页同步");
   await a.getByText("同步预览", { exact: true }).waitFor();
   assert.equal(await version(), 0);
-  await confirm(a);
+  await confirm(a, true);
+  await a.getByText("已记住此设备，重启将自动同步。").waitFor();
+  await a.reload();
+  await a.locator('.sync-badge[data-state="已同步"]').waitFor();
+  await click(a, "同步设置 · 已同步");
+  await a.getByText("停止同步并忘记此设备", { exact: true }).waitFor();
   assert.equal(await version(), 1);
   await nav(a, "设备管理");
   await click(panel, "刷新列表");
@@ -97,8 +102,15 @@ try {
   await panel.getByText("已撤销授权", { exact: true }).waitFor();
   await click(b, "确认同步");
   await b.getByText(/设备令牌无效或已撤销/).waitFor();
+  assert.equal(await b.locator(".sync-badge").count(), 0);
   await click(panel, "退出设备管理");
-  await panel.getByLabel("管理员令牌").waitFor();
+  await panel.getByText(/当前同步登录仍可管理设备/).waitFor();
+  await a.reload();
+  await a.locator('.sync-badge[data-state="已同步"]').waitFor();
+  await panel.getByText(/当前同步登录仍可管理设备/).waitFor();
+  await click(a, "同步设置 · 已同步");
+  await click(a, "停止同步并忘记此设备");
+  await nav(a, "设备管理");
   await a.reload();
   await panel.getByLabel("管理员令牌").waitFor();
   await a.waitForFunction(

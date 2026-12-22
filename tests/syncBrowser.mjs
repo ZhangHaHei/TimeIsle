@@ -30,7 +30,10 @@ async function preview(p, key) {
   await click(p, "预览同步");
   await p.getByText("同步预览", { exact: true }).waitFor();
 }
-async function confirm(p) {
+async function confirm(p, automatic = false) {
+  const choice = p.getByLabel("自动同步并记住此设备");
+  if (automatic) assert.ok(await choice.isChecked());
+  else await choice.uncheck();
   await click(p, "确认同步");
   await p.getByText("同步完成，已保存到本机", { exact: true }).waitFor();
 }
