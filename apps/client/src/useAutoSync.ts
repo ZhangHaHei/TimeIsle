@@ -168,11 +168,18 @@ export function useAutoSync(
       }
     }
     function wake() {
-      if (!running && !document.hidden) schedule(100);
+      // Flush a saved edit before Android suspends the WebView. Recheck on return.
+      if (!running) {
+        if (document.hidden) {
+          clearTimeout(timer);
+          void run();
+        } else schedule(100);
+      }
     }
     window.addEventListener("online", wake);
     document.addEventListener("visibilitychange", wake);
-    schedule(1000);
+    if (document.hidden) void run();
+    else schedule(1000);
     return () => {
       controller.abort();
       clearTimeout(timer);

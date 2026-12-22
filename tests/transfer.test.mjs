@@ -271,3 +271,43 @@ test("零散的老数据和曾修改的投入不能仅凭标题折叠", () => {
   };
   assert.equal(reconcile(personal, b).data.items.length, 21);
 });
+
+test("S03 同一专注在另一端已结束，离线暂停不能复活它或阻止下一次开始", () => {
+  const seedData = seed();
+  const id = seedData.items.find((x) => x.kind === "待办").id;
+  const running = { id, begin: 100, start: 100, ms: 0 };
+  const base = { ...seedData, logs: [], timer: running };
+  const local = { ...base, timer: { ...running, start: 0, ms: 1000 } };
+  const log = {
+    ...seedData.logs[0],
+    time: 100,
+    tid: id,
+    id: "session-100-" + id,
+    manual: false,
+    sec: 2,
+  };
+  const remote = { ...base, logs: [log], timer: null };
+  for (const [a, b] of [
+    [local, remote],
+    [remote, local],
+  ]) {
+    const result = reconcile(a, b, base);
+    assert.deepEqual(result.conflicts, []);
+    assert.deepEqual(result.data.logs, [log]);
+    assert.equal(result.data.timer, null);
+  }
+  const next = { ...running, begin: 5000, start: 5000 };
+  const renewed = reconcile(local, { ...remote, timer: next }, base);
+  assert.deepEqual(renewed.data.timer, next);
+  assert.equal(renewed.conflicts.length, 0);
+  const manual = { ...base, logs: [{ ...log, manual: true, id: "manual" }] };
+  assert.deepEqual(reconcile(local, manual, base).data.timer, local.timer);
+  const other = { ...next, begin: 6500, start: 6500 };
+  assert.ok(
+    reconcile(
+      { ...base, timer: other },
+      { ...base, timer: next },
+      base,
+    ).conflicts.some((x) => x.key === "timer"),
+  );
+});

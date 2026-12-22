@@ -17,6 +17,7 @@ import uvicorn
 from workspace import create_app
 from copy_workspace import copy_workspace
 from archive_workspace import archive
+from verify_backup import verify_backup
 
 
 class Server:
@@ -105,6 +106,7 @@ class WorkspaceTest(unittest.TestCase):
                     self.assertEqual(archive(s.path, folder), 1)
                 snapshots = sorted(folder.glob("daily-*.sqlite"))
                 self.assertEqual(len(snapshots), 14)
+                self.assertEqual(verify_backup(snapshots[-1]), 1)
                 self.assertTrue(manual.exists())
                 with tempfile.TemporaryDirectory() as restored:
                     copy_workspace(snapshots[-1], Path(restored) / "workspace.db")

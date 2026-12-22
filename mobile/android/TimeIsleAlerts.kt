@@ -1,0 +1,116 @@
+package com.zhanghahei.timeisle
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.webkit.WebView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONArray
+import org.json.JSONObject
+
+// The native side only receives dates and timer state. No titles, notes or login data.
+object TimeIsleAlerts {
+    private const val TASKS = "timeisle.reminders"
+    private const val FOCUS = "timeisle.focus"
+    private const val REMINDER_ID = 4201
+    private const val TIMER_ID = 4202
+    private fun prefs(c: Context) = c.getSharedPreferences("timeisle_alerts", Context.MODE_PRIVATE)
+    private fun manager(c: Context) = requireNotNull(c.getSystemService(NotificationManager::class.java))
+    private fun allowed(c: Context): Boolean = manager(c).areNotificationsEnabled() &&
+        (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+
+    fun attach(activity: Activity, web: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        WebViewCompat.addWebMessageListener(web, "TimeIsleAlerts", setOf("http://tauri.localhost", "https://tauri.localhost")) { _, message, _, main, reply ->
+            if (!main) return@addWebMessageListener
+            val cmd = runCatching { JSONObject(message.data ?: "") }.getOrNull() ?: return@addWebMessageListener
+            val store = prefs(activity)
+            when (cmd.optString("action")) {
+                "enable" -> {
+                    store.edit().putBoolean("enabled", true).apply()
+                    if (!allowed(activity)) {
+                        if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                            activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4200)
+                        else activity.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + activity.packageName)))
+                    }
+                }
+                "disable" -> {
+                    store.edit().clear().apply()
+                    alarm(activity).cancel(pending(activity))
+                    manager(activity).cancel(REMINDER_ID)
+                    manager(activity).cancel(TIMER_ID)
+                }
+                "update" -> if (store.getBoolean("enabled", false) && allowed(activity)) {
+                    val dates = cmd.optJSONArray("dates") ?: JSONArray()
+                    val now = System.currentTimeMillis()
+                    val upcoming = (0 until dates.length()).map { dates.optLong(it) }.filter { it > now }.distinct().sorted()
+                    val saved = store.getString("dates", null)
+                    if (saved != JSONArray(upcoming).toString()) {
+                        fire(activity)
+                        schedule(activity, upcoming)
+                    }
+                    val start = cmd.optLong("runningSince")
+                    val paused = cmd.optBoolean("paused")
+                    if (start > 0 || paused) {
+                        val b = notification(activity, FOCUS, "专注计时", TIMER_ID)
+                            .setSmallIcon(android.R.drawable.ic_media_play)
+                            .setContentTitle(if (paused) "专注已暂停" else "正在专注")
+                            .setContentText("点按返回时光屿")
+                            .setOnlyAlertOnce(true).setOngoing(true)
+                        if (!paused) b.setShowWhen(true).setWhen(start).setUsesChronometer(true)
+                        manager(activity).notify(TIMER_ID, b.build())
+                    } else manager(activity).cancel(TIMER_ID)
+                }
+            }
+            reply.postMessage(if (!store.getBoolean("enabled", false)) "off" else if (allowed(activity)) "on" else "blocked")
+        }
+    }
+    private fun pending(c: Context) = PendingIntent.getBroadcast(c, REMINDER_ID, Intent(c, ReminderReceiver::class.java),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    private fun alarm(c: Context) = requireNotNull(c.getSystemService(AlarmManager::class.java))
+    private fun schedule(c: Context, dates: List<Long>) {
+        prefs(c).edit().putString("dates", JSONArray(dates).toString()).apply()
+        val next = dates.firstOrNull()
+        if (next == null) alarm(c).cancel(pending(c))
+        else alarm(c).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending(c))
+    }
+    private fun notification(c: Context, channel: String, label: String, id: Int): Notification.Builder {
+        val b = if (Build.VERSION.SDK_INT >= 26) {
+            val level = if (channel == FOCUS) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_DEFAULT
+            manager(c).createNotificationChannel(NotificationChannel(channel, label, level))
+            Notification.Builder(c, channel)
+        } else Notification.Builder(c)
+        val launch = c.packageManager.getLaunchIntentForPackage(c.packageName)
+        if (launch != null) b.setContentIntent(PendingIntent.getActivity(c, id, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        return b.setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false)
+    }
+    fun fire(c: Context) {
+        val store = prefs(c)
+        if (!store.getBoolean("enabled", false) || !allowed(c)) return
+        val raw = JSONArray(store.getString("dates", "[]") ?: "[]")
+        val now = System.currentTimeMillis()
+        val dates = (0 until raw.length()).map { raw.getLong(it) }
+        if (dates.any { it <= now }) {
+            val n = notification(c, TASKS, "待办提醒", REMINDER_ID)
+                .setSmallIcon(android.R.drawable.ic_popup_reminder)
+                .setContentTitle("有待办到提醒时间了").setContentText("打开时光屿查看")
+                .setAutoCancel(true).build()
+            manager(c).notify(REMINDER_ID, n)
+        }
+        schedule(c, dates.filter { it > now })
+    }
+}
+
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = TimeIsleAlerts.fire(context)
+}

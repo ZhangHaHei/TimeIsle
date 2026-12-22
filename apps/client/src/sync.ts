@@ -528,11 +528,25 @@ export function reconcile(
   const logs = rows("logs", local.logs, remote.logs, base?.logs).sort(
     (a, b) => b.time - a.time,
   );
+  // Finishing a session supersedes a concurrent pause/resume of that same session.
+  // Keep unrelated starts and conflicting end notes for explicit comparison.
+  function live(timer: Snapshot["timer"]) {
+    if (!timer) return null;
+    const session = "session-" + timer.begin + "-" + timer.id;
+    return logs.some(
+      (l) =>
+        !l.manual &&
+        l.tid === timer.id &&
+        (l.time === timer.begin || l.id === session),
+    )
+      ? null
+      : timer;
+  }
   const timer = resolve(
     "timer",
-    local.timer,
-    remote.timer,
-    base?.timer ?? null,
+    live(local.timer),
+    live(remote.timer),
+    live(base?.timer ?? null),
     (t) =>
       t
         ? (items.find((i) => i.id === t.id)?.title ?? "计时") +
@@ -544,16 +558,6 @@ export function reconcile(
           " 秒"
         : "无计时",
   );
-  // An ended session cannot be resurrected from a stale client.
-  const ended =
-    timer &&
-    logs.some(
-      (l) =>
-        !l.manual &&
-        l.tid === timer.id &&
-        (l.time === timer.begin ||
-          l.id === "session-" + timer.begin + "-" + timer.id),
-    );
   // A project removed on one device can still have new children on another.
   // Honor the project decision while keeping those children as independent items.
   const projects = new Set(
@@ -566,11 +570,7 @@ export function reconcile(
       items[index] = { ...i, project: "" };
     }
   }
-  if (
-    timer &&
-    !ended &&
-    !items.some((i) => i.id === timer.id && i.kind === "待办")
-  ) {
+  if (timer && !items.some((i) => i.id === timer.id && i.kind === "待办")) {
     const active = [...local.items, ...remote.items].find(
       (i) => i.id === timer.id && i.kind === "待办",
     );
@@ -617,8 +617,7 @@ export function reconcile(
     items,
     logs,
     timer:
-      ended ||
-      (timer && !items.some((i) => i.id === timer.id && i.kind === "待办"))
+      timer && !items.some((i) => i.id === timer.id && i.kind === "待办")
         ? null
         : timer,
     dark: local.dark,

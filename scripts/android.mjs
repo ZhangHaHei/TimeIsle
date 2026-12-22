@@ -28,3 +28,38 @@ if (!manifest.includes(activity))
   );
 mkdirSync(dir, { recursive: true });
 copyFileSync("mobile/android/ShareActivity.kt", dir + "/ShareActivity.kt");
+
+copyFileSync("mobile/android/TimeIsleAlerts.kt", dir + "/TimeIsleAlerts.kt");
+const current = readFileSync(path, "utf8");
+if (!current.includes("com.zhanghahei.timeisle.ReminderReceiver")) {
+  writeFileSync(
+    path,
+    current
+      .replace(
+        "<application",
+        '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application',
+      )
+      .replace(
+        "</application>",
+        '<receiver android:name="com.zhanghahei.timeisle.ReminderReceiver" android:exported="false" />\n    </application>',
+      ),
+  );
+}
+const { identifier } = JSON.parse(
+  readFileSync("apps/client/src-tauri/tauri.conf.json", "utf8"),
+);
+const main =
+  root + "/java/" + identifier.replaceAll(".", "/") + "/MainActivity.kt";
+const entry = readFileSync(main, "utf8");
+if (!entry.includes("TimeIsleAlerts.attach")) {
+  const marker = "class MainActivity : TauriActivity() {";
+  if (!entry.includes(marker)) throw Error("无法接入 Android 提醒");
+  writeFileSync(
+    main,
+    entry.replace(
+      marker,
+      marker +
+        "\n  override fun onWebViewCreate(webView: android.webkit.WebView) {\n    super.onWebViewCreate(webView)\n    com.zhanghahei.timeisle.TimeIsleAlerts.attach(this, webView)\n  }",
+    ),
+  );
+}

@@ -92,6 +92,7 @@ import {
   webUrl,
   readingState,
 } from "./library";
+import { useAndroidAlerts } from "./useAndroidAlerts";
 import { useAutoSync } from "./useAutoSync";
 import { takeInvitation } from "./pairing";
 import { Attachments } from "./Attachments";
@@ -532,6 +533,7 @@ function App({ workspace }: { workspace: Workspace }) {
     receive();
     return () => window.removeEventListener("hashchange", receive);
   }, [modal, page]);
+  const androidAlerts = useAndroidAlerts(persisted);
   const auto = useAutoSync(d, d === persisted && !modal && !error, set);
   useShares(persisted, set, toast);
   const controls = useDesktop(workspace, modal, persisted === d, (command) => {
@@ -1158,6 +1160,7 @@ function App({ workspace }: { workspace: Workspace }) {
       return (
         <section>
           {controls.settings}
+          {androidAlerts}
           {hosted && (
             <button className="soft center-link" onClick={() => go("设备管理")}>
               <QrCode size={18} />
