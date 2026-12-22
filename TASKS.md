@@ -8,6 +8,11 @@
 - [x] Windows Tauri 2 可执行程序、SQLite 持久化和独立测试进程重启
 - [x] IndexedDB、原型同源迁移、并发修改保护和失败重试
 
+## 暂缓复测
+
+- [ ] TASK-001/019 · Android 真机配对。基线 95df6d7，等设备重新连接后用 TimeIsle Preview（com.zhanghahei.timeisle.preview）与旧版并行安装，保留旧版及数据。用隔离工作区验证拍照扫码、六位码确认、预览合并、记住设备、进程重启、撤销后停同步。已验证包名及浏览器流程，真机流程未验。
+- [ ] TASK-001 · macOS 桌面构建。基线 e65e2ff，[原构建](https://github.com/ZhangHaHei/TimeIsle/actions/runs/50929815271) 的 macOS 作业取消，重跑权限不足。待具备 macOS 构建环境后复测桌面构建、原生测试和重启登录。iOS 分享扩展构建单独记录。
+
 ## 开发中
 
 TASK-001/019 通过独立 Android 预览包验证配对，检查包名、调试签名与安装隔离。可直接改回常规构建，保留两端数据。
