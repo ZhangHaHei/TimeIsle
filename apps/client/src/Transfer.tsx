@@ -102,6 +102,7 @@ export function Transfer({
         ? location.origin
         : ""),
   );
+  const [credentialVersion, resetPanel] = useState(0);
   const [secret, token] = useState("");
   useEffect(() => {
     if (!auto.enabled && auto.session) {
@@ -191,6 +192,7 @@ export function Transfer({
     };
     return {
       ...merged,
+      sampleCount: "sampleCount" in merged ? merged.sampleCount : 0,
       detached: "detached" in merged ? merged.detached : [],
       blocked: !!remote && incompatible(result, remote.head),
       data: result,
@@ -462,6 +464,11 @@ export function Transfer({
                 忘记此设备
               </button>
             )}
+            {!secret.trim() && !auto.session && !initial && (
+              <p className="pair-help">
+                发起配对时，请在下方填入原始设备令牌，再点「生成配对二维码」。新设备点「扫码加入」，在发起端输入新设备显示的六位确认码。
+              </p>
+            )}
             <label>
               服务器地址
               <input
@@ -486,6 +493,7 @@ export function Transfer({
                 type="password"
                 autoComplete="off"
                 onChange={(e) => {
+                  resetPanel((n) => n + 1);
                   token(e.target.value);
                   stage(null);
                 }}
@@ -540,11 +548,17 @@ export function Transfer({
                 ))}
               </div>
             )}
-            {!busy &&
-              !preview &&
-              secret.trim() &&
+            {secret.trim() &&
               !secret.trim().startsWith("ti_paired_") &&
-              server.trim() && <ManageDevices server={server} token={secret} />}
+              server.trim() && (
+                <div hidden={busy}>
+                  <ManageDevices
+                    key={credentialVersion}
+                    server={server}
+                    token={secret}
+                  />
+                </div>
+              )}
             {previous?.sync && (
               <button
                 className="primary"
@@ -596,7 +610,13 @@ export function Transfer({
           )}
           {remote && !link && (
             <p>
-              首次连接此空间。请确认是否保留本机内容，合并会保留两端各自的示例。
+              首次连接此空间。请核对处理方式和应用后的总时长。合并会保留不同的个人记录。
+            </p>
+          )}
+          {plan.sampleCount > 0 && (
+            <p role="status">
+              已合并 {plan.sampleCount}{" "}
+              条重复示例（含投入记录），保留已有的个人内容。
             </p>
           )}
           <Summary label="本机" value={preview.current} />

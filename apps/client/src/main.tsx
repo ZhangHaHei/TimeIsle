@@ -164,7 +164,34 @@ function Modal({
     const el = dialog.current!;
     el.showModal();
     el.querySelector<HTMLElement>("[data-focus]")?.focus();
-    return () => el.close();
+    const view = window.visualViewport;
+    let frame = 0;
+    function fit() {
+      if (!view) return;
+      const top = Math.max(0, view.offsetTop);
+      const height = Math.min(view.height, window.innerHeight - top);
+      el.style.setProperty("--visible-height", height + "px");
+      el.style.setProperty("--visible-top", top + "px");
+      el.style.setProperty(
+        "--visible-bottom",
+        Math.max(0, window.innerHeight - top - height) + "px",
+      );
+    }
+    function resize() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fit);
+    }
+    fit();
+    view?.addEventListener("resize", resize);
+    view?.addEventListener("scroll", resize);
+    window.addEventListener("resize", resize);
+    return () => {
+      cancelAnimationFrame(frame);
+      view?.removeEventListener("resize", resize);
+      view?.removeEventListener("scroll", resize);
+      window.removeEventListener("resize", resize);
+      el.close();
+    };
   }, []);
   return (
     <dialog

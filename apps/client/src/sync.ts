@@ -5,6 +5,7 @@ import {
   sendImages,
   receiveImages,
 } from "./imageParts";
+import { alignSamples } from "./sampleMerge";
 import { noteText } from "./library";
 import type { Data, Snapshot, SyncPoint } from "./model";
 
@@ -332,6 +333,10 @@ export function reconcile(
   choices: Record<string, Choice> = {},
   copyTag = "copy",
 ) {
+  const aligned = base
+    ? { value: local, count: 0 }
+    : alignSamples(local, remote, same);
+  local = aligned.value;
   const conflicts: Conflict[] = [];
   function resolve<T>(
     key: string,
@@ -620,7 +625,7 @@ export function reconcile(
     dirs,
     pools: [...new Set([...remote.pools, ...local.pools])],
   };
-  return { data, conflicts, detached };
+  return { data, conflicts, detached, sampleCount: aligned.count };
 }
 export function anchor(
   d: Data,

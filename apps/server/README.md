@@ -12,6 +12,10 @@
 
 完成依赖安装和 `npm run build` 后，在仓库根目录运行 `python -B apps/server/upgrade_smoke.py`。使用临时数据库、回环地址和两个 Chrome 独立上下文，关闭时释放临时服务。
 
+## HTTPS 反向代理
+
+使用路径白名单时，除已有的设备接口、工作区和 revision，还需允许 `GET /api/v1/workspace/history`、`GET /api/v1/workspace/history/{number}` 和 `POST /api/v1/workspace/parts`。保留 Authorization、Accept 和 OPTIONS 预检，首页每次重新验证。上线前备份程序、工作区、设备授权库和代理配置。升级后以隔离工作区验收，确认匿名工作区请求返回 401。
+
 ## 图片传输
 
 升级前先备份数据库。服务启动时添加 incoming_parts 表。部署需包含 image_parts.py，反向代理需转发 Accept 并允许 POST /api/v1/workspace/parts。旧模式继续使用原 GET 和 PUT。不要记录请求体或令牌。

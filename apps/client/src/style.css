@@ -593,10 +593,33 @@ dialog {
 dialog {
   padding: 0;
   width: min(510px, 94vw);
-  max-height: 89dvh;
+  max-height: min(89dvh, calc(var(--visible-height, 100dvh) - 20px));
+  inset-block: var(--visible-top, 0px) var(--visible-bottom, 0px);
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px 90px;
 }
 dialog > div {
   padding: 24px;
+}
+@media (max-width: 760px), (max-height: 560px) {
+  dialog > div > footer,
+  dialog > div > form > footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    background: var(--paper);
+    margin-top: 12px;
+    padding-block: 9px;
+    border-top: 1px solid var(--line);
+  }
+  dialog footer button {
+    min-height: 44px;
+  }
+}
+.pair-help {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.65;
 }
 dialog::backdrop,
 .veil {

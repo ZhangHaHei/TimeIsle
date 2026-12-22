@@ -206,3 +206,68 @@ test("自动同步只查版本，冲突、版本回退、空间不符时禁止�
   assert.ok(calls.every(([, method]) => method === "GET"));
   assert.equal(local.items[0].title, "本机修改");
 });
+
+test("首次合并 95df6d7 的无标记示例与新版，85 分钟不翻倍", () => {
+  const a = seed(),
+    b = seed();
+  for (const i of a.items) {
+    delete i.demo;
+    delete i.completedAt;
+  }
+  for (const l of a.logs) delete l.demo;
+  b.items.push(make("收件箱", "电脑用户新增"));
+  const baseline = structuredClone(a);
+  const { data, conflicts, sampleCount } = reconcile(a, b);
+  assert.equal(conflicts.length, 0);
+  assert.equal(sampleCount, 23);
+  assert.equal(data.items.length, 21);
+  assert.equal(data.logs.length, 3);
+  assert.equal(
+    data.logs.reduce((s, l) => s + l.sec, 0),
+    5100,
+  );
+  assert.deepEqual(a, baseline);
+  assert.deepEqual(reconcile(data, b).data, data);
+});
+
+test("只对齐默认示例，保留同名记录、修改、引用、活动计时与独立历史", () => {
+  const a = seed(),
+    b = seed();
+  const [song, gameTask] = a.items;
+  a.items.push(
+    make("待办", song.title, {
+      links: [song.id],
+      source: song.id,
+      project: gameTask.project,
+    }),
+  );
+  a.timer = { id: song.id, begin: 1000, start: 0, ms: 0 };
+  a.logs.push({ ...a.logs[0], id: "manual", demo: false, manual: true });
+  a.items.at(-2).note = "个人修改";
+  const { data } = reconcile(a, b);
+  checked(data);
+  const personal = data.items.find((i) => i.source);
+  assert.equal(personal.source, b.items[0].id);
+  assert.deepEqual(personal.links, [b.items[0].id]);
+  assert.equal(personal.project, b.items[1].project);
+  assert.equal(data.timer.id, b.items[0].id);
+  assert.equal(data.logs.length, 4);
+  assert.equal(data.logs.find((l) => l.id === "manual").tid, b.items[0].id);
+  assert.equal(data.items.filter((i) => i.title === song.title).length, 2);
+  assert.ok(data.items.some((i) => i.note === "个人修改"));
+  const linked = reconcile(a, b, { ...a, items: [], logs: [], timer: null });
+  assert.equal(linked.sampleCount, 0);
+});
+
+test("零散的老数据和曾修改的投入不能仅凭标题折叠", () => {
+  const a = seed(),
+    b = seed();
+  a.logs[0].note = "自己记录";
+  assert.equal(reconcile(a, b).data.logs.length, 4);
+  const personal = {
+    ...a,
+    items: [{ ...a.items[0], demo: undefined }],
+    logs: [],
+  };
+  assert.equal(reconcile(personal, b).data.items.length, 21);
+});
