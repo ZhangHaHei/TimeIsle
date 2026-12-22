@@ -94,7 +94,9 @@ import { Projects, ProjectFields } from "./Projects";
 import { blockedProjects, closed, dayPlan, projectStamp } from "./dayPlan";
 import "./style.css";
 import "./planner.css";
-import { PracticeEditor, PracticeReport, DeviceChoices } from "./PracticeViews";
+import { DirectionCard, GrowthForm, Review, HomeTime } from "./GrowthViews";
+import { WEEK, clearSamples } from "./growth";
+import { PracticeEditor, DeviceChoices } from "./PracticeViews";
 import { report, reportWindow, recentPractice, resumeList } from "./practice";
 import "./practice.css";
 const icons: Record<string, LucideIcon> = {
@@ -199,7 +201,9 @@ function App({ workspace }: { workspace: Workspace }) {
     [note, write] = useState(""),
     [next, step] = useState(""),
     [day, pick] = useState(date()),
-    [period, range] = useState(7),
+    [period, range] = useState(WEEK),
+    [direction, setDirection] = useState(""),
+    [growthDir, setGrowthDir] = useState(""),
     [filter, filterBy] = useState("全部"),
     [ai, ask] = useState(""),
     [answer, reply] = useState(""),
@@ -241,6 +245,9 @@ function App({ workspace }: { workspace: Workspace }) {
     selected = options.find((t) => t.id === choice);
   const patch = (a: Partial<Data>) => set((old) => ({ ...old, ...a }));
   function save(item: Item) {
+    if (item.demo) item = { ...item, demo: undefined };
+    if (item.kind === "待办" && item.done !== byId(item.id)?.done)
+      item = { ...item, completedAt: item.done ? Date.now() : undefined };
     if (
       active &&
       ((item.id === active.project && (item.paused || closed(item))) ||
@@ -270,7 +277,14 @@ function App({ workspace }: { workspace: Workspace }) {
     show("");
     search("");
   }
+  function viewRecords(dir: string, span: number) {
+    go("统计");
+    setDirection(dir);
+    range(span);
+  }
   function go(name: string) {
+    setDirection("");
+    if (name === "回顾") range(WEEK);
     mark([]);
     archiveView(false);
     setPage(name);
@@ -325,6 +339,7 @@ function App({ workspace }: { workspace: Workspace }) {
     show(l ? "修正记录" : "补记");
   }
   function recordPractice(l: Log, remove = false) {
+    if (l.demo) l = { ...l, demo: undefined };
     if (editingLog && d.logs.find((x) => x.id === l.id) !== editingLog) {
       toast("该记录已变化，请关闭后重试");
       return;
@@ -402,10 +417,17 @@ function App({ workspace }: { workspace: Workspace }) {
       logs: [entry, ...d.logs.filter((l) => l.id !== entry.id)],
       items:
         !more && active.cadence
-          ? complete(d.items, active, today)
+          ? complete(d.items, active, today, Date.now())
           : tasks.includes(active)
             ? d.items.map((t) =>
-                t.id === active.id ? { ...t, done: !more && !t.repeat } : t,
+                t.id === active.id
+                  ? {
+                      ...t,
+                      demo: undefined,
+                      done: !more && !t.repeat,
+                      completedAt: !more && !t.repeat ? Date.now() : undefined,
+                    }
+                  : t,
               )
             : d.items,
     });
@@ -464,7 +486,7 @@ function App({ workspace }: { workspace: Workspace }) {
       return;
     }
     if (t.kind === "待办" && !t.done && t.cadence) {
-      patch({ items: complete(d.items, t, today) });
+      patch({ items: complete(d.items, t, today, Date.now()) });
       toast("已完成本期");
       reset();
       return;
@@ -591,6 +613,7 @@ function App({ workspace }: { workspace: Workspace }) {
                   blocked.has(t.project) &&
                     (byId(t.project)?.paused ? "项目已暂停" : "项目已结束"),
                   t.priority ? priorities[t.priority] : "",
+                  t.demo && "示例",
                   t.devices?.join("、"),
                   t.date &&
                     (page !== "今天" || t.date !== today) &&
@@ -946,6 +969,7 @@ function App({ workspace }: { workspace: Workspace }) {
               </header>
               {list(focus.length ? focus : daily.slice(0, 3))}
             </section>
+            <HomeTime logs={d.logs} now={now} open={viewRecords} />
             <section className="idea">
               <header>
                 <h2>
@@ -1011,7 +1035,9 @@ function App({ workspace }: { workspace: Workspace }) {
             update={(changes) =>
               patch({
                 items: d.items.map((t) =>
-                  t.id === active.id ? { ...t, ...changes } : t,
+                  t.id === active.id
+                    ? { ...t, ...changes, demo: undefined }
+                    : t,
                 ),
               })
             }
@@ -1041,8 +1067,11 @@ function App({ workspace }: { workspace: Workspace }) {
       );
     if (page === "统计" || page === "回顾")
       return (
-        <PracticeReport
-          logs={d.logs}
+        <Review
+          key={page + direction}
+          data={d}
+          initial={direction}
+          review={page === "回顾"}
           period={period}
           range={range}
           now={now}
@@ -1076,6 +1105,11 @@ function App({ workspace }: { workspace: Workspace }) {
               roll(0);
             }}
           />
+          {(d.items.some((i) => i.demo) || d.logs.some((l) => l.demo)) && (
+            <button className="soft" onClick={() => show("清除示例")}>
+              清除示例
+            </button>
+          )}
           <button onClick={() => show("重置示例")}>
             <RotateCcw />
             恢复初始示例
@@ -1213,35 +1247,49 @@ function App({ workspace }: { workspace: Workspace }) {
             />
             <button className="primary">添加</button>
           </form>
-          {(isPool ? d.pools : d.dirs).map((s) => (
-            <section key={s}>
-              <header>
-                <h2>{s}</h2>
-                {!isPool && (
-                  <small>
-                    {duration(
-                      d.logs
-                        .filter((l) => l.dir === s)
-                        .reduce((n, l) => n + l.sec, 0),
-                    )}
-                  </small>
-                )}
-                <button
-                  title="添加任务"
-                  onClick={() =>
-                    create("待办", {
-                      pool: isPool ? s : d.pools[0],
-                      dir: isPool ? d.dirs[0] : s,
-                      min: 30,
-                    })
+          {!isPool && (
+            <div className="growth-grid">
+              {d.dirs.map((dir) => (
+                <DirectionCard
+                  key={dir}
+                  dir={dir}
+                  data={d}
+                  now={now}
+                  list={list}
+                  tasks={tasks.filter((t) => t.dir === dir)}
+                  create={() =>
+                    create("待办", { dir, pool: d.pools[0] || "", min: 30 })
                   }
-                >
-                  <Plus />
-                </button>
-              </header>
-              {list(tasks.filter((t) => (isPool ? t.pool : t.dir) === s))}
-            </section>
-          ))}
+                  open={() => viewRecords(dir, 0)}
+                  edit={() => {
+                    setGrowthDir(dir);
+                    show("方向目标与成果");
+                  }}
+                />
+              ))}
+            </div>
+          )}
+          {isPool &&
+            d.pools.map((s) => (
+              <section key={s}>
+                <header>
+                  <h2>{s}</h2>
+                  <button
+                    title="添加任务"
+                    onClick={() =>
+                      create("待办", {
+                        pool: s,
+                        dir: d.dirs[0] || "",
+                        min: 30,
+                      })
+                    }
+                  >
+                    <Plus />
+                  </button>
+                </header>
+                {list(tasks.filter((t) => t.pool === s))}
+              </section>
+            ))}
         </div>
       );
     }
@@ -1723,6 +1771,53 @@ function App({ workspace }: { workspace: Workspace }) {
     );
   }
   function panel() {
+    if (modal === "方向目标与成果")
+      return (
+        <GrowthForm
+          dir={growthDir}
+          initial={d.growth?.find((g) => g.dir === growthDir)}
+          close={close}
+          save={(g) => {
+            const rest = (d.growth || []).filter((x) => x.dir !== g.dir);
+            const growth =
+              g.target || g.next || g.outcomes.length ? [...rest, g] : rest;
+            patch({ growth: growth.length ? growth : undefined });
+            close();
+            toast("已保存方向进展");
+          }}
+        />
+      );
+    if (modal === "清除示例") {
+      const cleaned = clearSamples(d);
+      return (
+        <>
+          <p>
+            将移除 {d.items.length - cleaned.items.length} 个示例条目和{" "}
+            {d.logs.length - cleaned.logs.length}{" "}
+            条示例记录。保留个人记录、关联任务、方向目标、阶段成果、任务池和活动计时。
+          </p>
+          <small>
+            仅处理带示例标记的数据。清除前会生成本机恢复点，替换上一次恢复点。
+          </small>
+          <footer>
+            <button onClick={close}>取消</button>
+            <button
+              className="primary"
+              onClick={() => {
+                rememberUndo(null);
+                set(checkpoint(d, cleaned, d.local?.sync));
+                roll(0);
+                reset();
+                close();
+                toast("已清除示例");
+              }}
+            >
+              确认清除
+            </button>
+          </footer>
+        </>
+      );
+    }
     if (modal === "补记" || modal === "修正记录")
       return (
         <PracticeEditor

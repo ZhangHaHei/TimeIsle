@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, Pencil, Trash2 } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import {
   date,
   duration,
@@ -15,7 +15,6 @@ import {
   intervals,
   localClock,
   report,
-  reportWindow,
   timestamp,
 } from "./practice";
 import { projectStamp } from "./dayPlan";
@@ -314,104 +313,43 @@ export function PracticeEditor({
   );
 }
 
-export function PracticeReport({
-  logs,
-  period,
-  range,
-  now,
+export function PracticeDetails({
+  rows,
   edit,
 }: {
-  logs: Log[];
-  period: number;
-  range: (n: number) => void;
-  now: number;
-  edit: (log?: Log) => void;
+  rows: ReturnType<typeof report>;
+  edit: (l: Log) => void;
 }) {
-  const [hour, setHour] = useState(0);
-  const { from, to } = reportWindow(now, period, hour);
-  const rows = report(logs, from, to);
-  const sums = new Map<string, number>();
-  for (const { log, seconds } of rows)
-    if (seconds) sums.set(log.dir, (sums.get(log.dir) || 0) + seconds);
-  const sum = rows.reduce((n, r) => n + r.seconds, 0);
   return (
-    <div className="stack practice-report">
-      <section>
-        <header>
-          <h2>
-            {duration(sum)} · {rows.filter((r) => r.started).length} 次
-          </h2>
-          <button className="primary" onClick={() => edit()}>
-            <Plus />
-            补记
-          </button>
-        </header>
-        <div className="fields">
-          <label>
-            <select
-              aria-label="统计范围"
-              value={period}
-              onChange={(e) => range(+e.target.value)}
-            >
-              <option value="1">今天</option>
-              <option value="7">近 7 天</option>
-              <option value="30">近 30 天</option>
-              <option value="0">全部</option>
-            </select>
-          </label>
-          <label>
-            <select
-              aria-label="日界线"
-              value={hour}
-              onChange={(e) => setHour(+e.target.value)}
-            >
-              <option value="0">零点换日</option>
-              <option value="4">凌晨 4 点换日</option>
-            </select>
-          </label>
+    <section>
+      <h2>实践明细</h2>
+      {!rows.length && <p>这个区间还没有记录</p>}
+      {rows.map(({ log: l, seconds }) => (
+        <div className="log" key={l.id}>
+          <header>
+            <b>{l.title}</b>
+            <button aria-label={"修正 " + l.title} onClick={() => edit(l)}>
+              <small>{duration(seconds)}</small>
+              <Pencil size={15} />
+            </button>
+          </header>
+          <small>
+            {[
+              timestamp(l.time),
+              l.dir,
+              l.projectTitle,
+              l.demo ? "示例" : "",
+              l.manual ? "补记" : "",
+              seconds !== l.sec ? "整次 " + duration(l.sec) : "",
+              intervals(l).length > 1 ? "含暂停" : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </small>
+          {l.note && <p>{l.note}</p>}
+          {l.next && <p>下一步 · {l.next}</p>}
         </div>
-        <small>按本地时间统计，跨日投入分段计算，次数只计在开始日。</small>
-        {[...sums]
-          .sort((a, b) => b[1] - a[1])
-          .map(([key, n]) => (
-            <div className="row" key={key}>
-              <span>{key}</span>
-              <progress value={n} max={sum} />
-              <small>
-                {duration(n)} · {Math.round((n * 100) / sum)}%
-              </small>
-            </div>
-          ))}
-      </section>
-      <section>
-        <h2>实践明细</h2>
-        {!rows.length && <p>这个区间还没有记录</p>}
-        {rows.map(({ log: l, seconds }) => (
-          <div className="log" key={l.id}>
-            <header>
-              <b>{l.title}</b>
-              <button aria-label={"修正 " + l.title} onClick={() => edit(l)}>
-                <small>{duration(seconds)}</small>
-                <Pencil size={15} />
-              </button>
-            </header>
-            <small>
-              {[
-                timestamp(l.time),
-                l.dir,
-                l.projectTitle,
-                l.manual ? "补记" : "",
-                seconds !== l.sec ? "整次 " + duration(l.sec) : "",
-                intervals(l).length > 1 ? "含暂停" : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </small>
-            {l.note && <p>{l.note}</p>}
-            {l.next && <p>下一步 · {l.next}</p>}
-          </div>
-        ))}
-      </section>
-    </div>
+      ))}
+    </section>
   );
 }

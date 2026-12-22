@@ -54,7 +54,11 @@ export function organize(items: Item[], moves: Move[], action?: Item) {
       return null;
     if (to === "归档" || to === "移回") {
       if (!!original.archived === (to === "归档")) return null;
-      changed.set(item.id, { ...item, archived: to === "归档" });
+      changed.set(item.id, {
+        ...item,
+        demo: undefined,
+        archived: to === "归档",
+      });
     } else if (to === "项目" || to === "待办") {
       const child = action ?? actionFor(item, to);
       if (child.kind !== to || child.source !== item.id || byId.has(child.id))
@@ -66,7 +70,12 @@ export function organize(items: Item[], moves: Move[], action?: Item) {
         archived: false,
       });
     } else {
-      changed.set(item.id, { ...item, kind: to, archived: false });
+      changed.set(item.id, {
+        ...item,
+        demo: undefined,
+        kind: to,
+        archived: false,
+      });
     }
   }
   const label = moves.every((m) => m.to === "归档")

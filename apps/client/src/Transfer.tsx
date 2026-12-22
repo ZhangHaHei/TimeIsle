@@ -53,6 +53,8 @@ function delta(current: Snapshot, next: Snapshot) {
     for (const x of before.values()) changes.push("移除 · " + x.title);
   }
   if (!same(current.timer, next.timer)) changes.push("变更活动计时");
+  if (!same(current.growth, next.growth))
+    changes.push("更新方向目标、成果或下一步");
   if (!same(current.dirs, next.dirs)) changes.push("更新方向列表");
   if (!same(current.pools, next.pools)) changes.push("更新任务池");
   return changes;

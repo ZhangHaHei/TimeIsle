@@ -131,6 +131,7 @@ export function reconcile(
     return choices[key] === "remote" ? r : l;
   }
   const fields: Record<string, string> = {
+    completedAt: "完成时间",
     focused: "今日重点",
     watched: "关注项目",
     stage: "项目阶段",
@@ -268,12 +269,34 @@ export function reconcile(
         (l.time === timer.begin ||
           l.id === "session-" + timer.begin + "-" + timer.id),
     );
+  const dirs = [...new Set([...remote.dirs, ...local.dirs])];
+  const growth = dirs.flatMap((dir) => {
+    const get = (s?: Snapshot) => s?.growth?.find((g) => g.dir === dir);
+    const g = resolve(
+      "growth/" + dir,
+      get(local),
+      get(remote),
+      get(base),
+      (x) =>
+        x
+          ? dir +
+            " · " +
+            (x.target ? x.target + " 分钟" : "无目标") +
+            " · " +
+            x.next +
+            " · " +
+            x.outcomes.map((o) => o.day + " " + o.text).join(" / ")
+          : "未设置",
+    );
+    return g ? [g] : [];
+  });
   const data: Snapshot = {
+    ...(growth.length ? { growth } : {}),
     items,
     logs,
     timer: ended ? null : timer,
     dark: local.dark,
-    dirs: [...new Set([...remote.dirs, ...local.dirs])],
+    dirs,
     pools: [...new Set([...remote.pools, ...local.pools])],
   };
   return { data, conflicts };

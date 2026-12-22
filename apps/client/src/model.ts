@@ -29,6 +29,7 @@ export type Item = {
   dir: string;
   pool: string;
   done: boolean;
+  completedAt?: number;
   repeat: boolean;
   energy: number;
   devices?: Device[];
@@ -83,7 +84,15 @@ export type Timer = {
   start: number;
   ms: number;
 };
+export type Outcome = { id: string; day: string; text: string };
+export type Growth = {
+  dir: string;
+  target?: number;
+  next: string;
+  outcomes: Outcome[];
+};
 export type Snapshot = {
+  growth?: Growth[];
   items: Item[];
   logs: Log[];
   timer: Timer | null;
@@ -223,6 +232,7 @@ export function seed(): Data {
     pool: pools[0],
     date: today,
     done: true,
+    completedAt: Date.now(),
   });
   const board = make("待办", "绘制电源原理图", {
     dir: "PCB",
@@ -304,5 +314,12 @@ export function seed(): Data {
     make("习惯", "睡前读书 20 分钟"),
     make("习惯", "练琴 15 分钟"),
   ];
-  return { items, pools, dirs, logs, dark: false, timer: null };
+  return {
+    items: items.map((i) => ({ ...i, demo: true })),
+    pools,
+    dirs,
+    logs: logs.map((l) => ({ ...l, demo: true })),
+    dark: false,
+    timer: null,
+  };
 }

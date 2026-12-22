@@ -10,9 +10,14 @@ export function status(t: Item, today: string) {
   return "";
 }
 
-export function complete(items: Item[], task: Item, today: string) {
+export function complete(
+  items: Item[],
+  task: Item,
+  today: string,
+  completedAt?: number,
+) {
   const updated = items.map((t) =>
-    t.id === task.id ? { ...t, done: true } : t,
+    t.id === task.id ? { ...t, done: true, completedAt, demo: undefined } : t,
   );
   if (!task.cadence || !task.date || task.done) return updated;
   const series = task.series || task.id;
@@ -38,6 +43,8 @@ export function complete(items: Item[], task: Item, today: string) {
       monthDay,
       created: today,
       date: next,
+      completedAt: undefined,
+      demo: undefined,
       focused: undefined,
       done: false,
       acknowledged: false,

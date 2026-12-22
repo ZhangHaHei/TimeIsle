@@ -102,6 +102,21 @@ class WorkspaceTest(unittest.TestCase):
             self.assertIsNone(s.call(c)[1]["data"])
             self.assertEqual(409, s.call(b, payload)[0])
 
+    def test_direction_growth_roundtrip(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as server:
+            outcome = dict(id="a", day="2026-02-30", text="首次录制")
+            goal = dict(dir="钢琴", target=120, next="第二段", outcomes=[outcome])
+            data = dict(items=[], logs=[], timer=None, pools=[], dirs=["钢琴", "木工"],
+                        dark=False, growth=[goal, dict(dir="木工", next="", outcomes=[])])
+            payload = dict(space="one", revision=0, data=data)
+            self.assertEqual(server.call(server.keys[0], payload)[0], 422)
+            outcome["day"] = "2026-02-28"
+            goal["target"] = 0
+            self.assertEqual(server.call(server.keys[0], payload)[0], 422)
+            goal["target"] = 120
+            self.assertEqual(server.call(server.keys[0], payload)[0], 200)
+            self.assertEqual(server.call(server.keys[1])[1]["data"], data)
+
     def test_devices_and_focus_intervals(self):
         with tempfile.TemporaryDirectory() as root, Server(root) as server:
             task = dict(id="t", kind="待办", title="剪片", note="", date="", min=25,

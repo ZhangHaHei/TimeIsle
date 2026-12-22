@@ -10,6 +10,7 @@ import { decode } from "./validate";
 
 export const LIMIT = 32 * 1024 * 1024;
 export function snapshot({
+  growth,
   items,
   logs,
   pools,
@@ -17,7 +18,15 @@ export function snapshot({
   dark,
   timer,
 }: Snapshot): Snapshot {
-  return { items, logs, pools, dirs, dark, timer };
+  return {
+    items,
+    logs,
+    pools,
+    dirs,
+    dark,
+    timer,
+    ...(growth !== undefined ? { growth } : {}),
+  };
 }
 export function paused(d: Snapshot, now = Date.now()): Snapshot {
   return { ...snapshot(d), timer: d.timer ? pause(d.timer, now) : null };

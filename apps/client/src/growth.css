@@ -1,0 +1,236 @@
+.growth-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(350px, 100%), 1fr));
+  align-items: start;
+}
+.direction-card {
+  min-width: 0;
+}
+.direction-card header {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.direction-card header h2 {
+  max-width: 100%;
+}
+.direction-card summary {
+  cursor: pointer;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+  font-weight: 550;
+  padding: 12px 0;
+}
+.direction-card details {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+}
+.direction-card details:last-child:not([open]) summary {
+  padding-bottom: 0;
+}
+.direction-card p,
+.growth-form p {
+  margin: 10px 0;
+  white-space: pre-wrap;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 14px 0;
+  gap: 6px;
+}
+.metrics > div {
+  background: var(--bg);
+  padding: 12px;
+  border-radius: 12px;
+}
+.metrics b {
+  display: block;
+  font-size: 16px;
+  margin-top: 4px;
+}
+.metrics small {
+  font-size: 12px;
+}
+.goal {
+  margin: 14px 0;
+  color: var(--accent);
+}
+.goal progress {
+  width: 100%;
+  max-width: 100%;
+  height: 9px;
+  display: block;
+  margin-top: 7px;
+  accent-color: var(--accent);
+}
+.next-growth,
+.recap {
+  background: var(--soft);
+  color: var(--ink);
+  border-radius: 12px;
+  padding: 12px 15px;
+}
+.growth-form .inline {
+  margin-bottom: 12px;
+}
+.growth-form input[type="date"] {
+  max-width: 100%;
+}
+.distribution {
+  display: flex;
+  overflow: hidden;
+  height: 14px;
+  gap: 2px;
+  border-radius: 8px;
+  margin: 18px 0 10px;
+}
+.direction-key button {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto auto 60px;
+  gap: 12px;
+  width: 100%;
+  align-items: center;
+  text-align: right;
+  min-height: 44px;
+  padding: 7px 6px;
+}
+.direction-key b {
+  text-align: left;
+}
+.direction-key button[aria-pressed="true"] {
+  background: var(--soft);
+}
+.direction-key i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.direction-key span {
+  font-variant-numeric: tabular-nums;
+}
+.home-time .direction-key button {
+  grid-template-columns: 12px minmax(0, 1fr) auto 48px;
+  gap: 7px;
+}
+.home-time .time-total {
+  font-weight: 650;
+  padding-left: 0;
+  font-size: 20px;
+}
+.home-time .distribution {
+  margin-top: 3px;
+}
+.period-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin: 10px 0;
+  background: var(--bg);
+  border-radius: 12px;
+}
+.period-switch button {
+  min-height: 42px;
+}
+.period-switch button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.period-switch button:nth-child(2) {
+  flex-wrap: wrap;
+}
+.current-dir {
+  display: flex;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.achievements h2:not(:first-child) {
+  margin: 20px 0 10px;
+}
+.achievements .row {
+  padding: 10px 0;
+  flex-wrap: wrap;
+}
+.achievements .row > small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.review-head > header {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 520px) {
+  .metrics > div {
+    padding: 8px;
+  }
+  .metrics b {
+    font-size: 14px;
+  }
+  .direction-key button {
+    grid-template-columns: 10px minmax(0, 1fr) auto auto 45px;
+    gap: 5px;
+    padding-inline: 2px;
+    font-size: 13px;
+  }
+  .direction-key button small {
+    font-size: 12px;
+  }
+  .period-switch button {
+    font-size: 13px;
+    padding-inline: 5px;
+  }
+}
+
+.day-chart-grid,
+.day-legend {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  text-align: center;
+}
+.day-legend {
+  margin: 16px 0 6px;
+}
+.day-chart-grid {
+  margin-bottom: 10px;
+}
+.day-chart-grid button {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: var(--bg);
+  min-height: 72px;
+  padding: 5px 1px;
+  font-size: 13px;
+  border: 1px solid transparent;
+}
+.day-chart-grid button[aria-pressed="true"],
+.day-chart-grid button:hover {
+  background: var(--soft);
+  border-color: var(--accent);
+}
+.day-chart-grid button i {
+  display: block;
+  min-width: 9px;
+  width: 30%;
+  max-width: 36px;
+  border-radius: 4px 4px 1px 1px;
+  margin-top: auto;
+}
+.day-chart-grid small {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.daily-chart header {
+  flex-wrap: wrap;
+}
+@media (max-width: 500px) {
+  .day-chart-grid,
+  .day-legend {
+    gap: 3px;
+  }
+  .day-chart-grid small {
+    font-size: 11px;
+  }
+}

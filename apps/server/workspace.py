@@ -29,6 +29,7 @@ class Step(Strict):
 
 
 class Item(Strict):
+    completedAt: int = Field(default=0, ge=0, le=8640000000000000)
     id: str = Field(min_length=1)
     kind: Literal["收件箱", "灵感", "资料库", "笔记", "待办", "项目", "愿望", "习惯"]
     title: str = Field(min_length=1)
@@ -144,7 +145,27 @@ class Timer(Strict):
         return self
 
 
+class Outcome(Strict):
+    id: str = Field(min_length=1)
+    day: str
+    text: str
+
+    @model_validator(mode="after")
+    def validate_outcome(self):
+        if not self.text.strip() or calendar_date.fromisoformat(self.day).isoformat() != self.day:
+            raise ValueError("invalid outcome")
+        return self
+
+
+class Growth(Strict):
+    dir: str
+    target: int = Field(default=1, ge=1, le=9007199254740991)
+    next: str
+    outcomes: list[Outcome]
+
+
 class Snapshot(Strict):
+    growth: list[Growth] = []
     items: list[Item]
     logs: list[Log]
     timer: Timer | None
@@ -154,6 +175,13 @@ class Snapshot(Strict):
 
     @model_validator(mode="after")
     def validate_links(self):
+        if any(g.dir not in self.dirs for g in self.growth):
+            raise ValueError("unknown direction")
+        if len(set(g.dir for g in self.growth)) != len(self.growth):
+            raise ValueError("duplicate growth direction")
+        for g in self.growth:
+            if len(set(o.id for o in g.outcomes)) != len(g.outcomes):
+                raise ValueError("duplicate outcome")
         for ids in ([i.id for i in self.items], [l.id for l in self.logs], self.pools, self.dirs):
             if len(set(ids)) != len(ids):
                 raise ValueError("duplicate identifier")

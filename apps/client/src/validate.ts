@@ -1,3 +1,4 @@
+import { validGrowth } from "./growth";
 import { validSpans } from "./practice";
 import { stages, kinds, devices, type Data } from "./model";
 export function decode(raw: string): Data {
@@ -9,12 +10,18 @@ export function decode(raw: string): Data {
     d &&
     typeof d.dark === "boolean" &&
     strings(d.dirs) &&
+    validGrowth(d.growth, d.dirs) &&
     strings(d.pools) &&
     Array.isArray(d.items) &&
     d.items.every(
       (i: Data["items"][number]) =>
         i &&
         kinds.includes(i.kind) &&
+        (i.demo === undefined || typeof i.demo === "boolean") &&
+        (i.completedAt === undefined ||
+          (number(i.completedAt) &&
+            Number.isSafeInteger(i.completedAt) &&
+            Number.isFinite(+new Date(i.completedAt)))) &&
         strings([
           i.id,
           i.title,
@@ -57,6 +64,7 @@ export function decode(raw: string): Data {
           (Number.isSafeInteger(l.savedAt) && l.savedAt >= 0)) &&
         (l.manual === undefined || typeof l.manual === "boolean") &&
         validSpans(l.spans, l.time, l.sec, true) &&
+        (l.demo === undefined || typeof l.demo === "boolean") &&
         number(l.time) &&
         number(l.sec),
     ) &&
