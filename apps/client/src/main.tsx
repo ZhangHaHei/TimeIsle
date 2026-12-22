@@ -91,6 +91,7 @@ import {
 } from "./library";
 import { useAutoSync } from "./useAutoSync";
 import { takeInvitation } from "./pairing";
+import { Attachments } from "./Attachments";
 import { Transfer } from "./Transfer";
 import { checkpoint } from "./backup";
 import { InboxReview } from "./InboxReview";
@@ -1102,6 +1103,7 @@ function App({ workspace }: { workspace: Workspace }) {
             </button>
           </div>
           <small>当前存储 · {workspace.name} · 默认仅保存到本机</small>
+          <Attachments data={d} open={editor} />
           <Transfer
             fresh={workspace.fresh && d === workspace.initial}
             initial={offer}

@@ -25,7 +25,8 @@ export const readingState = (i: Item) =>
   i.done ? "已读" : i.reading ? "在读" : "未读";
 export const inlineImage =
   /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
-const embedded = /data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}/g;
+export const embedded =
+  /data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}/g;
 export function noteText(s: string) {
   return s.replace(embedded, "[图片]");
 }

@@ -16,6 +16,13 @@ def copy_workspace(source: Path, destination: Path):
         with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             with closing(sqlite3.connect(tmp)) as out:
                 db.backup(out)
+                # A backup contains committed snapshots only. Rebuild the private
+                # copy to omit even free pages from interrupted uploads.
+                if out.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                               "AND name='incoming_parts'").fetchone():
+                    with out:
+                        out.execute("DELETE FROM incoming_parts")
+                    out.execute("VACUUM")
                 if out.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                     raise ValueError("Integrity check failed")
                 count = 0

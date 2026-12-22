@@ -130,6 +130,7 @@ export function Transfer({
     history(null);
   }, [server, secret, auto.enabled]);
   const [busy, working] = useState(false);
+  const [progress, report] = useState("");
   const [message, say] = useState("");
   const [pending, wait] = useState<Data | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -157,6 +158,7 @@ export function Transfer({
   async function run(fn: () => Promise<void>) {
     say("");
     working(true);
+    report("");
     try {
       await fn();
     } catch (error) {
@@ -165,7 +167,9 @@ export function Transfer({
           !(error instanceof TypeError) &&
           !(error instanceof DOMException)
           ? error.message
-          : "操作未完成，请检查文件或服务器地址、网络与跨域配置",
+          : error instanceof TypeError && (preview?.remote || secret)
+            ? "网络中断或服务不可达，请检查连接后重试。已上传的图片分片可在 24 小时内复用。"
+            : "操作未完成，请检查文件或服务器地址、网络与跨域配置",
       );
     } finally {
       working(false);
@@ -242,6 +246,7 @@ export function Transfer({
       secret,
       versions.space,
       number,
+      { local: data, report },
     );
     stage(
       {
@@ -261,7 +266,10 @@ export function Transfer({
     history(null);
     stage(null);
     const endpoint = endpointOf(input);
-    const head = await exchange(endpoint, credential);
+    const head = await exchange(endpoint, credential, undefined, undefined, {
+      local: data,
+      report,
+    });
     const linked = anchor(data, endpoint, head);
     if (previous?.sync && !linked)
       throw Error(
@@ -286,11 +294,18 @@ export function Transfer({
     let next = checkpoint(data, value);
     if (remote) {
       const { endpoint, head } = remote;
-      const ack = await exchange(endpoint, secret, {
-        space: head.space,
-        revision: head.revision,
-        data: { ...value, dark: head.data?.dark ?? value.dark },
-      });
+      const ack = await exchange(
+        endpoint,
+        secret,
+        {
+          space: head.space,
+          revision: head.revision,
+          incremental: head.incremental,
+          data: { ...value, dark: head.data?.dark ?? value.dark },
+        },
+        undefined,
+        { report },
+      );
       next = checkpoint(data, value, {
         endpoint,
         space: ack.space,
@@ -562,6 +577,13 @@ export function Transfer({
         >
           <h3>{remote ? "同步预览" : "恢复预览"}</h3>
           <p>{preview.source}</p>
+          {remote && (
+            <small>
+              {remote.head.incremental
+                ? "图片按需分片传输，断网后重新同步可复用已上传的分片。"
+                : "此服务使用完整快照传输，图片随工作区一同同步。"}
+            </small>
+          )}
           {plan.blocked && (
             <p role="alert" className="sync-alert">
               {incompatibleMessage}
@@ -686,7 +708,7 @@ export function Transfer({
       )}
       {(message || busy) && (
         <p className="feedback" role="status">
-          {busy ? "正在处理…" : message}
+          {busy ? progress || "正在处理…" : message}
         </p>
       )}
     </div>

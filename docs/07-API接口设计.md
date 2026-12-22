@@ -4,7 +4,9 @@
 
 ## 协议约定
 
-当前客户端接入 GET 和 PUT /api/v1/workspace，以及同样鉴权的 GET /api/v1/workspace/revision。后者只返回 space 和 revision，用于检查变化。Bearer 设备令牌决定所属空间。GET 取得 space、revision、data。空空间版本为 0，data 为 null。PUT 发送相同结构与拟写入的完整内容，需要匹配空间及当前版本。相同内容不产生新版本。响应 401 表示令牌失效，409 需重新预览，413 表示超过 32 MiB，422 表示结构错误。下方增量协议仍是目标设计。
+当前客户端接入 GET 和 PUT /api/v1/workspace，以及同样鉴权的 GET /api/v1/workspace/revision。后者只返回 space 和 revision，用于检查变化。Bearer 设备令牌决定所属空间。GET 取得 space、revision、data。空空间版本为 0，data 为 null。PUT 发送相同结构与拟写入的完整内容，需要匹配空间及当前版本。相同内容不产生新版本。响应 401 表示令牌失效，409 需重新预览，413 表示超过 32 MiB，422 表示结构错误。下方业务记录增量协议仍是目标设计。
+
+客户端可发送 `Accept: application/vnd.timeisle.image-parts-v1+json`。工作区和单个历史版本的响应带 `parts: image-v1` 时，items 的 note 和 image 可以是文字与 {sha} 引用组成的数组。无标识时使用原始快照。请求和响应保留 space 与 revision。POST /api/v1/workspace/parts 以 action 指定 missing、stage 或 read，分别查询缺片、暂存分片、按已提交版本读取分片。上传后带同样的 parts 标记和清单 PUT 工作区。版本变化或分片缺失返回 409，需重新预览。
 
 设备接口使用 POST /api/v1/devices/{action} 和 JSON 请求体，上限 2 KiB。原始令牌调用 create 生成三分钟邀请。新设备用 claim 提交 invite、label，取得待授权令牌和六位确认码。发起令牌调用 approve 提交 invite、code，或用 cancel 取消邀请。新设备以待授权令牌调用 poll，授权前无法访问工作区。原始令牌用 list 查看同空间已配对设备，revoke 按 id 撤销。403 表示无管理权限，409 表示确认码不匹配，410 表示邀请不可用。二维码只在 URL 片段携带一次性邀请。
 

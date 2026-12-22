@@ -50,11 +50,12 @@ class Server:
         self.thread.join(timeout=5)
         self.sock.close()
 
-    def call(self, key, write=None, suffix=""):
+    def call(self, key, write=None, suffix="", accept="application/json"):
         req = Request(
             self.url + "/api/v1/workspace" + suffix,
-            headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
-            method="PUT" if write else "GET",
+            headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
+                     "Accept": accept},
+            method="POST" if suffix == "/parts" else "PUT" if write else "GET",
             data=json.dumps(write).encode() if write else None,
         )
         try:

@@ -15,9 +15,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 
+import image_parts
 from pairing import Registry
 
-LIMIT = 32 * 1024 * 1024
+LIMIT = image_parts.LIMIT
 bearer = HTTPBearer(auto_error=False)
 
 
@@ -245,6 +246,10 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
             PRIMARY KEY (owner, revision))"""
         )
 
+        image_parts.init(db)
+        with db:
+            image_parts.purge(db)
+
     registry = Registry(path.with_name(path.name + ".devices.sqlite"), tokens)
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     registry.install(api)
@@ -265,20 +270,26 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
                 return name
         raise HTTPException(401, "unauthorized")
 
-    def transact(name: str, commit: Commit | None = None):
+    def transact(name: str, compact: bool, body: bytearray | None = None):
         with closing(sqlite3.connect(path, timeout=10)) as db, db:
-            if commit:
+            if body is not None:
                 db.execute("BEGIN IMMEDIATE")
-            row = db.execute(
-                "SELECT revision,payload FROM versions WHERE owner=? "
-                "ORDER BY revision DESC LIMIT 1",
-                (name,),
-            ).fetchone()
-            revision, raw = row or (0, "null")
-            if commit:
+            revision, raw = image_parts.current(db, name)
+            if body is not None:
+                try:
+                    value = json.loads(body)
+                    if isinstance(value, dict) and "parts" in value:
+                        if value.get("space") != name or value.get("revision") != revision:
+                            raise HTTPException(409, "revision_changed")
+                        value = image_parts.unpack(db, name, raw, value)
+                    commit = Commit.model_validate(value)
+                except (ValueError, RecursionError, OverflowError):
+                    raise HTTPException(422, "invalid_workspace") from None
                 if commit.space != name or commit.revision != revision:
                     raise HTTPException(409, "revision_changed")
                 payload = commit.data.model_dump_json(exclude_unset=True)
+                if len(payload.encode()) > LIMIT:
+                    raise HTTPException(413, "workspace_too_large")
                 if json.loads(payload) != json.loads(raw):
                     revision += 1
                     raw = payload
@@ -294,7 +305,9 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
                     db.execute(
                         "DELETE FROM versions WHERE owner=? AND revision<=?", (name, revision - 10)
                     )
-            return {"space": name, "revision": revision, "data": json.loads(raw)}
+        return image_parts.response(
+            {"space": name, "revision": revision, "data": json.loads(raw)}, compact
+        )
 
     @api.get("/api/v1/workspace/history")
     def history(name: str = Depends(owner)):
@@ -312,7 +325,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
                 "versions": versions}
 
     @api.get("/api/v1/workspace/history/{number}")
-    def historical(number: int, name: str = Depends(owner)):
+    def historical(number: int, request: Request, name: str = Depends(owner)):
         if not 0 < number <= 9007199254740991:
             raise HTTPException(404, "version_unavailable")
         with closing(sqlite3.connect(path, timeout=10)) as db:
@@ -321,7 +334,10 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
             ).fetchone()
         if not row:
             raise HTTPException(404, "version_unavailable")
-        return {"space": name, "revision": number, "data": json.loads(row[0])}
+        return image_parts.response(
+            {"space": name, "revision": number, "data": json.loads(row[0])},
+            request.headers.get("accept") == image_parts.MEDIA,
+        )
 
     @api.get("/api/v1/workspace/revision")
     def revision(name: str = Depends(owner)):
@@ -332,21 +348,32 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
         return {"space": name, "revision": number}
 
     @api.get("/api/v1/workspace")
-    def read(name: str = Depends(owner)):
-        return transact(name)
+    def read(request: Request, name: str = Depends(owner)):
+        return transact(name, request.headers.get("accept") == image_parts.MEDIA)
+
+    async def bounded(request: Request, limit: int):
+        buffer = bytearray()
+        async for chunk in request.stream():
+            if len(buffer) + len(chunk) > limit:
+                raise HTTPException(413, "workspace_too_large")
+            buffer.extend(chunk)
+        return buffer
+
+    @api.post("/api/v1/workspace/parts")
+    async def parts(request: Request, name: str = Depends(owner)):
+        try:
+            op = image_parts.Transfer.model_validate_json(await bounded(request, 5 * image_parts.SIZE))
+        except ValidationError:
+            raise HTTPException(422, "invalid_transfer") from None
+        result = await run_in_threadpool(image_parts.transfer, path, name, op)
+        return {"space": name, "revision": op.revision, **result}
 
     @api.put("/api/v1/workspace")
     async def update(request: Request, name: str = Depends(owner)):
-        buffer = bytearray()
-        async for chunk in request.stream():
-            if len(buffer) + len(chunk) > LIMIT:
-                raise HTTPException(413, "workspace_too_large")
-            buffer.extend(chunk)
-        try:
-            commit = Commit.model_validate_json(buffer)
-        except ValidationError:
-            raise HTTPException(422, "invalid_workspace") from None
-        return await run_in_threadpool(transact, name, commit)
+        return await run_in_threadpool(
+            transact, name, request.headers.get("accept") == image_parts.MEDIA,
+            await bounded(request, LIMIT),
+        )
 
     return api
 

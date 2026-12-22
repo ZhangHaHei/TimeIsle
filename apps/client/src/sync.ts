@@ -1,4 +1,10 @@
 import { checked, checkpoint, LIMIT, snapshot } from "./backup";
+import {
+  imageMedia,
+  packImages,
+  sendImages,
+  receiveImages,
+} from "./imageParts";
 import { noteText } from "./library";
 import type { Data, Snapshot, SyncPoint } from "./model";
 
@@ -26,31 +32,37 @@ export function endpointOf(input: string) {
 }
 export type Head = {
   schema?: number;
+  incremental?: boolean;
   space: string;
   revision: number;
   data: Snapshot | null;
 };
 export class RetrySync extends Error {}
 
-type Write = { space: string; revision: number; data: Snapshot };
+type Write = {
+  space: string;
+  revision: number;
+  data: Snapshot;
+  incremental?: boolean;
+};
+type Options = { local?: Snapshot; report?: (value: string) => void };
 async function request(
   endpoint: string,
   token: string,
-  write?: Write,
+  payload?: unknown,
   signal?: AbortSignal,
   suffix = "",
 ) {
   if (!token.trim()) throw Error("请输入设备令牌");
-  const body = write
-    ? JSON.stringify({ ...write, data: snapshot(write.data) })
-    : undefined;
+  const body = payload ? JSON.stringify(payload) : undefined;
   if (body && new Blob([body]).size > LIMIT)
     throw Error("工作区超过 32 MiB，无法同步");
   const response = await fetch(
     endpointOf(endpoint) + "/api/v1/workspace" + suffix,
     {
-      method: write ? "PUT" : "GET",
+      method: suffix === "/parts" ? "POST" : body ? "PUT" : "GET",
       headers: {
+        Accept: imageMedia,
         Authorization: "Bearer " + token.trim(),
         "Content-Type": "application/json",
       },
@@ -75,6 +87,10 @@ async function request(
         ? "服务器尚未支持历史版本，请先升级同步服务"
         : "此版本已过期，请刷新历史版本",
     );
+  if (suffix === "/parts" && response.status === 413)
+    throw Error("图片暂存空间或请求大小超限，请稍后重试或检查服务配置");
+  if (suffix === "/parts" && response.status === 422)
+    throw Error("图片分片无效，请重新预览");
   if (response.status === 422)
     throw Error("服务器无法识别工作区，请检查数据或升级同步服务");
   if (response.status === 413) throw Error("工作区超出服务器大小限制");
@@ -93,16 +109,86 @@ async function request(
   return { ...result, schema };
 }
 
+function partClient(
+  endpoint: string,
+  token: string,
+  { space, revision }: { space: string; revision: number },
+  signal?: AbortSignal,
+) {
+  return async (op: Record<string, unknown>) => {
+    const reply = await request(
+      endpoint,
+      token,
+      { ...op, space, revision },
+      signal,
+      "/parts",
+    );
+    if (reply.space !== space || reply.revision !== revision)
+      throw Error("图片分片所属工作区或版本不符");
+    return reply;
+  };
+}
+async function decodeHead(
+  result: Awaited<ReturnType<typeof request>>,
+  endpoint: string,
+  token: string,
+  signal: AbortSignal | undefined,
+  opts: Options,
+) {
+  if (result.parts !== undefined && result.parts !== "image-v1")
+    throw Error("图片传输格式不兼容");
+  const value = result.parts
+    ? await receiveImages(
+        result.data,
+        opts.local,
+        partClient(endpoint, token, result, signal),
+        opts.report,
+      )
+    : result.data;
+  return value === null ? null : checked(value);
+}
+
 export async function exchange(
   endpoint: string,
   token: string,
   write?: Write,
   signal?: AbortSignal,
+  opts: Options = {},
 ): Promise<Head> {
-  const result = await request(endpoint, token, write, signal);
+  let payload: unknown;
+  if (write) {
+    const { space, revision } = write;
+    const raw = { space, revision, data: snapshot(write.data) };
+    payload = raw;
+    if (write.incremental) {
+      if (new Blob([JSON.stringify(raw)]).size > LIMIT)
+        throw Error("工作区超过 32 MiB，无法同步");
+      const packed = await packImages(raw.data);
+      if (packed.parts.size && packed.parts.size <= 2048) {
+        const manifest = {
+          space,
+          revision,
+          data: packed.data,
+          parts: "image-v1",
+        };
+        if (new Blob([JSON.stringify(manifest)]).size <= LIMIT) {
+          await sendImages(
+            packed.parts,
+            partClient(endpoint, token, write, signal),
+            opts.report,
+          );
+          payload = manifest;
+        }
+      }
+    }
+  }
+  const result = await request(endpoint, token, payload, signal);
   if ((result.data === null) !== (result.revision === 0))
     throw Error("服务器返回的工作区格式无效");
-  const data = result.data === null ? null : checked(result.data);
+  const data = await decodeHead(result, endpoint, token, signal, {
+    ...opts,
+    local: write?.data ?? opts.local,
+  });
   if (
     write &&
     (result.space !== write.space ||
@@ -115,6 +201,7 @@ export async function exchange(
     revision: result.revision,
     data,
     schema: result.schema,
+    incremental: result.parts === "image-v1",
   };
 }
 
@@ -200,6 +287,7 @@ export async function historical(
   token: string,
   space: string,
   revision: number,
+  opts: Options = {},
 ) {
   if (!Number.isSafeInteger(revision) || revision <= 0)
     throw Error("无效的历史版本");
@@ -212,7 +300,8 @@ export async function historical(
   );
   if (result.space !== space || result.revision !== revision)
     throw Error("历史版本与所选空间不符，请刷新");
-  const value = checked(result.data);
+  const value = await decodeHead(result, endpoint, token, undefined, opts);
+  if (!value) throw Error("历史版本内容缺失");
   // The time since a historical snapshot is not additional practice.
   return { ...value, timer: value.timer ? { ...value.timer, start: 0 } : null };
 }
@@ -551,6 +640,7 @@ export async function syncOnce(
   current: Data,
   token: string,
   signal: AbortSignal,
+  report?: (message: string) => void,
 ): Promise<Data> {
   const point = current.local?.sync;
   if (!point) throw Error("请先手动同步");
@@ -570,7 +660,10 @@ export async function syncOnce(
       throw Error(mismatch);
     if (status.revision === revision) return current;
   }
-  const head = await exchange(endpoint, token, undefined, signal);
+  const head = await exchange(endpoint, token, undefined, signal, {
+    local: current,
+    report,
+  });
   if (!anchor(current, endpoint, head) || !head.data) throw Error(mismatch);
   // Fast-forward when only one side changed, including removals and reordering.
   const remote = { ...head.data, dark: local.dark };
@@ -592,9 +685,11 @@ export async function syncOnce(
         {
           space,
           revision: head.revision,
+          incremental: head.incremental,
           data: { ...value, dark: head.data.dark },
         },
         signal,
+        { report },
       );
   const sync = { endpoint, space, revision: ack.revision, base: value };
   if (current.local && same(local, value)) {

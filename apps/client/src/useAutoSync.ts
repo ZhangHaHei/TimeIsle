@@ -96,7 +96,9 @@ export function useAutoSync(
       if (running || signal.aborted || !session) return;
       running = true;
       try {
-        const next = await syncOnce(data, session.token, signal);
+        const next = await syncOnce(data, session.token, signal, (s) => {
+          if (!signal.aborted) report(s);
+        });
         if (signal.aborted) return;
         verify(true);
         if (next !== data) {
