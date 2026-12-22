@@ -1,3 +1,4 @@
+import { validLinks } from "./library";
 import { validGrowth } from "./growth";
 import { validSpans } from "./practice";
 import { stages, kinds, devices, type Data } from "./model";
@@ -17,6 +18,7 @@ export function decode(raw: string): Data {
       (i: Data["items"][number]) =>
         i &&
         kinds.includes(i.kind) &&
+        validLinks(i) &&
         (i.demo === undefined || typeof i.demo === "boolean") &&
         (i.completedAt === undefined ||
           (number(i.completedAt) &&

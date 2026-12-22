@@ -76,6 +76,19 @@ import {
   cadenceLabels,
   priorities,
 } from "./planning";
+import { same } from "./sync";
+import { Library, KnowledgeFields } from "./LibraryViews";
+import { MarkdownNote } from "./MarkdownNote";
+import {
+  editableItem,
+  duplicateOf,
+  findItems,
+  noteText,
+  originalUrl,
+  relatedItems,
+  webUrl,
+  readingState,
+} from "./library";
 import { useAutoSync } from "./useAutoSync";
 import { takeInvitation } from "./pairing";
 import { Transfer } from "./Transfer";
@@ -266,7 +279,7 @@ function App({ workspace }: { workspace: Workspace }) {
   }
   function editor(item: Item) {
     showPreview(false);
-    edit(item);
+    edit(editableItem(item));
     show("edit");
   }
   function create(kind: Kind, attrs: Partial<Item> = {}) {
@@ -297,7 +310,7 @@ function App({ workspace }: { workspace: Workspace }) {
     if (
       modal === "edit" &&
       item.id === draft.id &&
-      (item.title !== draft.title || item.note !== draft.note)
+      !same(editableItem(item), draft)
     ) {
       toast("请先保存原文修改");
       return;
@@ -631,8 +644,8 @@ function App({ workspace }: { workspace: Workspace }) {
                   t.repeat && "自由实践",
                   t.kind === "习惯" &&
                     "累计 " + (t.checks?.length || 0) + " 天",
-                  t.kind === "资料库" && (t.done ? "已读" : "未读"),
-                  t.kind !== "待办" && t.note.slice(0, 70),
+                  t.kind === "资料库" && readingState(t),
+                  t.kind !== "待办" && noteText(t.note).slice(0, 70),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -1318,6 +1331,17 @@ function App({ workspace }: { workspace: Workspace }) {
           begin={begin}
         />
       );
+    if (page === "资料库" || page === "笔记")
+      return (
+        <Library
+          key={page}
+          kind={page}
+          items={d.items}
+          editor={editor}
+          save={save}
+          convert={convert}
+        />
+      );
     const kind = page as Kind;
     const base =
       kind === "待办"
@@ -1415,8 +1439,7 @@ function App({ workspace }: { workspace: Workspace }) {
             )}
           </div>
         )}
-        {["灵感", "资料库", "愿望", "笔记"].includes(kind) &&
-        base.length > 0 ? (
+        {["灵感", "愿望"].includes(kind) && base.length > 0 ? (
           <div className="deck">
             {base.map((item, i) => {
               const Mark = icons[kind];
@@ -1434,15 +1457,7 @@ function App({ workspace }: { workspace: Workspace }) {
                     <span>{item.note || "添加备注…"}</span>
                   </button>
                   <header>
-                    <small>
-                      {kind === "资料库" ? (
-                        <button onClick={() => toggleItem(item)}>
-                          {item.done ? "已读 · 标为未读" : "标为已读"}
-                        </button>
-                      ) : (
-                        linked.length + " 条关联待办"
-                      )}
-                    </small>
+                    <small>{linked.length + " 条关联待办"}</small>
                     <button onClick={() => convert(item)}>
                       转为待办
                       <ArrowRight />
@@ -1470,17 +1485,35 @@ function App({ workspace }: { workspace: Workspace }) {
       </div>
     );
   }
-  const update = (a: Partial<Item>) => edit({ ...draft, ...a });
+  const update = (a: Partial<Item>) => edit((old) => ({ ...old, ...a }));
   function form() {
     const source = draft.source ? byId(draft.source) : undefined;
-    const linked = d.items.filter((i) => i.source === draft.id);
+    const linked = relatedItems(draft, d.items);
+    const knowledge = draft.kind === "资料库" || draft.kind === "笔记";
+    const saved = byId(draft.id);
+    const dirty = !saved || !same(draft, editableItem(saved));
+    function follow(i: Item) {
+      if (dirty) {
+        toast("请先保存修改");
+        return;
+      }
+      editor(i);
+    }
     const existing = byId(draft.id),
       isTask = draft.kind === "待办";
     return (
       <form
+        key={draft.id}
         onSubmit={(e) => {
           e.preventDefault();
-          if (!draft.title.trim()) {
+          if (draft.kind === "资料库" && draft.url && !webUrl(draft.url)) {
+            toast("请填写有效的 HTTP 或 HTTPS 链接");
+            return;
+          }
+          const title =
+            draft.title.trim() ||
+            (draft.kind === "资料库" ? webUrl(draft.url) : "");
+          if (!title) {
             toast("请填写内容");
             return;
           }
@@ -1492,7 +1525,13 @@ function App({ workspace }: { workspace: Workspace }) {
             toast("加入任务池需要方向与预计时长");
             return;
           }
-          const item = { ...draft, title: draft.title.trim() };
+          const item = { ...draft, title };
+          if (knowledge) {
+            item.category = item.category?.trim() || undefined;
+            if (item.kind === "资料库")
+              item.url = webUrl(item.url) || undefined;
+            if (!item.links?.length) delete item.links;
+          }
           const pendingStep = String(
             new FormData(e.currentTarget).get("newStep") || "",
           ).trim();
@@ -1557,48 +1596,42 @@ function App({ workspace }: { workspace: Workspace }) {
             }}
           />
         )}
-        {draft.kind === "笔记" && (
-          <button
-            type="button"
-            className="soft"
-            onClick={() => showPreview(!preview)}
-          >
-            {preview ? "返回编辑" : "预览 Markdown"}
-          </button>
+        {knowledge && (
+          <KnowledgeFields
+            draft={draft}
+            items={d.items}
+            update={update}
+            merge={(other) =>
+              save({
+                ...editableItem(other),
+                note: [editableItem(other).note, draft.note.trim()]
+                  .filter(Boolean)
+                  .join("\n\n"),
+              })
+            }
+          />
         )}
-        {draft.kind === "笔记" && preview ? (
-          <div className="md">
-            {draft.note
-              .split("\n")
-              .map((line, i) =>
-                line.startsWith("## ") ? (
-                  <h3 key={i}>{line.slice(3)}</h3>
-                ) : line.startsWith("# ") ? (
-                  <h2 key={i}>{line.slice(2)}</h2>
-                ) : (
-                  <p key={i}>{line.replace(/^- /, "• ")}</p>
-                ),
-              )}
-          </div>
+        {draft.kind === "笔记" ? (
+          <MarkdownNote
+            draft={draft}
+            onChange={(note) => update({ note })}
+            preview={preview}
+            toggle={showPreview}
+            dirty={dirty || d !== persisted}
+          />
         ) : (
           <label>
-            {draft.kind === "笔记" ? "Markdown 正文" : "备注"}
+            {draft.kind === "资料库" ? "批注" : "备注"}
             <textarea
-              rows={draft.kind === "笔记" ? 9 : 3}
+              rows={3}
               placeholder="补充细节、网址或下一步…"
               value={draft.note}
               onChange={(e) => update({ note: e.target.value })}
             />
           </label>
         )}
-        {[draft.title, draft.note].find((x) => /^https?:\/\/\S+$/.test(x)) && (
-          <a
-            target="_blank"
-            rel="noreferrer"
-            href={[draft.title, draft.note].find((x) =>
-              /^https?:\/\/\S+$/.test(x),
-            )}
-          >
+        {originalUrl(draft) && (
+          <a target="_blank" rel="noreferrer" href={originalUrl(draft)}>
             打开原始链接 ↗
           </a>
         )}
@@ -1607,7 +1640,17 @@ function App({ workspace }: { workspace: Workspace }) {
             <summary>
               来源 · {source.kind} · {source.title}
             </summary>
-            {source.note && <p>{source.note}</p>}
+            {source.note && <p>{noteText(source.note).slice(0, 500)}</p>}
+            {originalUrl(source) && (
+              <a href={originalUrl(source)} target="_blank" rel="noreferrer">
+                打开来源链接 ↗
+              </a>
+            )}
+            {existing && (
+              <button type="button" onClick={() => follow(source)}>
+                查看来源
+              </button>
+            )}
             {source.image && <img src={source.image} alt="来源图片" />}
             <small>收集于 {source.created}</small>
           </details>
@@ -1618,9 +1661,9 @@ function App({ workspace }: { workspace: Workspace }) {
           <details className="triage-source">
             <summary>关联内容 · {linked.length} 项</summary>
             {linked.map((i) => (
-              <p key={i.id}>
+              <button type="button" key={i.id} onClick={() => follow(i)}>
                 {i.kind} · {i.title}
-              </p>
+              </button>
             ))}
           </details>
         )}
@@ -1736,6 +1779,10 @@ function App({ workspace }: { workspace: Workspace }) {
                         toast("请填写内容");
                         return;
                       }
+                      if (to === "资料库" && duplicateOf(draft, d.items)) {
+                        show("重复链接");
+                        return;
+                      }
                       fileInbox([
                         {
                           original: existing,
@@ -1771,6 +1818,28 @@ function App({ workspace }: { workspace: Workspace }) {
     );
   }
   function panel() {
+    if (modal === "重复链接")
+      return (
+        <>
+          <p>
+            已有「{duplicateOf(draft, d.items)?.title}
+            」。是否保留原文，另外收藏一份？
+          </p>
+          <footer>
+            <button onClick={() => show("edit")}>返回编辑</button>
+            <button
+              className="primary"
+              onClick={() => {
+                const original = byId(draft.id);
+                if (original)
+                  fileInbox([{ original, edited: draft, to: "资料库" }]);
+              }}
+            >
+              另存一份
+            </button>
+          </footer>
+        </>
+      );
     if (modal === "方向目标与成果")
       return (
         <GrowthForm
@@ -1832,6 +1901,7 @@ function App({ workspace }: { workspace: Workspace }) {
     if (modal === "逐条整理" || modal === "批量整理")
       return (
         <InboxReview
+          items={d.items}
           queue={queue}
           batch={modal === "批量整理"}
           commit={fileInbox}
@@ -1848,15 +1918,7 @@ function App({ workspace }: { workspace: Workspace }) {
             value={query}
             onChange={(e) => search(e.target.value)}
           />
-          {list(
-            d.items
-              .filter((i) =>
-                (i.title + i.note + i.dir)
-                  .toLowerCase()
-                  .includes(query.toLowerCase()),
-              )
-              .slice(0, 30),
-          )}
+          {list(findItems(d.items, query))}
         </>
       );
     if (modal === "结束专注")
@@ -1916,7 +1978,13 @@ function App({ workspace }: { workspace: Workspace }) {
                   items: d.items
                     .filter((t) => t.id !== draft.id)
                     .map((t) =>
-                      t.project === draft.id ? { ...t, project: "" } : t,
+                      t.project === draft.id || t.links?.includes(draft.id)
+                        ? {
+                            ...t,
+                            project: t.project === draft.id ? "" : t.project,
+                            links: t.links?.filter((id) => id !== draft.id),
+                          }
+                        : t,
                     ),
                 });
               if (modal === "放弃计时") {

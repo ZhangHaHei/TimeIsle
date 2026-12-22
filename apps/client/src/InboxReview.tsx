@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   SkipForward,
 } from "lucide-react";
+import { originalUrl } from "./library";
 import type { Item } from "./model";
 import { destinations, sourceKind, type Move } from "./inbox";
 
@@ -30,11 +31,13 @@ function effect(item: Item, to: Choice) {
 }
 
 export function InboxReview({
+  items,
   queue,
   batch,
   commit,
   close,
 }: {
+  items: Item[];
   queue: Item[];
   batch: boolean;
   commit: (moves: Move[]) => void;
@@ -48,6 +51,21 @@ export function InboxReview({
   queue.forEach((original, index) => {
     const to = batch ? all : answers[index];
     if (to) moves.push({ original, to });
+  });
+  const urls = new Set(
+    items
+      .filter((i) => i.kind === "资料库")
+      .map(originalUrl)
+      .filter(Boolean),
+  );
+  const duplicates = moves.filter((m) => {
+    if (m.to === "移回" || !effect(m.original, m.to).startsWith("资料库"))
+      return false;
+    const url = originalUrl(m.original);
+    if (!url) return false;
+    if (urls.has(url)) return true;
+    urls.add(url);
+    return false;
   });
   const finished = !batch && !current;
   const hasAction = moves.some((m) => m.to === "待办" || m.to === "项目");
@@ -138,6 +156,12 @@ export function InboxReview({
               );
             })}
           </div>
+          {duplicates.length > 0 && (
+            <p className="duplicate">
+              有 {duplicates.length}{" "}
+              个链接已收藏或在本批重复。确认后将另存一份，取消可返回调整。
+            </p>
+          )}
           {hasAction && (
             <small>
               原文、图片和链接保留在来源中。

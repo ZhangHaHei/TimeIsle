@@ -102,6 +102,26 @@ class WorkspaceTest(unittest.TestCase):
             self.assertIsNone(s.call(c)[1]["data"])
             self.assertEqual(409, s.call(b, payload)[0])
 
+    def test_library_roundtrip(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as server:
+            resource = dict(id="r", title="教程", kind="资料库", note="批注", date="",
+                            min=0, dir="", pool="", done=False, repeat=False, energy=1,
+                            project="", created="2026-12-21", reading=True, category="水彩",
+                            url="https://example.org/lesson")
+            note = dict(id="n", title="练习", kind="笔记", note="## 色卡", date="",
+                        min=0, dir="", pool="", done=False, repeat=False, energy=1,
+                        project="", created="2026-12-21", links=["r"])
+            data = dict(items=[resource, note], logs=[], timer=None, pools=[], dirs=[], dark=False)
+            payload = dict(space="one", revision=0, data=data)
+            for entry, field, invalid in [(resource, "url", "file:///x"), (note, "links", ["n"]),
+                                          (note, "links", ["r", "r"]), (resource, "reading", 1)]:
+                old = entry[field]
+                entry[field] = invalid
+                self.assertEqual(server.call(server.keys[0], payload)[0], 422)
+                entry[field] = old
+            self.assertEqual(server.call(server.keys[0], payload)[0], 200)
+            self.assertEqual(server.call(server.keys[1])[1]["data"], data)
+
     def test_direction_growth_roundtrip(self):
         with tempfile.TemporaryDirectory() as root, Server(root) as server:
             outcome = dict(id="a", day="2026-02-30", text="首次录制")

@@ -54,6 +54,10 @@ export type Item = {
   acknowledged?: boolean;
   remind?: string;
   source?: string;
+  url?: string;
+  category?: string;
+  reading?: boolean;
+  links?: string[];
   demo?: boolean;
   image?: string;
   checks?: string[];

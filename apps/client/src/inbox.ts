@@ -1,4 +1,5 @@
 import { make, type Item, type Data } from "./model";
+import { noteText } from "./library";
 import { same } from "./sync";
 
 export const destinations = [
@@ -27,7 +28,7 @@ export function sourceKind(item: Item) {
 
 export function actionFor(item: Item, kind: "待办" | "项目") {
   return make(kind, item.title, {
-    note: item.note,
+    note: noteText(item.note),
     source: item.id,
     project: kind === "待办" ? item.project : "",
     dir: item.dir,
@@ -106,6 +107,7 @@ export function undoOrganization(data: Data, change: Change) {
     data.logs.some((l) => remove.has(l.tid)) ||
     data.items.some(
       (i) =>
+        i.links?.some((id) => remove.has(id)) ||
         remove.has(i.project) ||
         remove.has(i.source ?? "") ||
         remove.has(i.series ?? ""),

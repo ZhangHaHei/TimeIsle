@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite apps/client",
     "build": "tsc --noEmit && vite build apps/client && node bundle.mjs",
-    "test": "node --import tsx --test tests/model.test.mjs tests/storage.test.mjs tests/transfer.test.mjs tests/planning.test.mjs tests/inbox.test.mjs tests/practice.test.mjs tests/growth.test.mjs",
+    "test": "node --import tsx --test tests/model.test.mjs tests/storage.test.mjs tests/transfer.test.mjs tests/planning.test.mjs tests/inbox.test.mjs tests/practice.test.mjs tests/growth.test.mjs tests/library.test.mjs",
     "smoke": "node tests/smoke.mjs",
     "native": "npm run tauri --workspace apps/client --",
     "desktop:dev": "npm run native -- dev",

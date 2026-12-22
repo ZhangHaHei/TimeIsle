@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing
 from datetime import date as calendar_date, datetime as local_datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -65,12 +66,25 @@ class Item(Strict):
     acknowledged: bool = False
     remind: str = ""
     source: str | None = None
+    url: str = ""
+    category: str = ""
+    reading: bool = False
+    links: list[str] = []
     checks: list[str] | None = None
     demo: bool | None = None
 
 
     @model_validator(mode="after")
     def scheduling(self):
+        if self.url:
+            link = urlsplit(self.url)
+            if (link.scheme not in ("https", "http") or not link.hostname or
+                    link.username or link.password or any(c.isspace() for c in self.url)):
+                raise ValueError("invalid resource URL")
+            # Parse the optional port so malformed values fail validation.
+            _ = link.port
+        if self.id in self.links or "" in self.links or len(set(self.links)) != len(self.links):
+            raise ValueError("invalid related items")
         if len(set(self.devices)) != len(self.devices):
             raise ValueError("duplicate device")
         for day in (self.date, self.due):
