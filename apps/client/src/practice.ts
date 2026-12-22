@@ -84,16 +84,20 @@ export function conflicts(
   return result;
 }
 
+// Example sessions may be seeded later today than a real session just saved.
+function comparePractice(a: Log, b: Log) {
+  return (
+    Number(!!a.demo) - Number(!!b.demo) ||
+    (b.savedAt ?? b.time) - (a.savedAt ?? a.time)
+  );
+}
+
 export function recentPractice(logs: Log[]) {
   const latest = new Map<string, Log>();
   for (const l of logs) {
     if (l.manual || !l.sec) continue;
     const previous = latest.get(l.tid);
-    if (
-      !previous ||
-      (l.savedAt ?? l.time) > (previous.savedAt ?? previous.time)
-    )
-      latest.set(l.tid, l);
+    if (!previous || comparePractice(l, previous) < 0) latest.set(l.tid, l);
   }
   return latest;
 }
@@ -107,7 +111,7 @@ export function resumeList(
   );
   return [...latest.values()]
     .filter((l) => l.more && allowed.has(l.tid))
-    .sort((a, b) => (b.savedAt ?? b.time) - (a.savedAt ?? a.time))
+    .sort(comparePractice)
     .slice(0, 3);
 }
 

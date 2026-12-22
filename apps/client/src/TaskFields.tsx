@@ -129,7 +129,7 @@ export function Planning({ task, update }: Props) {
           </select>
         </label>
         <label>
-          应用内提醒
+          {window.TimeIsleAlerts ? "提醒时间" : "应用内提醒"}
           <input
             type="datetime-local"
             value={task.remind || ""}
@@ -146,7 +146,11 @@ export function Planning({ task, update }: Props) {
         <small>以计划日期为起点，完成后创建下一期，跳过错过的日期。</small>
       )}
       {task.remind && (
-        <small>按本机时间提醒，应用关闭时会在下次打开后显示。</small>
+        <small>
+          {window.TimeIsleAlerts
+            ? "按本机时间提醒，可在设置中开启系统通知。"
+            : "按本机时间提醒，应用关闭时会在下次打开后显示。"}
+        </small>
       )}
       <Checklist task={task} update={update} editing />
     </>

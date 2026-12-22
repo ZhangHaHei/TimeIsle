@@ -94,6 +94,21 @@ class WorkspaceTest(unittest.TestCase):
                 db.close()
             self.assertIsNone(s.call(a, suffix="/history")[1]["versions"][-1]["savedAt"])
 
+    def test_restore_rejects_valid_json_with_invalid_links(self):
+        with tempfile.TemporaryDirectory() as root:
+            with Server(root) as s:
+                data = dict(items=[], logs=[], timer=None, pools=[], dirs=[], dark=False)
+                self.assertEqual(200, s.call(s.keys[0], dict(space="one", revision=0, data=data))[0])
+                data["timer"] = dict(id="missing", begin=1, start=1, ms=0)
+                db = sqlite3.connect(s.path)
+                try:
+                    db.execute("UPDATE versions SET payload=?", (json.dumps(data),))
+                    db.commit()
+                finally:
+                    db.close()
+                with self.assertRaisesRegex(ValueError, "Incompatible snapshot"):
+                    verify_backup(s.path)
+
     def test_scheduled_archive_and_restore(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)

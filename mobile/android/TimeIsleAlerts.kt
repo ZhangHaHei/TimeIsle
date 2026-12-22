@@ -1,7 +1,11 @@
 package com.zhanghahei.timeisle
 
 import android.Manifest
-import android.app.Activity
+import android.net.ConnectivityManager
+import android.net.Network
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -12,6 +16,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.webkit.WebView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -24,12 +30,39 @@ object TimeIsleAlerts {
     private const val FOCUS = "timeisle.focus"
     private const val REMINDER_ID = 4201
     private const val TIMER_ID = 4202
+    private val handler = Handler(Looper.getMainLooper())
+    private var nextCheck: Runnable? = null
+    private fun cancelCheck() {
+        nextCheck?.let { handler.removeCallbacks(it) }
+        nextCheck = null
+    }
     private fun prefs(c: Context) = c.getSharedPreferences("timeisle_alerts", Context.MODE_PRIVATE)
     private fun manager(c: Context) = requireNotNull(c.getSystemService(NotificationManager::class.java))
     private fun allowed(c: Context): Boolean = manager(c).areNotificationsEnabled() &&
         (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 
-    fun attach(activity: Activity, web: WebView) {
+    fun attach(activity: ComponentActivity, web: WebView) {
+        // Android WebView can report online after the system has lost its default route.
+        val connectivity = activity.getSystemService(ConnectivityManager::class.java)
+        if (connectivity != null) {
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                fun refresh() {
+                    web.post {
+                        if (!activity.isDestroyed) web.setNetworkAvailable(connectivity.activeNetwork != null)
+                    }
+                }
+                override fun onAvailable(network: Network) = refresh()
+                override fun onLost(network: Network) = refresh()
+            }
+            if (runCatching { connectivity.registerDefaultNetworkCallback(callback) }.isSuccess) {
+                activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
+                    override fun onResume(owner: LifecycleOwner) = callback.refresh()
+                    override fun onDestroy(owner: LifecycleOwner) {
+                        runCatching { connectivity.unregisterNetworkCallback(callback) }
+                    }
+                })
+            }
+        }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         WebViewCompat.addWebMessageListener(web, "TimeIsleAlerts", setOf("http://tauri.localhost", "https://tauri.localhost")) { _, message, _, main, reply ->
             if (!main) return@addWebMessageListener
@@ -45,6 +78,7 @@ object TimeIsleAlerts {
                     }
                 }
                 "disable" -> {
+                    cancelCheck()
                     store.edit().clear().apply()
                     alarm(activity).cancel(pending(activity))
                     manager(activity).cancel(REMINDER_ID)
@@ -55,7 +89,7 @@ object TimeIsleAlerts {
                     val now = System.currentTimeMillis()
                     val upcoming = (0 until dates.length()).map { dates.optLong(it) }.filter { it > now }.distinct().sorted()
                     val saved = store.getString("dates", null)
-                    if (saved != JSONArray(upcoming).toString()) {
+                    if ((nextCheck == null && upcoming.isNotEmpty()) || saved != JSONArray(upcoming).toString()) {
                         fire(activity)
                         schedule(activity, upcoming)
                     }
@@ -81,8 +115,18 @@ object TimeIsleAlerts {
     private fun schedule(c: Context, dates: List<Long>) {
         prefs(c).edit().putString("dates", JSONArray(dates).toString()).apply()
         val next = dates.firstOrNull()
-        if (next == null) alarm(c).cancel(pending(c))
-        else alarm(c).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending(c))
+        cancelCheck()
+        if (next == null) {
+            alarm(c).cancel(pending(c))
+            return
+        }
+        // Use the main loop while the process is awake. Android may batch the
+        // fallback alarm. Both paths drain the same timestamps on the main thread.
+        val app = c.applicationContext
+        val check = Runnable { fire(app) }
+        nextCheck = check
+        handler.postDelayed(check, (next - System.currentTimeMillis()).coerceAtLeast(1L))
+        alarm(c).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending(c))
     }
     private fun notification(c: Context, channel: String, label: String, id: Int): Notification.Builder {
         val b = if (Build.VERSION.SDK_INT >= 26) {

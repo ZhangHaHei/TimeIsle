@@ -32,6 +32,27 @@ const log = {
   next: "继续",
   spans: [{ start, end: start + 30 * minute }],
 };
+test("凌晨的真实续点优先于当天上午的示例，完成后不复活示例", () => {
+  const sample = { ...log, demo: true, id: "seed", time: start + 3600000 };
+  for (const rows of [
+    [sample, log],
+    [log, sample],
+  ]) {
+    assert.equal(recentPractice(rows).get(log.tid), log);
+  }
+  const done = { ...log, more: false };
+  assert.deepEqual(
+    resumeList(recentPractice([sample, done]), [task], new Set()),
+    [],
+  );
+  const other = { ...task, id: "other" };
+  const older = { ...sample, tid: other.id };
+  assert.deepEqual(
+    resumeList(recentPractice([older, log]), [task, other], new Set()),
+    [log, older],
+  );
+});
+
 test("设备必须齐全，不限时仍检查精力和设备，空集只保留无需设备的任务", () => {
   const free = { ...task, id: "2", devices: undefined };
   const items = [task, free];

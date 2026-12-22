@@ -45,7 +45,18 @@ jobs:
           JS
       - run: npm run native -- android init --ci --skip-targets-install
       - run: node scripts/android.mjs
-      - run: npm run native -- android build --debug --apk --target aarch64
+      - name: Assemble APK and retry transient repository limits
+        shell: bash
+        run: |
+          set -eo pipefail
+          for delay in 0 30 90; do
+            sleep "$delay"
+            if npm run native -- android build --debug --apk --target aarch64 2>&1 | tee "$RUNNER_TEMP/timeisle-android.log"; then
+              exit 0
+            fi
+            grep -Eq 'status code (429|502|503|504)|Too Many Requests|Connection timed out' "$RUNNER_TEMP/timeisle-android.log" || exit 1
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PREVIEW == 'true' && 'TimeIsle-Preview-Android-arm64-debug' || 'TimeIsle-Android-arm64-debug' }}

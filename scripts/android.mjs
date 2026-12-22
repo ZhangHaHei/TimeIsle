@@ -37,7 +37,7 @@ if (!current.includes("com.zhanghahei.timeisle.ReminderReceiver")) {
     current
       .replace(
         "<application",
-        '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application',
+        '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application',
       )
       .replace(
         "</application>",
