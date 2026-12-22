@@ -58,6 +58,8 @@ import {
   elapsed,
   duration,
   clock,
+  type Device,
+  type Log,
   type Data,
   type Item,
   type Kind,
@@ -92,6 +94,9 @@ import { Projects, ProjectFields } from "./Projects";
 import { blockedProjects, closed, dayPlan, projectStamp } from "./dayPlan";
 import "./style.css";
 import "./planner.css";
+import { PracticeEditor, PracticeReport, DeviceChoices } from "./PracticeViews";
+import { report, reportWindow, recentPractice, resumeList } from "./practice";
+import "./practice.css";
 const icons: Record<string, LucideIcon> = {
   此刻: Sun,
   今天: CalendarCheck,
@@ -183,6 +188,9 @@ function App({ workspace }: { workspace: Workspace }) {
     [error, fail] = useState(""),
     [retry, tryAgain] = useState(0);
   const [minutes, limit] = useState(30),
+    [custom, setCustom] = useState<string | null>(null),
+    [available, setAvailable] = useState<Device[] | undefined>(),
+    [editingLog, setEditingLog] = useState<Log | undefined>(),
     [energy, level] = useState(3),
     [pool, select] = useState(""),
     [seen, remember] = useState<string[]>([]),
@@ -215,25 +223,20 @@ function App({ workspace }: { workspace: Workspace }) {
     byId = (id: string) => d.items.find((t) => t.id === id),
     active = byId(timer?.id || "");
   const secs = timer ? Math.floor(elapsed(timer, now) / 1000) : 0;
-  const logs = d.logs.filter((l) => date(l.time) === today),
-    total = logs.reduce((s, l) => s + l.sec, 0);
+  const windowToday = reportWindow(now, 1);
+  const logs = report(d.logs, windowToday.from, windowToday.to),
+    total = logs.reduce((sum, r) => sum + r.seconds, 0);
   const ideas = of("灵感"),
     inspire = ideas[idea % ideas.length];
-  const resumes = d.logs
-    .filter(
-      (l, i) =>
-        l.more &&
-        !byId(l.tid)?.done &&
-        byId(l.tid) &&
-        !blocked.has(byId(l.tid)!.project) &&
-        d.logs.findIndex((y) => y.tid === l.tid) === i,
-    )
-    .slice(0, 3);
+  const latest = recentPractice(d.logs);
+  const resumes = resumeList(latest, tasks, blocked);
+  const previous = active ? latest.get(active.id) : undefined;
   const options = eligible(
       tasks.filter((t) => !blocked.has(t.project)),
       minutes,
       pool,
       energy,
+      available,
     ),
     selected = options.find((t) => t.id === choice);
   const patch = (a: Partial<Data>) => set((old) => ({ ...old, ...a }));
@@ -316,6 +319,32 @@ function App({ workspace }: { workspace: Workspace }) {
     archiveView(undo.before.every((i) => i.archived));
     toast("已撤销" + undo.label);
   }
+  function openPractice(l?: Log) {
+    setEditingLog(l);
+    toast("");
+    show(l ? "修正记录" : "补记");
+  }
+  function recordPractice(l: Log, remove = false) {
+    if (editingLog && d.logs.find((x) => x.id === l.id) !== editingLog) {
+      toast("该记录已变化，请关闭后重试");
+      return;
+    }
+    patch({
+      logs: remove
+        ? d.logs.filter((x) => x.id !== l.id)
+        : editingLog
+          ? d.logs.map((x) => (x.id === l.id ? l : x))
+          : [l, ...d.logs],
+    });
+    close();
+    toast(
+      remove
+        ? "已删除记录"
+        : editingLog
+          ? "已修正记录"
+          : "已补记 " + duration(l.sec),
+    );
+  }
   function begin(item: Item) {
     if (timer) {
       go("专注");
@@ -328,13 +357,17 @@ function App({ workspace }: { workspace: Workspace }) {
     }
     const n = Date.now();
     tick(n);
-    patch({ timer: { id: item.id, begin: n, start: n, ms: 0 } });
+    patch({ timer: { id: item.id, begin: n, start: n, ms: 0, spans: [] } });
     go("专注");
   }
   function hold() {
     if (!timer) return;
     const n = Date.now();
     tick(n);
+    if (!timer.start && n < (timer.spans?.at(-1)?.end ?? timer.begin)) {
+      toast("当前时间早于上一段结束时间，请检查系统时间");
+      return;
+    }
     patch({ timer: timer.start ? pause(timer, n) : { ...timer, start: n } });
   }
   function end() {
@@ -356,6 +389,8 @@ function App({ workspace }: { workspace: Workspace }) {
       ...projectStamp(active, d.items),
       title: active.title,
       time: timer.begin,
+      savedAt: Date.now(),
+      spans: timer.spans,
       dir: active.dir || "未分类",
       sec,
       more,
@@ -364,7 +399,7 @@ function App({ workspace }: { workspace: Workspace }) {
     };
     patch({
       timer: null,
-      logs: [entry, ...d.logs],
+      logs: [entry, ...d.logs.filter((l) => l.id !== entry.id)],
       items:
         !more && active.cadence
           ? complete(d.items, active, today)
@@ -556,6 +591,7 @@ function App({ workspace }: { workspace: Workspace }) {
                   blocked.has(t.project) &&
                     (byId(t.project)?.paused ? "项目已暂停" : "项目已结束"),
                   t.priority ? priorities[t.priority] : "",
+                  t.devices?.join("、"),
                   t.date &&
                     (page !== "今天" || t.date !== today) &&
                     "计划 " + t.date,
@@ -626,8 +662,9 @@ function App({ workspace }: { workspace: Workspace }) {
               {[15, 30, 60, 0].map((n) => (
                 <button
                   key={n}
-                  className={minutes === n ? "selected" : ""}
+                  className={custom === null && minutes === n ? "selected" : ""}
                   onClick={() => {
+                    setCustom(null);
                     limit(n);
                     reset();
                   }}
@@ -636,6 +673,55 @@ function App({ workspace }: { workspace: Workspace }) {
                 </button>
               ))}
             </div>
+            <div className="custom-time inline">
+              <label>
+                自定义
+                <input
+                  aria-label="自定义分钟"
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  step="1"
+                  placeholder="25"
+                  value={custom ?? ""}
+                  onChange={(e) => {
+                    setCustom(e.target.value);
+                    limit(Number(e.target.value));
+                    reset();
+                  }}
+                />
+                分钟
+              </label>
+              <button
+                type="button"
+                aria-pressed={available !== undefined}
+                className={available ? "soft" : ""}
+                onClick={() => {
+                  setAvailable(available ? undefined : []);
+                  reset();
+                }}
+              >
+                <SlidersHorizontal />
+                设备{available ? " · " + available.length : "不限"}
+              </button>
+            </div>
+            {available && (
+              <>
+                <DeviceChoices
+                  available
+                  value={available}
+                  change={(x) => {
+                    setAvailable(x);
+                    reset();
+                  }}
+                />
+                {!available.length && (
+                  <small>
+                    只选无需设备的任务。再次点击设备按钮可取消限制。
+                  </small>
+                )}
+              </>
+            )}
             <div className="fields">
               <label>
                 <Layers />
@@ -671,7 +757,18 @@ function App({ workspace }: { workspace: Workspace }) {
                 </select>
               </label>
             </div>
-            <button className="primary wide" onClick={random}>
+            {custom !== null &&
+              (!Number.isSafeInteger(minutes) || minutes <= 0) && (
+                <small role="alert">请填写正整数分钟，或选择上方预设。</small>
+              )}
+            <button
+              disabled={
+                custom !== null &&
+                (!Number.isSafeInteger(minutes) || minutes <= 0)
+              }
+              className="primary wide"
+              onClick={random}
+            >
               <Shuffle />
               帮我选一件事
             </button>
@@ -683,6 +780,13 @@ function App({ workspace }: { workspace: Workspace }) {
             </small>
             <h2>{selected.title}</h2>
             <p>{selected.note}</p>
+            <small>
+              精力{levels[selected.energy - 1]} ·{" "}
+              {selected.devices?.length
+                ? selected.devices.join("、")
+                : "无需设备"}{" "}
+              · {minutes ? minutes + " 分钟内可做" : "不限时"}
+            </small>
             <footer>
               <button className="primary" onClick={() => begin(selected)}>
                 <Play />
@@ -711,6 +815,7 @@ function App({ workspace }: { workspace: Workspace }) {
             {primary("添加任务", () =>
               create("待办", {
                 min: minutes || 15,
+                energy,
                 dir: d.dirs[0],
                 pool: pool || d.pools[0],
               }),
@@ -758,6 +863,7 @@ function App({ workspace }: { workspace: Workspace }) {
                   <History />
                   接着上次
                 </h2>
+                <button onClick={() => openPractice()}>补记</button>
                 <button onClick={() => go("回顾")}>
                   全部记录
                   <ChevronRight />
@@ -774,7 +880,7 @@ function App({ workspace }: { workspace: Workspace }) {
                     {l.dir === "钢琴" ? <Music2 /> : <Gamepad2 />}
                   </i>
                   <div>
-                    <b>{l.title}</b>
+                    <b>{byId(l.tid)?.title || l.title}</b>
                     <small>
                       {l.next || l.note || "上次投入 " + duration(l.sec)}
                     </small>
@@ -821,7 +927,9 @@ function App({ workspace }: { workspace: Workspace }) {
                     今日投入
                   </small>
                   <h2>{duration(total)}</h2>
-                  <small>共 {logs.length} 次专注</small>
+                  <small>
+                    共 {logs.filter((r) => r.started).length} 次实践
+                  </small>
                 </div>
               </div>
               <header className="focushead">
@@ -908,7 +1016,20 @@ function App({ workspace }: { workspace: Workspace }) {
               })
             }
           />
-          <p>{active.note || d.logs.find((l) => l.tid === active.id)?.next}</p>
+          {active.note && <p>{active.note}</p>}
+          {previous && (
+            <div className="last-practice">
+              <small>
+                上次投入 · {date(previous.time)} · {duration(previous.sec)}
+              </small>
+              {previous.note && <p>{previous.note}</p>}
+              {previous.more && previous.next && (
+                <p>
+                  <b>下一步</b> · {previous.next}
+                </p>
+              )}
+            </div>
+          )}
           <footer>
             <button onClick={() => create("收件箱")}>
               <Feather />
@@ -918,66 +1039,16 @@ function App({ workspace }: { workspace: Workspace }) {
           </footer>
         </section>
       );
-    if (page === "统计" || page === "回顾") {
-      const recent = d.logs.filter(
-        (l) =>
-          !period ||
-          (date(l.time) >= add(today, 1 - period) && date(l.time) <= today),
-      );
-      const sums = new Map<string, number>();
-      recent.forEach((l) => sums.set(l.dir, (sums.get(l.dir) || 0) + l.sec));
-      const sum = recent.reduce((s, l) => s + l.sec, 0);
+    if (page === "统计" || page === "回顾")
       return (
-        <div className="stack">
-          <section>
-            <header>
-              <h2>
-                {duration(sum)} · {recent.length} 次
-              </h2>
-              <select
-                aria-label="统计范围"
-                value={period}
-                onChange={(e) => range(+e.target.value)}
-              >
-                <option value="1">今天</option>
-                <option value="7">近 7 天</option>
-                <option value="30">近 30 天</option>
-                <option value="0">全部</option>
-              </select>
-            </header>
-            {[...sums]
-              .sort((a, b) => b[1] - a[1])
-              .map(([k, n]) => (
-                <div className="row" key={k}>
-                  {k}
-                  <progress value={n} max={sum} />
-                  <small>
-                    {duration(n)} · {Math.round((n * 100) / sum)}%
-                  </small>
-                </div>
-              ))}
-          </section>
-          <section>
-            <h2>实践明细</h2>
-            {recent.length === 0 && <p>这个区间还没有记录</p>}
-            {recent.map((l) => (
-              <div className="log" key={l.id}>
-                <header>
-                  <b>{l.title}</b>
-                  <small>{duration(l.sec)}</small>
-                </header>
-                <small>
-                  {date(l.time)} · {l.dir}
-                  {l.projectTitle && " · " + l.projectTitle}
-                </small>
-                {l.note && <p>{l.note}</p>}
-                {l.next && <p>下一步 · {l.next}</p>}
-              </div>
-            ))}
-          </section>
-        </div>
+        <PracticeReport
+          logs={d.logs}
+          period={period}
+          range={range}
+          now={now}
+          edit={openPractice}
+        />
       );
-    }
     if (page === "设置")
       return (
         <section>
@@ -1566,6 +1637,10 @@ function App({ workspace }: { workspace: Workspace }) {
                 </select>
               </label>
             </div>
+            <DeviceChoices
+              value={draft.devices ?? []}
+              change={(x) => update({ devices: x.length ? x : undefined })}
+            />
             <Planning task={draft} update={update} />
           </>
         )}
@@ -1648,6 +1723,17 @@ function App({ workspace }: { workspace: Workspace }) {
     );
   }
   function panel() {
+    if (modal === "补记" || modal === "修正记录")
+      return (
+        <PracticeEditor
+          data={d}
+          tasks={tasks}
+          original={editingLog}
+          close={close}
+          save={recordPractice}
+          remove={(l) => recordPractice(l, true)}
+        />
+      );
     if (modal === "逐条整理" || modal === "批量整理")
       return (
         <InboxReview

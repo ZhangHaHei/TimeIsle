@@ -1,4 +1,5 @@
-import { stages, kinds, type Data } from "./model";
+import { validSpans } from "./practice";
+import { stages, kinds, devices, type Data } from "./model";
 export function decode(raw: string): Data {
   const d = JSON.parse(raw);
   const strings = (v: unknown) =>
@@ -36,6 +37,10 @@ export function decode(raw: string): Data {
         [i.amount, i.target].every((x) => x === undefined || number(x)) &&
         number(i.min) &&
         number(i.energy) &&
+        (i.devices === undefined ||
+          (Array.isArray(i.devices) &&
+            new Set(i.devices).size === i.devices.length &&
+            i.devices.every((x) => devices.includes(x)))) &&
         typeof i.done === "boolean" &&
         typeof i.repeat === "boolean" &&
         (!i.checks || strings(i.checks)),
@@ -48,6 +53,10 @@ export function decode(raw: string): Data {
         [l.project, l.projectTitle].every(
           (x) => x === undefined || typeof x === "string",
         ) &&
+        (l.savedAt === undefined ||
+          (Number.isSafeInteger(l.savedAt) && l.savedAt >= 0)) &&
+        (l.manual === undefined || typeof l.manual === "boolean") &&
+        validSpans(l.spans, l.time, l.sec, true) &&
         number(l.time) &&
         number(l.sec),
     ) &&
@@ -56,6 +65,10 @@ export function decode(raw: string): Data {
         number(d.timer.begin) &&
         number(d.timer.start) &&
         number(d.timer.ms) &&
+        validSpans(d.timer.spans, d.timer.begin, d.timer.ms) &&
+        (!d.timer.start ||
+          !d.timer.spans ||
+          d.timer.start >= (d.timer.spans.at(-1)?.end ?? d.timer.begin)) &&
         d.items.some(
           (i: Data["items"][number]) =>
             i.kind === "待办" && i.id === d.timer.id,

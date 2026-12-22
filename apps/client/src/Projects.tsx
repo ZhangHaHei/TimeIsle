@@ -205,8 +205,11 @@ function ProjectCard({
   const latest =
     next &&
     logs
-      .filter((l) => l.tid === next.id && (!l.project || l.project === p.id))
-      .sort((a, b) => b.time - a.time)[0];
+      .filter(
+        (l) =>
+          !l.manual && l.tid === next.id && (!l.project || l.project === p.id),
+      )
+      .sort((a, b) => (b.savedAt ?? b.time) - (a.savedAt ?? a.time))[0];
   const state = p.stage || "进行";
   return (
     <section className="project-card">

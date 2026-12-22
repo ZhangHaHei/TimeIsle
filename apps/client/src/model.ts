@@ -10,6 +10,15 @@ export const kinds = [
 ] as const;
 export type Kind = (typeof kinds)[number];
 export const stages = ["构思", "准备", "进行", "完成", "放弃", "归档"] as const;
+export const devices = [
+  "手机",
+  "电脑",
+  "平板",
+  "耳机",
+  "相机",
+  "乐器",
+] as const;
+export type Device = (typeof devices)[number];
 export type Item = {
   id: string;
   title: string;
@@ -22,6 +31,7 @@ export type Item = {
   done: boolean;
   repeat: boolean;
   energy: number;
+  devices?: Device[];
   project: string;
   focused?: boolean;
   watched?: boolean;
@@ -48,7 +58,11 @@ export type Item = {
   checks?: string[];
   created: string;
 };
+export type Span = { start: number; end: number };
 export type Log = {
+  spans?: Span[];
+  manual?: boolean;
+  savedAt?: number;
   id: string;
   tid: string;
   project?: string;
@@ -62,7 +76,13 @@ export type Log = {
   more: boolean;
   demo?: boolean;
 };
-export type Timer = { id: string; begin: number; start: number; ms: number };
+export type Timer = {
+  spans?: Span[];
+  id: string;
+  begin: number;
+  start: number;
+  ms: number;
+};
 export type Snapshot = {
   items: Item[];
   logs: Log[];
@@ -104,6 +124,9 @@ export const pause = (t: Timer, now: number) => ({
   ...t,
   start: 0,
   ms: elapsed(t, now),
+  ...(t.spans && t.start && now > t.start
+    ? { spans: [...t.spans, { start: t.start, end: now }] }
+    : {}),
 });
 export const make = (
   kind: Kind,
@@ -141,6 +164,7 @@ export function eligible(
   min: number,
   pool: string,
   energy: number,
+  available?: readonly Device[],
 ) {
   return items.filter(
     (t) =>
@@ -150,7 +174,10 @@ export function eligible(
       t.min > 0 &&
       (!min || t.min <= min) &&
       (!pool || pool === t.pool) &&
-      t.energy <= energy,
+      t.energy <= energy &&
+      (available === undefined ||
+        !t.devices?.length ||
+        t.devices.every((x) => available.includes(x))),
   );
 }
 export function seed(): Data {

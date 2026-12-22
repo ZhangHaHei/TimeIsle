@@ -40,6 +40,7 @@ class Item(Strict):
     done: bool
     repeat: bool
     energy: float = Field(ge=0)
+    devices: list[Literal["手机", "电脑", "平板", "耳机", "相机", "乐器"]] = []
     project: str
     created: str
     image: str | None = None
@@ -69,6 +70,8 @@ class Item(Strict):
 
     @model_validator(mode="after")
     def scheduling(self):
+        if len(set(self.devices)) != len(self.devices):
+            raise ValueError("duplicate device")
         for day in (self.date, self.due):
             if day and calendar_date.fromisoformat(day).isoformat() != day:
                 raise ValueError("invalid calendar day")
@@ -81,7 +84,28 @@ class Item(Strict):
         return self
 
 
+class Span(Strict):
+    start: int = Field(ge=0)
+    end: int = Field(gt=0, le=8640000000000000)
+
+
+def check_spans(spans, begin, duration, *, seconds=False):
+    last = begin
+    total = 0
+    for span in spans:
+        if span.start < last or span.end <= span.start:
+            raise ValueError("invalid interval")
+        total += span.end - span.start
+        last = span.end
+    if (total // 1000 if seconds else total) != duration or (seconds and not duration):
+        raise ValueError("duration mismatch")
+    return last
+
+
 class Log(Strict):
+    spans: list[Span] = []
+    manual: bool = False
+    savedAt: int = Field(default=0, ge=0)
     id: str = Field(min_length=1)
     tid: str
     project: str = ""
@@ -96,11 +120,28 @@ class Log(Strict):
     demo: bool | None = None
 
 
+    @model_validator(mode="after")
+    def validate_spans(self):
+        if "spans" in self.model_fields_set:
+            check_spans(self.spans, self.time, self.sec, seconds=True)
+        return self
+
+
 class Timer(Strict):
+    spans: list[Span] = []
     id: str
     begin: int = Field(ge=0)
     start: int = Field(ge=0)
     ms: int = Field(ge=0)
+
+
+    @model_validator(mode="after")
+    def validate_spans(self):
+        if "spans" in self.model_fields_set:
+            last = check_spans(self.spans, self.begin, self.ms)
+            if self.start and self.start < last:
+                raise ValueError("timer overlaps itself")
+        return self
 
 
 class Snapshot(Strict):

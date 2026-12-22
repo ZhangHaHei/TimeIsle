@@ -102,6 +102,27 @@ class WorkspaceTest(unittest.TestCase):
             self.assertIsNone(s.call(c)[1]["data"])
             self.assertEqual(409, s.call(b, payload)[0])
 
+    def test_devices_and_focus_intervals(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as server:
+            task = dict(id="t", kind="待办", title="剪片", note="", date="", min=25,
+                        dir="剪辑", pool="项目", energy=2, repeat=False, done=False,
+                        project="", created="2026-04-30", devices=["手机", "耳机"])
+            log = dict(id="l", tid="t", title="剪片", dir="剪辑", note="", next="", more=False,
+                       time=1000, sec=2, savedAt=4000, manual=True,
+                       spans=[dict(start=1000, end=3000)])
+            timer = dict(id="t", begin=5000, start=12000, ms=2000,
+                         spans=[dict(start=5000, end=6000), dict(start=8000, end=9000)])
+            data = dict(items=[task], logs=[log], timer=timer, pools=["项目"], dirs=["剪辑"], dark=False)
+            payload = dict(space="one", revision=0, data=data)
+            for entry, field, invalid in [(log, "sec", 3), (timer, "ms", 1999),
+                                          (timer, "start", 8000), (task, "devices", ["手机", "手机"])]:
+                original = entry[field]
+                entry[field] = invalid
+                self.assertEqual(server.call(server.keys[0], payload)[0], 422)
+                entry[field] = original
+            self.assertEqual(server.call(server.keys[0], payload)[0], 200)
+            self.assertEqual(server.call(server.keys[1])[1]["data"], data)
+
     def test_day_and_project_snapshots(self):
         with tempfile.TemporaryDirectory() as root, Server(root) as server:
             task = dict(id="task", title="打样", kind="待办", note="", date="2026-12-28",

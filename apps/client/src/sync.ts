@@ -142,6 +142,10 @@ export function reconcile(
     amount: "当前数量",
     target: "目标数量",
     projectTitle: "记录时项目名",
+    devices: "必需设备",
+    spans: "投入区间",
+    manual: "手动补记",
+    savedAt: "保存时间",
     priority: "优先级",
     due: "截止日期",
     cadence: "周期",
@@ -215,7 +219,7 @@ export function reconcile(
           lines.push(
             (fields[key] || key) +
               " · " +
-              (key === "steps"
+              (key === "steps" || key === "spans"
                 ? JSON.stringify(x)
                 : key === "image"
                   ? x
@@ -256,7 +260,14 @@ export function reconcile(
   );
   // An ended session cannot be resurrected from a stale client.
   const ended =
-    timer && logs.some((l) => l.tid === timer.id && l.time === timer.begin);
+    timer &&
+    logs.some(
+      (l) =>
+        !l.manual &&
+        l.tid === timer.id &&
+        (l.time === timer.begin ||
+          l.id === "session-" + timer.begin + "-" + timer.id),
+    );
   const data: Snapshot = {
     items,
     logs,

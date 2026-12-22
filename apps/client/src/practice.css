@@ -1,0 +1,139 @@
+.picker .times {
+  margin-bottom: 10px;
+}
+.custom-time {
+  justify-content: space-between;
+  margin: 0 0 12px;
+}
+.custom-time label {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.custom-time input {
+  width: 86px;
+  min-height: 40px;
+  margin: 0;
+  text-align: center;
+}
+.custom-time button,
+.custom-time label {
+  font-size: 14px;
+  color: var(--muted);
+}
+.device-list {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 15px 0;
+  padding: 10px 12px;
+}
+.device-list .inline {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.device-list legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+.device-list small {
+  font-weight: 400;
+}
+.device-list button {
+  font-size: 14px;
+  min-height: 38px;
+  border: 1px solid var(--line);
+  padding: 6px 12px;
+}
+.device-list button[aria-pressed="true"] {
+  background: var(--soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.picker .fields {
+  margin-top: 12px;
+}
+.practice-editor button:disabled,
+.picker button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.practice-editor .grid,
+.practice-report .fields {
+  margin: 16px 0 12px;
+}
+.practice-editor .grid label {
+  min-width: 0;
+}
+.practice-warn strong {
+  white-space: nowrap;
+}
+.practice-warn > div {
+  margin-top: 6px;
+}
+.practice-editor .grid input:focus-visible {
+  outline-offset: -2px;
+}
+.practice-editor .grid input {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 8px;
+}
+.practice-editor details {
+  margin-top: 12px;
+}
+.practice-editor summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.practice-editor footer {
+  gap: 5px;
+}
+.practice-warn {
+  color: var(--gold);
+  background: var(--wash);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin: 14px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.practice-report .log header b {
+  min-width: 0;
+}
+.practice-report .log header button {
+  flex-shrink: 0;
+  gap: 6px;
+}
+.practice-report .fields + small {
+  display: block;
+  margin: 12px 0;
+}
+.last-practice {
+  max-width: 520px;
+  background: var(--soft);
+  border-radius: 14px;
+  padding: 16px 20px;
+  margin: 20px auto;
+  text-align: left;
+}
+.last-practice p {
+  margin: 6px 0;
+}
+@media (max-width: 520px) {
+  .custom-time label {
+    gap: 5px;
+  }
+  .custom-time input {
+    width: 70px;
+  }
+  .custom-time button,
+  .device-list button {
+    min-height: 42px;
+  }
+  .practice-editor footer button {
+    padding-inline: 8px;
+  }
+}
