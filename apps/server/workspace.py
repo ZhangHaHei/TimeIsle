@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import time
+import unicodedata
 from contextlib import closing
 from datetime import date as calendar_date, datetime as local_datetime
 from pathlib import Path
@@ -70,6 +71,7 @@ class Item(Strict):
     source: str | None = None
     url: str = ""
     category: str = ""
+    tags: list[str] = Field(default_factory=list, max_length=12)
     reading: bool = False
     links: list[str] = []
     checks: list[str] | None = None
@@ -78,6 +80,12 @@ class Item(Strict):
 
     @model_validator(mode="after")
     def scheduling(self):
+        tags = [unicodedata.normalize("NFKC", tag).lower() for tag in self.tags]
+        if (any(not tag or len(tag) > 24 for tag in self.tags)
+                or len(set(tags)) != len(tags)
+                or any(c.isspace() or c in ",、#" or unicodedata.category(c) == "Cc"
+                       for tag in tags for c in tag)):
+            raise ValueError("invalid tags")
         if self.url:
             link = urlsplit(self.url)
             if (link.scheme not in ("https", "http") or not link.hostname or
@@ -292,12 +300,13 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         allow_origins=origins,
         allow_methods=["GET", "PUT", "POST"],
         allow_headers=["Authorization", "Content-Type"],
-        expose_headers=["X-TimeIsle-Schema"],
+        expose_headers=["X-TimeIsle-Schema", "X-TimeIsle-Tags"],
     )
 
     def owner(response: Response, auth: HTTPAuthorizationCredentials | None = Depends(bearer)):
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-TimeIsle-Schema"] = "2"
+        response.headers["X-TimeIsle-Tags"] = "1"
         if auth and auth.credentials.isascii():
             name = registry.lookup(auth.credentials, touch=True)
             if name:

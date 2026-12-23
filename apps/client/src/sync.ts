@@ -33,6 +33,7 @@ export function endpointOf(input: string) {
 }
 export type Head = {
   schema?: number;
+  tagsSupported?: boolean;
   incremental?: boolean;
   space: string;
   revision: number;
@@ -107,7 +108,11 @@ async function request(
   const schema = Number(response.headers.get("X-TimeIsle-Schema") ?? 1);
   if (schema !== 1 && schema !== 2)
     throw Error("服务器数据版本不兼容，请先更新客户端");
-  return { ...result, schema };
+  return {
+    ...result,
+    schema,
+    tagsSupported: response.headers.get("X-TimeIsle-Tags") === "1",
+  };
 }
 
 function partClient(
@@ -202,6 +207,7 @@ export async function exchange(
     revision: result.revision,
     data,
     schema: result.schema,
+    tagsSupported: result.tagsSupported,
     incremental: result.parts === "image-v1",
   };
 }
@@ -209,6 +215,8 @@ export async function exchange(
 export const incompatibleMessage =
   "服务器未声明支持新版字段，已阻止上传。请先升级服务，本机数据仍可导出。";
 export function incompatible(value: Snapshot, head: Head) {
+  if (!head.tagsSupported && value.items.some((i) => i.tags !== undefined))
+    return true;
   if (head.schema === 2) return false;
   const fields: (keyof Snapshot["items"][number])[] = [
     "focused",
@@ -391,6 +399,7 @@ export function reconcile(
     source: "来源",
     url: "原始链接",
     category: "分类",
+    tags: "标签",
     reading: "在读",
     links: "关联条目",
     sec: "投入秒数",

@@ -35,12 +35,14 @@ function reading(value: string) {
   };
 }
 export function Library({
+  searchTag,
   kind,
   items,
   editor,
   save,
   convert,
 }: {
+  searchTag: (tag: string) => void;
   kind: "笔记" | "资料库";
   items: Item[];
   editor: (i: Item) => void;
@@ -230,6 +232,15 @@ export function Library({
                 )}
                 {i.category && href && <small>{new URL(href).hostname}</small>}
                 {related > 0 && <small>关联 {related} 项</small>}
+                {i.tags?.map((tag) => (
+                  <button
+                    className="search-tag"
+                    key={tag}
+                    onClick={() => searchTag(tag)}
+                  >
+                    #{tag}
+                  </button>
+                ))}
                 {i.demo && <small>示例</small>}
               </div>
               <footer>
@@ -254,6 +265,7 @@ export function Library({
                           source: i.id,
                           project: i.project,
                           category: i.category,
+                          tags: i.tags,
                         }),
                       )
                     }

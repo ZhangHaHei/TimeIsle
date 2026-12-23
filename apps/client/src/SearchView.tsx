@@ -1,0 +1,336 @@
+import { useMemo, useState, useRef } from "react";
+import { ArrowUpRight, Search, SlidersHorizontal, X } from "lucide-react";
+import { kinds, type Data, type Item, type Log } from "./model";
+import {
+  buildIndex,
+  lookup,
+  initialFilters,
+  excerpt,
+  shortcuts,
+  type Filters,
+  type Hit,
+} from "./search";
+import { parseTags, fold, tagList, validTags } from "./tags";
+import "./search.css";
+
+export function TagField({
+  item,
+  items,
+  change,
+}: {
+  item: Item;
+  items: Item[];
+  change: (tags?: string[]) => void;
+}) {
+  const [input, edit] = useState((item.tags ?? []).join(" "));
+  const tags = item.tags ?? [];
+  const catalog = useMemo(() => tagList(items), [items]);
+  function update(text: string) {
+    edit(text);
+    const next = parseTags(text);
+    change(next.length ? next : undefined);
+  }
+  const suggestions = catalog
+    .filter((t) => !tags.some((name) => fold(name) === fold(t.name)))
+    .slice(0, 5);
+  return (
+    <div className="tag-field">
+      <label>
+        标签
+        <input
+          aria-label="标签"
+          placeholder="用空格或逗号分隔"
+          value={input}
+          onChange={(e) => update(e.target.value)}
+        />
+      </label>
+      {!validTags(tags) && (
+        <small role="alert">最多 12 个标签，每个不超过 24 个字符。</small>
+      )}
+      {!!tags.length && (
+        <div className="tag-options">
+          {tags.map((t) => (
+            <button
+              key={t}
+              type="button"
+              aria-label={"移除标签 " + t}
+              onClick={() => update(tags.filter((tag) => tag !== t).join(" "))}
+            >
+              #{t}
+              <X size={14} />
+            </button>
+          ))}
+        </div>
+      )}
+      {!!suggestions.length && tags.length < 12 && (
+        <details>
+          <summary>常用标签</summary>
+          <div className="tag-options">
+            {suggestions.map((t) => (
+              <button
+                key={t.name}
+                type="button"
+                onClick={() => update([...tags, t.name].join(" "))}
+              >
+                #{t.name}
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+export function SearchView({
+  data,
+  today,
+  recent,
+  open,
+  command,
+  initialQuery,
+}: {
+  initialQuery: string;
+  data: Data;
+  today: string;
+  recent: string[];
+  open: (entry: Item | Log) => void;
+  command: (name: string) => void;
+}) {
+  const [filter, set] = useState({ ...initialFilters, query: initialQuery });
+  const [expanded, expand] = useState(false);
+  const [cursor, point] = useState(-1);
+  const [limit, extend] = useState(40);
+  const results = useRef<HTMLDivElement>(null);
+  const index = useMemo(
+    () => buildIndex(data.items, data.logs),
+    [data.items, data.logs],
+  );
+  const catalog = useMemo(() => tagList(data.items), [data.items]);
+  const directions = useMemo(
+    () => [...new Set(index.map((h) => h.record.dir).filter(Boolean))],
+    [index],
+  );
+  const states = useMemo(
+    () => [...new Set(index.map((h) => h.state).filter(Boolean))],
+    [index],
+  );
+  const hits = useMemo(
+    () => lookup(index, filter, recent, today),
+    [index, filter, recent, today],
+  );
+  const visible = hits.slice(0, limit);
+  const { query, kind, state, dir, tags, period, shortcut } = filter;
+  const count = [kind, state, dir, period, ...tags].filter(Boolean).length;
+  const empty = !count && !query && !shortcut;
+  function update(patch: Partial<Filters>) {
+    set({ ...filter, ...patch });
+    point(-1);
+    extend(40);
+    if (results.current) results.current.scrollTop = 0;
+  }
+  function toggle(tag: string) {
+    update({
+      tags: tags.includes(tag) ? tags.filter((t) => t !== tag) : [...tags, tag],
+    });
+  }
+  function reveal(next: number) {
+    point(next);
+    results.current
+      ?.querySelectorAll("button")
+      [next]?.scrollIntoView({ block: "nearest" });
+  }
+  const select = (hit: Hit) => open(hit.record);
+  return (
+    <div className="global-find">
+      <div className="find-bar">
+        <div>
+          <Search />
+          <input
+            data-focus
+            aria-label="全局搜索"
+            type="search"
+            value={query}
+            placeholder="标题、正文、进展或 #标签"
+            onChange={(e) => update({ query: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || !visible.length) return;
+              if (
+                e.key === "ArrowDown" &&
+                cursor === visible.length - 1 &&
+                hits.length > limit
+              ) {
+                e.preventDefault();
+                extend(limit + 40);
+                requestAnimationFrame(() => reveal(cursor + 1));
+                return;
+              }
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                reveal(
+                  e.key === "ArrowDown"
+                    ? Math.min(cursor + 1, visible.length - 1)
+                    : cursor < 0
+                      ? visible.length - 1
+                      : Math.max(0, cursor - 1),
+                );
+              }
+              if (e.key === "Enter" && (cursor >= 0 || !empty)) {
+                e.preventDefault();
+                select(visible[Math.max(cursor, 0)]);
+              }
+            }}
+          />
+        </div>
+        <button
+          className="soft"
+          aria-label="组合筛选"
+          aria-expanded={expanded}
+          onClick={() => expand(!expanded)}
+        >
+          <SlidersHorizontal />
+          筛选{count ? " · " + count : ""}
+        </button>
+      </div>
+      <div className="find-shortcuts">
+        {shortcuts.map((s) => (
+          <button
+            key={s}
+            aria-pressed={s === shortcut}
+            onClick={() => update({ shortcut: s === shortcut ? "" : s })}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+      {expanded && (
+        <div className="find-filters">
+          <div>
+            <select
+              aria-label="搜索类型"
+              value={kind}
+              onChange={(e) => update({ kind: e.target.value })}
+            >
+              <option value="">全部类型</option>
+              {[...kinds, "时间记录"].map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+            <select
+              aria-label="搜索状态"
+              value={state}
+              onChange={(e) => update({ state: e.target.value })}
+            >
+              <option value="">全部状态</option>
+              {states.map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+            <select
+              aria-label="搜索方向"
+              value={dir}
+              onChange={(e) => update({ dir: e.target.value })}
+            >
+              <option value="">全部方向</option>
+              {directions.map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+            <select
+              aria-label="创建或记录时间"
+              value={period}
+              onChange={(e) => update({ period: Number(e.target.value) })}
+            >
+              <option value="0">全部时间</option>
+              <option value="1">今天</option>
+              <option value="7">近 7 天</option>
+              <option value="30">近 30 天</option>
+            </select>
+          </div>
+          <small>按创建日或实践日筛选。时间记录使用关联任务当前的标签。</small>
+          {!!catalog.length && (
+            <div className="tag-options">
+              <span>同时包含</span>
+              {catalog.map(({ name, count }) => (
+                <button
+                  key={name}
+                  aria-pressed={tags.includes(name)}
+                  onClick={() => toggle(name)}
+                >
+                  #{name} · {count}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {!expanded && count > 0 && (
+        <div className="tag-options">
+          {[
+            kind,
+            state,
+            dir,
+            period ? (period === 1 ? "今天" : "近 " + period + " 天") : "",
+            ...tags.map((t) => "#" + t),
+          ]
+            .filter(Boolean)
+            .map((name, i) => (
+              <span key={i}>{name}</span>
+            ))}
+        </div>
+      )}
+      {empty && (
+        <div className="find-commands">
+          {["快速记录", "新增待办", "补记"].map((c) => (
+            <button key={c} onClick={() => command(c)}>
+              <ArrowUpRight size={14} />
+              {c}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="find-total">
+        <small aria-live="polite">
+          {hits.length} 条结果
+          {empty && recent.length > 0 ? " · 最近访问优先" : ""}
+        </small>
+        {!empty && (
+          <button onClick={() => update(initialFilters)}>清空条件</button>
+        )}
+      </div>
+      <div className="find-results" ref={results}>
+        {visible.map((h, i) => (
+          <button
+            key={h.key}
+            data-current={i === cursor}
+            onClick={() => select(h)}
+          >
+            <span>{h.kind}</span>
+            <div>
+              <b>{h.record.title}</b>
+              {h.body && <small>{excerpt(h.body, query)}</small>}
+              <small className="find-meta">
+                {[
+                  h.state,
+                  h.details,
+                  h.labels.length &&
+                    (h.kind === "时间记录" ? "任务标签 " : "") +
+                      h.labels.map((t) => "#" + t).join(" "),
+                  h.record.demo && "示例",
+                  empty && recent.includes(h.key) && "最近访问",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </small>
+            </div>
+          </button>
+        ))}
+        {!hits.length && <p>没有匹配的内容。试试减少关键词或清空条件。</p>}
+        {hits.length > limit && (
+          <button className="soft" onClick={() => extend(limit + 40)}>
+            显示更多（余 {hits.length - limit} 条）
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

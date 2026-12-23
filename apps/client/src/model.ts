@@ -56,6 +56,7 @@ export type Item = {
   source?: string;
   url?: string;
   category?: string;
+  tags?: string[];
   reading?: boolean;
   links?: string[];
   demo?: boolean;

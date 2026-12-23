@@ -85,7 +85,6 @@ import { MarkdownNote } from "./MarkdownNote";
 import {
   editableItem,
   duplicateOf,
-  findItems,
   noteText,
   originalUrl,
   relatedItems,
@@ -97,6 +96,8 @@ import { useAutoSync } from "./useAutoSync";
 import { takeInvitation } from "./pairing";
 import { Attachments } from "./Attachments";
 import { WebDevices, hosted } from "./WebDevices";
+import { SearchView, TagField } from "./SearchView";
+import { validTags, parseTags } from "./tags";
 import { TrashView, TrashPreview, type BatchPlan } from "./TrashView";
 import { recycle } from "./trash";
 import { Transfer } from "./Transfer";
@@ -240,7 +241,8 @@ function App({ workspace }: { workspace: Workspace }) {
     ),
     [modal, show] = useState(""),
     [draft, edit] = useState<Item>(make("收件箱")),
-    [query, search] = useState(""),
+    [initialQuery, setInitialQuery] = useState(""),
+    [recent, setRecent] = useState<string[]>([]),
     [mini, toggle] = useState(false),
     [menu, open] = useState(false),
     [msg, toast] = useState(""),
@@ -323,7 +325,15 @@ function App({ workspace }: { workspace: Workspace }) {
     show("");
     toast("已保存到" + item.kind);
   }
+  function openSearch(tag = "") {
+    setInitialQuery(tag ? "#" + tag : "");
+    show("搜索");
+  }
+  function visitRecord(key: string) {
+    setRecent((old) => [key, ...old.filter((x) => x !== key)].slice(0, 8));
+  }
   function editor(item: Item) {
+    if (byId(item.id)) visitRecord("i/" + item.id);
     showPreview(false);
     edit(editableItem(item));
     show("edit");
@@ -335,7 +345,6 @@ function App({ workspace }: { workspace: Workspace }) {
     reviewTrash(null);
     enqueue([]);
     show("");
-    search("");
   }
   function viewRecords(dir: string, span: number) {
     go("统计");
@@ -408,6 +417,7 @@ function App({ workspace }: { workspace: Workspace }) {
     toast("已撤销" + undo.label);
   }
   function openPractice(l?: Log) {
+    if (l) visitRecord("l/" + l.id);
     setEditingLog(l);
     toast("");
     show(l ? "修正记录" : "补记");
@@ -620,7 +630,7 @@ function App({ workspace }: { workspace: Workspace }) {
       if (e.ctrlKey || e.metaKey) {
         if (e.key.toLowerCase() === "k") {
           e.preventDefault();
-          show("搜索");
+          openSearch();
         }
         if (e.shiftKey && e.code === "Space") {
           e.preventDefault();
@@ -693,6 +703,7 @@ function App({ workspace }: { workspace: Workspace }) {
               <small>
                 {[
                   t.dir,
+                  t.tags?.map((tag) => "#" + tag).join(" "),
                   t.project && byId(t.project)?.title,
                   blocked.has(t.project) &&
                     (byId(t.project)?.paused ? "项目已暂停" : "项目已结束"),
@@ -1432,6 +1443,7 @@ function App({ workspace }: { workspace: Workspace }) {
     if (page === "资料库" || page === "笔记")
       return (
         <Library
+          searchTag={openSearch}
           key={page}
           kind={page}
           items={d.items}
@@ -1554,6 +1566,19 @@ function App({ workspace }: { workspace: Workspace }) {
                     <b>{item.title}</b>
                     <span>{item.note || "添加备注…"}</span>
                   </button>
+                  {!!item.tags?.length && (
+                    <div className="inline">
+                      {item.tags.map((tag) => (
+                        <button
+                          className="search-tag"
+                          key={tag}
+                          onClick={() => openSearch(tag)}
+                        >
+                          #{tag}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <header>
                     <small>{linked.length + " 条关联待办"}</small>
                     <button onClick={() => convert(item)}>
@@ -1604,6 +1629,10 @@ function App({ workspace }: { workspace: Workspace }) {
         key={draft.id}
         onSubmit={(e) => {
           e.preventDefault();
+          if (draft.tags && !validTags(draft.tags)) {
+            toast("请检查标签数量和长度");
+            return;
+          }
           if (draft.kind === "资料库" && draft.url && !webUrl(draft.url)) {
             toast("请填写有效的 HTTP 或 HTTPS 链接");
             return;
@@ -1660,6 +1689,7 @@ function App({ workspace }: { workspace: Workspace }) {
               edit(
                 make(e.target.value as Kind, draft.title, {
                   note: draft.note,
+                  tags: draft.tags,
                   id: draft.id,
                   image: draft.image,
                   project: ["待办", "笔记", "资料库"].includes(e.target.value)
@@ -1699,14 +1729,22 @@ function App({ workspace }: { workspace: Workspace }) {
             draft={draft}
             items={d.items}
             update={update}
-            merge={(other) =>
+            merge={(other) => {
+              const tags = parseTags(
+                [...(other.tags ?? []), ...(draft.tags ?? [])].join(" "),
+              );
+              if (!validTags(tags)) {
+                toast("合并后标签超出限制，请先调整");
+                return;
+              }
               save({
                 ...editableItem(other),
+                ...(tags.length ? { tags } : {}),
                 note: [editableItem(other).note, draft.note.trim()]
                   .filter(Boolean)
                   .join("\n\n"),
-              })
-            }
+              });
+            }}
           />
         )}
         {draft.kind === "笔记" ? (
@@ -1728,6 +1766,11 @@ function App({ workspace }: { workspace: Workspace }) {
             />
           </label>
         )}
+        <TagField
+          item={draft}
+          items={d.items}
+          change={(tags) => update({ tags })}
+        />
         {originalUrl(draft) && (
           <a target="_blank" rel="noreferrer" href={originalUrl(draft)}>
             打开原始链接 ↗
@@ -1873,6 +1916,10 @@ function App({ workspace }: { workspace: Workspace }) {
                     type="button"
                     key={to}
                     onClick={() => {
+                      if (draft.tags && !validTags(draft.tags)) {
+                        toast("请检查标签数量和长度");
+                        return;
+                      }
                       if (!draft.title.trim()) {
                         toast("请填写内容");
                         return;
@@ -2032,15 +2079,20 @@ function App({ workspace }: { workspace: Workspace }) {
     if (modal === "edit") return form();
     if (modal === "搜索")
       return (
-        <>
-          <input
-            data-focus
-            placeholder="搜索任务、笔记、资料…"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-          {list(findItems(d.items, query))}
-        </>
+        <SearchView
+          initialQuery={initialQuery}
+          data={d}
+          today={today}
+          recent={recent}
+          open={(entry) =>
+            "kind" in entry ? editor(entry) : openPractice(entry)
+          }
+          command={(name) =>
+            name === "补记"
+              ? openPractice()
+              : create(name === "快速记录" ? "收件箱" : "待办")
+          }
+        />
       );
     if (modal === "结束专注")
       return (
@@ -2206,7 +2258,7 @@ function App({ workspace }: { workspace: Workspace }) {
           <button
             className="search"
             aria-label="搜索"
-            onClick={() => show("搜索")}
+            onClick={() => openSearch()}
           >
             <Search />
             <span>搜索</span>

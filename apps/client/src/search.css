@@ -1,0 +1,197 @@
+dialog:has(.global-find) {
+  width: min(720px, 94vw);
+}
+.find-bar,
+.find-total,
+.find-shortcuts,
+.find-commands,
+.tag-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.find-bar > div {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+.find-bar > div > svg {
+  position: absolute;
+  left: 12px;
+  top: 13px;
+  color: var(--muted);
+}
+.find-bar input {
+  padding-left: 38px;
+}
+.find-bar button {
+  min-height: 45px;
+  flex: none;
+}
+.find-shortcuts,
+.find-commands,
+.tag-options {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.find-shortcuts button,
+.tag-options button,
+.find-commands button {
+  font-size: 13px;
+  padding: 7px 10px;
+  min-height: 34px;
+  color: var(--muted);
+  border-radius: 9px;
+  background: var(--bg);
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.find-shortcuts button[aria-pressed="true"],
+.tag-options button[aria-pressed="true"],
+.find-bar button[aria-expanded="true"] {
+  color: var(--paper);
+  background: var(--accent);
+}
+.find-commands button,
+.tag-field .tag-options button {
+  color: var(--accent);
+  background: var(--soft);
+}
+.tag-field {
+  margin: 10px 0;
+}
+.tag-field label {
+  margin-bottom: 4px;
+}
+.tag-field summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 8px;
+}
+.tag-field [role="alert"] {
+  color: var(--gold);
+}
+.tag-options span {
+  font-size: 13px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.find-filters {
+  margin-top: 12px;
+}
+.find-filters > div:first-child {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.find-filters select {
+  font-size: 14px;
+}
+.find-filters .tag-options {
+  max-height: 116px;
+  overflow: auto;
+}
+.find-total {
+  justify-content: space-between;
+  margin-top: 10px;
+  min-height: 38px;
+}
+.find-total button {
+  color: var(--accent);
+  font-size: 13px;
+}
+.find-results {
+  max-height: min(46dvh, 440px);
+  overflow: auto;
+  scroll-padding-block: 6px;
+}
+.find-results button:not(.soft) {
+  width: 100%;
+  text-align: left;
+  align-items: start;
+  justify-content: start;
+  border-radius: 0;
+  border-top: 1px solid var(--line);
+  padding: 13px 6px;
+  gap: 12px;
+  line-height: 1.5;
+}
+.find-results button[data-current="true"] {
+  background: var(--soft);
+}
+.find-results button > span {
+  flex: none;
+  color: var(--accent);
+  background: var(--soft);
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.find-results button > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.find-results small,
+.find-results b {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.find-results small {
+  font-size: 13px;
+  margin-top: 3px;
+  color: var(--muted);
+}
+.find-results .find-meta {
+  color: var(--accent);
+  font-size: 12px;
+}
+.find-results > p {
+  text-align: center;
+  color: var(--muted);
+  padding: 32px 8px;
+}
+.find-results .soft {
+  margin: 8px auto;
+}
+.search-tag {
+  border-radius: 7px;
+  color: var(--accent);
+  background: var(--soft);
+  padding: 5px 9px;
+  font-size: 13px;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.find-results button:focus-visible {
+  outline-offset: -3px;
+}
+@media (max-width: 600px) {
+  .find-filters > div:first-child {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .find-bar input {
+    font-size: 14px;
+    padding-left: 30px;
+    padding-right: 4px;
+  }
+  .find-bar > div > svg {
+    left: 6px;
+  }
+  .find-shortcuts button,
+  .find-commands button,
+  .tag-options button {
+    min-height: 38px;
+  }
+  .find-bar button {
+    padding-inline: 9px;
+  }
+  .find-results button:not(.soft) {
+    gap: 8px;
+  }
+}

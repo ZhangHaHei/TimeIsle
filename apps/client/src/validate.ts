@@ -1,3 +1,4 @@
+import { validTags } from "./tags";
 import { validLinks } from "./library";
 import { validGrowth } from "./growth";
 import { validSpans } from "./practice";
@@ -22,6 +23,7 @@ function validate(d: Data): Data {
         i &&
         kinds.includes(i.kind) &&
         validLinks(i) &&
+        (i.tags === undefined || validTags(i.tags)) &&
         (i.demo === undefined || typeof i.demo === "boolean") &&
         (i.completedAt === undefined ||
           (number(i.completedAt) &&

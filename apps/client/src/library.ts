@@ -1,3 +1,4 @@
+import { fold, matches, termsOf } from "./tags";
 import type { Item } from "./model";
 
 export function webUrl(value?: string) {
@@ -66,31 +67,40 @@ export function relatedItems(item: Item, items: Item[]) {
         i.project === item.id),
   );
 }
+export function itemText(
+  i: Item,
+  names: Map<string, string>,
+  body = noteText(i.note),
+) {
+  return fold(
+    [
+      i.title,
+      body,
+      ...(i.tags ?? []),
+      i.date,
+      i.due,
+      i.created,
+      i.url,
+      i.category,
+      i.kind,
+      i.dir,
+      i.pool,
+      i.goal,
+      i.resumeWhen,
+      names.get(i.project),
+      names.get(i.source || ""),
+      ...(i.links || []).map((id) => names.get(id)),
+      ...(i.steps || []).map((s) => s.text),
+    ].join(" "),
+  );
+}
 export function findItems(items: Item[], query: string, all = items) {
-  const fold = (s: string) => s.normalize("NFKC").toLowerCase();
-  const terms = fold(query).trim().split(/\s+/).filter(Boolean);
-  if (!terms.length) return items;
+  const terms = termsOf(query);
+  if (!terms.terms.length && !terms.tags.length) return items;
   const names = new Map(all.map((i) => [i.id, i.title]));
-  return items.filter((i) => {
-    const text = fold(
-      [
-        i.title,
-        noteText(i.note),
-        i.url,
-        i.category,
-        i.kind,
-        i.dir,
-        i.pool,
-        i.goal,
-        i.resumeWhen,
-        names.get(i.project),
-        names.get(i.source || ""),
-        ...(i.links || []).map((id) => names.get(id)),
-        ...(i.steps || []).map((s) => s.text),
-      ].join(" "),
-    );
-    return terms.every((t) => text.includes(t));
-  });
+  return items.filter((i) =>
+    matches(itemText(i, names), (i.tags ?? []).map(fold), terms),
+  );
 }
 export function validLinks(i: Item) {
   return (

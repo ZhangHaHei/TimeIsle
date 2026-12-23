@@ -97,6 +97,10 @@ TIMEISLE_DEVICES 的结构为 JSON 对象，键为稳定空间名，值为该空
 
 升级时同时安装两个 service 文件，重载单元并重启 timeisle，手动启动一次 timeisle-backup.service。备份服务独占写入 `/var/lib/timeisle-backup-status/last.json`，应用通过 `TIMEISLE_BACKUP_REPORT` 只读获取校验结果和完成时间。无需开放备份目录。未配置、报告损坏或时间异常时不展示成功状态，超过 36 小时提示检查。回退时还原网页入口、服务脚本及两个单元，重载并重启。旧版可忽略设备库中的 activity 表和独立状态文件。
 
+### 标签兼容
+
+工作区接口继续使用版本 2，可选的条目字段 `tags` 由响应头 `X-TimeIsle-Tags: 1` 声明。反向代理需透传该响应头。先更新 workspace.py 并重启服务，再发布网页。旧服务未声明支持时，新版客户端会拦截含标签的上传。已写入标签后，回退网页时仍须保留新版服务和备份校验代码。用 `python -B apps/server/upgrade_smoke.py --search` 验证双端搜索和同步。
+
 ## 复测
 
 在构建网页并安装 Python 依赖后运行 python -B apps/server/browser_smoke.py。使用临时回环端口、随机测试令牌和独立浏览器。Windows 开发机先执行 npm run smoke:windows，再设置 TEST_WINDOWS=1 可追加 WebView2 联测，仅重置隔离测试标识的样例数据。

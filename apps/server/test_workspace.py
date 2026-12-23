@@ -70,6 +70,22 @@ class Server:
 
 
 class WorkspaceTest(unittest.TestCase):
+    def test_tags_round_trip_and_backup(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as s:
+            a, b, _ = s.keys
+            item = dict(id="n", kind="笔记", title="练习", note="", date="", min=0,
+                        dir="", pool="", done=False, repeat=False, energy=0, project="",
+                        created="2026-12-23")
+            data = dict(items=[item], logs=[], timer=None, pools=[], dirs=[], dark=False)
+            payload = dict(space="one", revision=0, data=data)
+            for tags in [[""], ["无 效"], ["A", "Ａ"], ["#词"], ["长" * 25], list(map(str, range(13)))]:
+                item["tags"] = tags
+                self.assertEqual(s.call(a, payload)[0], 422)
+            item["tags"] = ["乐器", "PCB"]
+            self.assertEqual(s.call(a, payload)[0], 200)
+            self.assertEqual(s.call(b)[1]["data"], data)
+            self.assertEqual(archive(s.path, s.path.parent), 1)
+
     def test_backup_report(self):
         with tempfile.TemporaryDirectory() as root, Server(root) as s:
             folder = s.path.parent / "backups"
