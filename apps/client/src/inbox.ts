@@ -1,5 +1,5 @@
 import { make, type Item, type Data } from "./model";
-import { noteText } from "./library";
+import { noteText, originalUrl } from "./library";
 import { same } from "./sync";
 
 export const destinations = [
@@ -21,9 +21,7 @@ export type Change = {
 };
 
 export function sourceKind(item: Item) {
-  return [item.title, item.note].some((s) => /^https?:\/\/\S+$/i.test(s.trim()))
-    ? "资料库"
-    : "灵感";
+  return originalUrl(item) ? "资料库" : "灵感";
 }
 
 export function actionFor(item: Item, kind: "待办" | "项目") {

@@ -80,6 +80,13 @@ import {
   priorities,
 } from "./planning";
 import { same } from "./sync";
+import { QuickCollect, ConnectionBrowser } from "./CollectionViews";
+import {
+  connections,
+  pastedCapture,
+  quickLink,
+  similarIdea,
+} from "./collection";
 import { Library, KnowledgeFields } from "./LibraryViews";
 import { MarkdownNote } from "./MarkdownNote";
 import {
@@ -267,6 +274,10 @@ function App({ workspace }: { workspace: Workspace }) {
     [ai, ask] = useState(""),
     [answer, reply] = useState(""),
     [preview, showPreview] = useState(false);
+  const [pastedLinks, setPastedLinks] = useState("");
+  const [origin, focusOrigin] = useState<Item | null>(null);
+  const graph = React.useMemo(() => connections(d.items), [d.items]);
+  const countConnections = (item: Item) => graph.get(item.id)?.size ?? 0;
   const [planTrash, reviewTrash] = useState<BatchPlan | null>(null);
   const [trashVersion, refreshTrash] = useState(0);
   const [batch, mark] = useState<string[]>([]),
@@ -325,6 +336,16 @@ function App({ workspace }: { workspace: Workspace }) {
     show("");
     toast("已保存到" + item.kind);
   }
+  function browse(item: Item) {
+    focusOrigin(item);
+    toast("");
+    show("关联浏览");
+  }
+  function collect(text = "") {
+    setPastedLinks(text);
+    toast("");
+    show("快速收藏");
+  }
   function openSearch(tag = "") {
     setInitialQuery(tag ? "#" + tag : "");
     show("搜索");
@@ -343,6 +364,8 @@ function App({ workspace }: { workspace: Workspace }) {
   }
   function close() {
     reviewTrash(null);
+    focusOrigin(null);
+    setPastedLinks("");
     enqueue([]);
     show("");
   }
@@ -391,7 +414,7 @@ function App({ workspace }: { workspace: Workspace }) {
     const result = organize(d.items, moves, action);
     if (!result) {
       toast("内容已变化，请重新选择");
-      return;
+      return false;
     }
     patch({ items: result.items });
     mark([]);
@@ -402,6 +425,7 @@ function App({ workspace }: { workspace: Workspace }) {
         ? "已保留原文并创建" + action.kind
         : "已" + result.undo.label + " " + moves.length + " 项",
     );
+    return true;
   }
   function undoInbox() {
     if (!undo) return;
@@ -1444,6 +1468,9 @@ function App({ workspace }: { workspace: Workspace }) {
       return (
         <Library
           searchTag={openSearch}
+          collect={() => collect()}
+          browse={browse}
+          count={countConnections}
           key={page}
           kind={page}
           items={d.items}
@@ -1553,7 +1580,7 @@ function App({ workspace }: { workspace: Workspace }) {
           <div className="deck">
             {base.map((item, i) => {
               const Mark = icons[kind];
-              const linked = tasks.filter((t) => t.source === item.id);
+              const linked = countConnections(item);
               return (
                 <section key={item.id} className={"entry tone" + (i % 3)}>
                   <header>
@@ -1580,7 +1607,12 @@ function App({ workspace }: { workspace: Workspace }) {
                     </div>
                   )}
                   <header>
-                    <small>{linked.length + " 条关联待办"}</small>
+                    <button
+                      className="connection-trigger"
+                      onClick={() => browse(item)}
+                    >
+                      关联 {linked} 项<ChevronRight size={14} />
+                    </button>
                     <button onClick={() => convert(item)}>
                       转为待办
                       <ArrowRight />
@@ -1624,6 +1656,16 @@ function App({ workspace }: { workspace: Workspace }) {
     }
     const existing = byId(draft.id),
       isTask = draft.kind === "待办";
+    const link = !existing && !source ? quickLink(draft) : undefined;
+    const duplicate = link && duplicateOf(link, d.items);
+    const similar =
+      !existing && !link ? similarIdea(draft, d.items) : undefined;
+    const otherActions =
+      source && isTask && !existing
+        ? tasks.filter((t) => t.source === source.id && !t.done)
+        : [];
+    const canStart =
+      isTask && !!source && !existing && !timer && !blocked.has(draft.project);
     return (
       <form
         key={draft.id}
@@ -1669,6 +1711,13 @@ function App({ workspace }: { workspace: Workspace }) {
               ...(item.steps || []),
               { text: pendingStep, done: false },
             ];
+          const startNow =
+            (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
+            "start";
+          if (startNow && !canStart) {
+            toast("当前无法开始专注，请先保存待办");
+            return;
+          }
           const original = draft.source && byId(draft.source);
           if (
             !existing &&
@@ -1676,8 +1725,9 @@ function App({ workspace }: { workspace: Workspace }) {
             original.kind === "收件箱" &&
             (item.kind === "待办" || item.kind === "项目")
           ) {
-            fileInbox([{ original, to: item.kind }], item);
+            if (!fileInbox([{ original, to: item.kind }], item)) return;
           } else save(item);
+          if (startNow) begin(item);
           reset();
         }}
       >
@@ -1710,9 +1760,79 @@ function App({ workspace }: { workspace: Workspace }) {
             data-focus
             placeholder="写下想法或粘贴链接"
             value={draft.title}
+            onPaste={(e) => {
+              if (
+                existing ||
+                draft.kind !== "收件箱" ||
+                draft.source ||
+                draft.title ||
+                draft.note ||
+                draft.tags?.length ||
+                draft.image ||
+                draft.project
+              )
+                return;
+              const pasted = pastedCapture(
+                e.clipboardData.getData("text/plain"),
+              );
+              if (!pasted) return;
+              e.preventDefault();
+              if (pasted.batch) collect(pasted.batch);
+              else update({ title: pasted.title, note: pasted.note });
+            }}
             onChange={(e) => update({ title: e.target.value })}
           />
         </label>
+        {link && (
+          <div className="capture-hint" data-new={!duplicate}>
+            <b>
+              {duplicate
+                ? "已收藏 · " + duplicate.title
+                : "识别到链接 · " + new URL(link.url).hostname}
+            </b>
+            <small>
+              {duplicate
+                ? "可在资料编辑器中核对并追加批注。"
+                : "也可以直接存入资料库，保留批注和标签。"}
+            </small>
+            <button
+              type="button"
+              onClick={() => {
+                if (draft.tags && !validTags(draft.tags)) {
+                  toast("请检查标签数量和长度");
+                  return;
+                }
+                if (duplicate) editor(link);
+                else save(link);
+              }}
+            >
+              {duplicate ? "核对重复资料" : "直接收藏"}
+            </button>
+          </div>
+        )}
+        {similar && (
+          <div className="capture-hint">
+            <b>
+              已有同名{similar.kind} · {similar.title}
+            </b>
+            {similar.note && (
+              <small>{noteText(similar.note).slice(0, 100)}</small>
+            )}
+            <small>继续保存会保留两份内容。</small>
+          </div>
+        )}
+        {otherActions.length > 0 && (
+          <div className="capture-hint">
+            <b>原文已有 {otherActions.length} 条未完成待办</b>
+            <small>
+              {otherActions
+                .slice(0, 3)
+                .map((t) => t.title)
+                .join("、")}
+              。保存会新增一条。
+            </small>
+          </div>
+        )}
         {draft.image && (
           <img
             src={draft.image}
@@ -1798,6 +1918,24 @@ function App({ workspace }: { workspace: Workspace }) {
         ) : (
           draft.source && <small>来源已移除</small>
         )}
+        {existing &&
+          (countConnections(existing) > 0 ||
+            d.logs.some((l) => l.tid === existing.id)) && (
+            <button
+              type="button"
+              className="soft connection-trigger"
+              onClick={() => {
+                if (dirty) {
+                  toast("请先保存修改");
+                  return;
+                }
+                browse(existing);
+              }}
+            >
+              浏览关联与实践
+              <ChevronRight size={14} />
+            </button>
+          )}
         {linked.length > 0 && (
           <details className="triage-source">
             <summary>关联内容 · {linked.length} 项</summary>
@@ -1964,11 +2102,43 @@ function App({ workspace }: { workspace: Workspace }) {
             取消
           </button>
           <button className="primary">保存</button>
+          {canStart && (
+            <button className="soft" type="submit" value="start">
+              <Play />
+              保存并开始
+            </button>
+          )}
         </footer>
       </form>
     );
   }
   function panel() {
+    if (modal === "快速收藏")
+      return (
+        <QuickCollect
+          initial={pastedLinks}
+          items={d.items}
+          close={close}
+          save={(rows) => {
+            patch({ items: [...rows, ...d.items] });
+            close();
+            toast("已收藏 " + rows.length + " 份资料");
+          }}
+        />
+      );
+    if (modal === "关联浏览" && origin)
+      return (
+        <ConnectionBrowser
+          data={d}
+          graph={graph}
+          root={origin}
+          edit={editor}
+          practice={openPractice}
+          convert={convert}
+          start={begin}
+          blocked={blocked}
+        />
+      );
     if (planTrash && modal === planTrash.action)
       return (
         <TrashPreview
@@ -2088,9 +2258,11 @@ function App({ workspace }: { workspace: Workspace }) {
             "kind" in entry ? editor(entry) : openPractice(entry)
           }
           command={(name) =>
-            name === "补记"
-              ? openPractice()
-              : create(name === "快速记录" ? "收件箱" : "待办")
+            name === "快速收藏"
+              ? collect()
+              : name === "补记"
+                ? openPractice()
+                : create(name === "快速记录" ? "收件箱" : "待办")
           }
         />
       );

@@ -11,7 +11,7 @@ import {
   ChevronLeft,
   SkipForward,
 } from "lucide-react";
-import { originalUrl } from "./library";
+import { bookmarkKey, originalUrl } from "./library";
 import type { Item } from "./model";
 import { destinations, sourceKind, type Move } from "./inbox";
 
@@ -55,13 +55,13 @@ export function InboxReview({
   const urls = new Set(
     items
       .filter((i) => i.kind === "资料库")
-      .map(originalUrl)
+      .map((i) => bookmarkKey(originalUrl(i)))
       .filter(Boolean),
   );
   const duplicates = moves.filter((m) => {
     if (m.to === "移回" || !effect(m.original, m.to).startsWith("资料库"))
       return false;
-    const url = originalUrl(m.original);
+    const url = bookmarkKey(originalUrl(m.original));
     if (!url) return false;
     if (urls.has(url)) return true;
     urls.add(url);

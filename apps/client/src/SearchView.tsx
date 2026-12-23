@@ -280,7 +280,7 @@ export function SearchView({
       )}
       {empty && (
         <div className="find-commands">
-          {["快速记录", "新增待办", "补记"].map((c) => (
+          {["快速记录", "快速收藏", "新增待办", "补记"].map((c) => (
             <button key={c} onClick={() => command(c)}>
               <ArrowUpRight size={14} />
               {c}

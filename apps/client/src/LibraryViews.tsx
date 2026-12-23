@@ -19,7 +19,6 @@ import {
   readingState,
   duplicateOf,
   webUrl,
-  relatedItems,
 } from "./library";
 import "./library.css";
 
@@ -36,6 +35,9 @@ function reading(value: string) {
 }
 export function Library({
   searchTag,
+  collect,
+  browse,
+  count,
   kind,
   items,
   editor,
@@ -43,6 +45,9 @@ export function Library({
   convert,
 }: {
   searchTag: (tag: string) => void;
+  collect: () => void;
+  browse: (item: Item) => void;
+  count: (item: Item) => number;
   kind: "笔记" | "资料库";
   items: Item[];
   editor: (i: Item) => void;
@@ -95,6 +100,12 @@ export function Library({
           )}
         </div>
         <div className="inline">
+          {library && (
+            <button className="soft" onClick={collect}>
+              <Link2 />
+              快速收藏
+            </button>
+          )}
           {!library && (
             <>
               <input
@@ -200,10 +211,7 @@ export function Library({
         {filtered.map((i) => {
           const href = originalUrl(i),
             image = imageOf(i);
-          const related =
-            relatedItems(i, items).length +
-            (i.project ? 1 : 0) +
-            (i.source ? 1 : 0);
+          const related = count(i);
           const Icon = library ? BookOpen : NotebookPen;
           return (
             <section key={i.id} className="shelf-entry">
@@ -231,7 +239,15 @@ export function Library({
                   </a>
                 )}
                 {i.category && href && <small>{new URL(href).hostname}</small>}
-                {related > 0 && <small>关联 {related} 项</small>}
+                {related > 0 && (
+                  <button
+                    className="connection-trigger"
+                    onClick={() => browse(i)}
+                  >
+                    <Link2 />
+                    关联 {related} 项
+                  </button>
+                )}
                 {i.tags?.map((tag) => (
                   <button
                     className="search-tag"
@@ -330,7 +346,7 @@ export function KnowledgeFields({
           {duplicate && (
             <div className="duplicate" key={duplicate.id}>
               <b>已收藏 · {duplicate.title}</b>
-              <p>已有相同链接。可返回修改，或保留两份资料。</p>
+              <p>链接相同或仅推广参数不同。可返回修改，或保留两份资料。</p>
               {!items.some((i) => i.id === d.id) &&
                 !!d.note.trim() &&
                 !d.image &&

@@ -1,0 +1,169 @@
+dialog:has(.quick-collect),
+dialog:has(.connections) {
+  width: min(615px, 94vw);
+}
+.quick-collect,
+.connections,
+.capture-hint {
+  overflow-wrap: anywhere;
+}
+.quick-collect textarea {
+  resize: vertical;
+  line-height: 1.55;
+}
+.quick-collect [role="alert"],
+.capture-hint {
+  font-size: 14px;
+  border-radius: 10px;
+  background: var(--wash);
+  color: var(--gold);
+  padding: 12px 14px;
+  margin: 10px 0;
+}
+.capture-hint[data-new="true"] {
+  background: var(--soft);
+  color: var(--accent);
+}
+.capture-hint button {
+  display: inline-flex;
+  margin: 4px 0;
+  background: var(--paper);
+  color: var(--accent);
+  font-size: 14px;
+  min-height: 40px;
+}
+.capture-hint small {
+  display: block;
+  color: inherit;
+  margin-top: 4px;
+}
+.quick-collect button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.collect-summary,
+.collect-list label,
+.connection-list button,
+.connections h3 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.collect-summary {
+  justify-content: space-between;
+  margin: 6px 0;
+}
+.collect-summary button,
+.connection-back,
+.connection-trigger {
+  font-size: 13px;
+  color: var(--accent);
+}
+.collect-list,
+.connection-list {
+  margin-top: 10px;
+  max-height: 34dvh;
+  overflow: auto;
+}
+.collect-list label {
+  margin: 0;
+  cursor: pointer;
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.collect-list input[type="checkbox"] {
+  width: 19px;
+  min-height: 0;
+  height: 19px;
+  flex: none;
+  cursor: pointer;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.collect-list small,
+.collect-list strong,
+.connection-list small,
+.capture-hint b {
+  display: block;
+  font-size: 13px;
+}
+.collect-list strong {
+  color: var(--gold);
+  font-weight: 500;
+}
+.connections h3 {
+  margin: 18px 0 8px;
+  font-size: 16px;
+  gap: 7px;
+}
+.connections h3 svg,
+.connection-list button > svg {
+  color: var(--accent);
+}
+.connection-current {
+  border-radius: 14px;
+  padding: 16px;
+  background: var(--bg);
+}
+.connection-current h3 {
+  margin: 4px 0 10px;
+  font-size: 18px;
+  display: block;
+}
+.connection-current p {
+  font-size: 14px;
+  margin: 8px 0 14px;
+  white-space: pre-line;
+}
+.connection-current a {
+  font-size: 14px;
+  padding: 7px;
+}
+.connection-list button {
+  width: 100%;
+  text-align: left;
+  padding: 11px 3px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.connection-list button > span {
+  flex: none;
+  color: var(--accent);
+  background: var(--soft);
+  font-size: 13px;
+  padding: 4px 7px;
+  border-radius: 7px;
+}
+.connection-list button > div {
+  flex: 1;
+  min-width: 0;
+}
+.connection-list button:focus-visible {
+  outline-offset: -3px;
+}
+.connection-list small {
+  margin-top: 4px;
+}
+.connection-back {
+  margin-bottom: 4px;
+}
+.entry .connection-trigger,
+.shelf-meta .connection-trigger {
+  padding: 4px 6px;
+  min-height: 36px;
+  font-size: 13px;
+}
+@media (max-width: 520px) {
+  .quick-collect .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .connections .inline button,
+  .connection-trigger {
+    min-height: 42px;
+  }
+  .connection-list button {
+    gap: 8px;
+  }
+}

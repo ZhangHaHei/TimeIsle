@@ -13,12 +13,32 @@ export function webUrl(value?: string) {
 export function originalUrl(i: Item) {
   return webUrl(i.url) || webUrl(i.title) || webUrl(i.note);
 }
+// Only normalize for comparison. Preserve the complete original URL for navigation.
+// Keep all non-tracking parameters in their original order, including signed values.
+export function bookmarkKey(url: string) {
+  const link = webUrl(url);
+  if (!link) return "";
+  const parsed = new URL(link);
+  const query = parsed.search
+    .slice(1)
+    .split("&")
+    .filter(
+      (part) =>
+        !/^(?:utm_(?:source|medium|campaign|term|content|id)|fbclid|gclid)=/i.test(
+          part,
+        ),
+    );
+  parsed.search = query.join("&");
+  return parsed.href;
+}
 export function duplicateOf(item: Item, items: Item[]) {
-  const link = originalUrl(item);
+  const link = bookmarkKey(originalUrl(item));
   return link
     ? items.find(
         (i) =>
-          i.kind === "资料库" && i.id !== item.id && originalUrl(i) === link,
+          i.kind === "资料库" &&
+          i.id !== item.id &&
+          bookmarkKey(originalUrl(i)) === link,
       )
     : undefined;
 }
