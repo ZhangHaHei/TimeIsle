@@ -55,9 +55,21 @@ object TimeIsleAlerts {
                 val online = runCatching { connectivity.activeNetwork != null }.getOrNull() ?: return
                 client?.postMessage(if (online) "online" else "offline")
             }
+            // During a Wi-Fi / cellular handover activeNetwork can briefly
+            // refer to the old default. Re-read once after the burst settles.
+            val settled = Runnable { report() }
+            fun refresh() {
+                web.post {
+                    if (!activity.isDestroyed) {
+                        report()
+                        web.removeCallbacks(settled)
+                        web.postDelayed(settled, 800)
+                    }
+                }
+            }
             val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { web.post { report() } }
-                override fun onLost(network: Network) { web.post { report() } }
+                override fun onAvailable(network: Network) = refresh()
+                override fun onLost(network: Network) = refresh()
             }
             if (runCatching { connectivity.registerDefaultNetworkCallback(callback) }.isSuccess) {
                 WebViewCompat.addWebMessageListener(web, "TimeIsleNetwork", origins) { _, msg, _, main, reply ->
@@ -69,6 +81,7 @@ object TimeIsleAlerts {
                 activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
                     override fun onResume(owner: LifecycleOwner) = report()
                     override fun onDestroy(owner: LifecycleOwner) {
+                        web.removeCallbacks(settled)
                         client = null
                         runCatching { connectivity.unregisterNetworkCallback(callback) }
                     }

@@ -88,6 +88,14 @@ export function useAndroidAlerts(saved: Data) {
           ? "请在系统中允许时光屿发送通知。"
           : "通知不显示任务名称与正文。省电限制仍可能影响送达。"}
       </small>
+      {status === "exact" && (
+        <details>
+          <summary>锁屏后提醒仍然延迟？</summary>
+          <small>
+            可在手机的应用详情检查后台限制。小米手机可尝试允许本应用自启动，并将省电策略设为「无限制」，这可能增加耗电。
+          </small>
+        </details>
+      )}
     </>
   );
 }

@@ -23,7 +23,10 @@ export function observeConnectivity(
     previous = online;
     changed(online);
   }
-  function refresh() {
+  function refresh(event?: Event) {
+    // A browser may signal a route change without a preceding offline event.
+    // Let that explicit signal wake a pending sync even if the badge was online.
+    if (!native && event?.type === "online") previous = undefined;
     if (!native) report(host.navigator.onLine);
     bridge?.postMessage("status");
   }
