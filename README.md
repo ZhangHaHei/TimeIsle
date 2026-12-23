@@ -2,7 +2,7 @@
 
 把突然想到的一件事记下来，在有空时动手做，下次从上次停下的地方继续。
 
-**V0.1 已提供 Windows 桌面体验版与 Web 原型。** 克隆仓库后，在项目根目录依次运行 `npm ci` 和 `npm run build`，再双击生成的 `TimeIsle.html` 即可离线体验。
+**0.1.3 体验版支持 Windows、Android QA 与 Web。** 克隆仓库后，在项目根目录依次运行 `npm ci` 和 `npm run build`，再双击生成的 `TimeIsle.html` 即可离线体验。
 
 ![时光屿桌面端](docs/preview/1440.png)
 
