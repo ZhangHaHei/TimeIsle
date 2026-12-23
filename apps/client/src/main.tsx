@@ -135,7 +135,7 @@ const icons: Record<string, LucideIcon> = {
   统计: ChartColumn,
   回顾: History,
   "AI 助手": Sparkles,
-  设备管理: QrCode,
+  管理中心: QrCode,
   设置: Settings,
   专注: Watch,
 };
@@ -153,7 +153,7 @@ const intro: Record<string, string> = {
   习惯: "每天都可以重新开始",
   回顾: "按时间查看你的实践记录",
   "AI 助手": "本地演示 · 仅根据当前数据生成建议",
-  设备管理: "在网页上添加设备、确认配对或撤销访问权限",
+  管理中心: "查看服务器工作区与备份，管理设备配对和访问权限",
   设置: "当前设备存储 · 示例与个人记录一起统计",
 };
 const levels = ["放松", "适中", "充沛"];
@@ -232,7 +232,7 @@ function App({ workspace }: { workspace: Workspace }) {
     [visited, visit] = useState(firstCenter),
     [manageSync, fromManager] = useState<string | null>(null),
     [page, setPage] = useState(
-      firstInvite ? "设置" : firstCenter ? "设备管理" : "此刻",
+      firstInvite ? "设置" : firstCenter ? "管理中心" : "此刻",
     ),
     [modal, show] = useState(""),
     [draft, edit] = useState<Item>(make("收件箱")),
@@ -337,7 +337,7 @@ function App({ workspace }: { workspace: Workspace }) {
   }
   function go(name: string) {
     fromManager(null);
-    if (hosted && name === "设备管理") {
+    if (hosted && name === "管理中心") {
       visit(true);
       window.history.replaceState(
         null,
@@ -514,9 +514,9 @@ function App({ workspace }: { workspace: Workspace }) {
         hosted &&
         location.hash === "#devices" &&
         !modal &&
-        page !== "设备管理"
+        page !== "管理中心"
       ) {
-        go("设备管理");
+        go("管理中心");
         return;
       }
       const next = takeInvitation();
@@ -1077,7 +1077,7 @@ function App({ workspace }: { workspace: Workspace }) {
   }
 
   function body() {
-    if (page === "设备管理") return null;
+    if (page === "管理中心") return null;
     if (page === "此刻") return home();
     if (page === "专注" && timer && active)
       return (
@@ -1162,9 +1162,9 @@ function App({ workspace }: { workspace: Workspace }) {
           {controls.settings}
           {androidAlerts}
           {hosted && (
-            <button className="soft center-link" onClick={() => go("设备管理")}>
+            <button className="soft center-link" onClick={() => go("管理中心")}>
               <QrCode size={18} />
-              设备管理与配对
+              管理中心与设备配对
             </button>
           )}
           <div className="row">
@@ -2108,7 +2108,7 @@ function App({ workspace }: { workspace: Workspace }) {
             </div>
           ))}
         </nav>
-        {hosted && nav("设备管理")}
+        {hosted && nav("管理中心")}
         {nav("设置")}
       </aside>
       <main aria-busy={persisted !== d}>
@@ -2209,8 +2209,9 @@ function App({ workspace }: { workspace: Workspace }) {
             }
           />
           {hosted && visited && (
-            <div hidden={page !== "设备管理"}>
+            <div hidden={page !== "管理中心"}>
               <WebDevices
+                visible={page === "管理中心"}
                 auto={auto}
                 linked={d.local?.sync?.endpoint}
                 sync={(value) => {

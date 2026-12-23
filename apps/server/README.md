@@ -91,6 +91,12 @@ TIMEISLE_DEVICES 的结构为 JSON 对象，键为稳定空间名，值为该空
 
 每天服务器本地时间 03:15 执行在线备份，源文件为 /var/lib/timeisle/workspace.sqlite。归档后自动在临时目录恢复副本，核对记录、版本时间与数据模型。手动演练可在服务目录运行 `python -B verify_backup.py <备份路径>`，只输出已核验的版本数。校验成功后仅轮换 /var/backups/timeisle 中由计划任务按时间命名的最近 14 份。首次可运行 systemctl start timeisle-backup.service，检查 systemctl status timeisle-backup.service。对照前文恢复至独立目录。备份仍在同一台机器，设备配置需另存。
 
+### 管理中心与校验报告
+
+管理员向 `/api/v1/devices/list` 提交 `{"overview":"1"}` 可获取本空间最新版本汇总及服务器整库校验摘要。旧请求格式不变。设备最近请求按秒记录，15 秒内合并，撤销时清理。版本写入时间为毫秒。读取概览不写工作区版本。
+
+升级时同时安装两个 service 文件，重载单元并重启 timeisle，手动启动一次 timeisle-backup.service。备份服务独占写入 `/var/lib/timeisle-backup-status/last.json`，应用通过 `TIMEISLE_BACKUP_REPORT` 只读获取校验结果和完成时间。无需开放备份目录。未配置、报告损坏或时间异常时不展示成功状态，超过 36 小时提示检查。回退时还原网页入口、服务脚本及两个单元，重载并重启。旧版可忽略设备库中的 activity 表和独立状态文件。
+
 ## 复测
 
 在构建网页并安装 Python 依赖后运行 python -B apps/server/browser_smoke.py。使用临时回环端口、随机测试令牌和独立浏览器。Windows 开发机先执行 npm run smoke:windows，再设置 TEST_WINDOWS=1 可追加 WebView2 联测，仅重置隔离测试标识的样例数据。

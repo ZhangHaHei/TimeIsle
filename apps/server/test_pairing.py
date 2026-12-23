@@ -50,7 +50,11 @@ class PairingTest(unittest.TestCase):
                 self.assertEqual(call(s, "approve", a, invite=ticket, code=claim["code"])[0], 200)
                 self.assertEqual(call(s, "approve", a, invite=ticket, code=claim["code"])[0], 410)
                 self.assertTrue(call(s, "poll", token)[1]["approved"])
+                self.assertEqual(call(s, "list", token, overview="1")[0], 403)
+                self.assertIsNone(call(s, "list", a, overview="1")[1]["devices"][0]["lastSeen"])
                 self.assertEqual(s.call(token)[1]["space"], "one")
+                self.assertGreater(call(s, "list", b, overview="1")[1]["devices"][0]["lastSeen"], 0)
+                self.assertNotIn("lastSeen", call(s, "list", a)[1]["devices"][0])
                 self.assertEqual(call(s, "create", token)[0], 403)
                 self.assertEqual(call(s, "list", c)[1]["devices"], [])
                 ident = call(s, "list", a)[1]["devices"][0]["id"]
@@ -62,9 +66,31 @@ class PairingTest(unittest.TestCase):
             with server:
                 self.assertEqual(server.call(token)[0], 200)
                 self.assertEqual(call(server, "revoke", b, id=ident)[0], 200)
+                with closing(sqlite3.connect(str(server.path) + ".devices.sqlite")) as db:
+                    self.assertEqual(db.execute("SELECT * FROM activity").fetchall(), [])
                 self.assertEqual(server.call(token)[0], 401)
                 self.assertEqual(call(server, "poll", token)[0], 410)
                 self.assertEqual(server.call(a)[0], 200)
+
+    def test_overview(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as s:
+            a, b, c = s.keys
+            self.assertNotIn("overview", call(s, "list", a)[1])
+            self.assertEqual(call(s, "list", a, overview="1")[1]["overview"]["revision"], 0)
+            items = [
+                dict(id=str(n), kind=kind, title="private content", note="", date="", min=0,
+                     dir="", pool="", done=n == 1, repeat=False, energy=0, project="",
+                     created="", archived=n == 4)
+                for n, kind in enumerate(["待办", "待办", "灵感", "收件箱", "收件箱"])
+            ]
+            data = dict(items=items, logs=[], timer=None, pools=[], dirs=[], dark=False)
+            self.assertEqual(s.call(a, dict(space="one", revision=0, data=data))[0], 200)
+            summary = call(s, "list", b, overview="1")[1]["overview"]
+            self.assertNotIn("private content", str(summary))
+            self.assertGreater(summary.pop("updatedAt"), 0)
+            self.assertEqual(summary, dict(revision=1, versions=1, inbox=1, ideas=1,
+                                           pending=1, logs=0, backup=None))
+            self.assertEqual(call(s, "list", c, overview="1")[1]["overview"]["revision"], 0)
 
     def test_cancel_expiry_reissue(self):
         with tempfile.TemporaryDirectory() as root, Server(root) as s:

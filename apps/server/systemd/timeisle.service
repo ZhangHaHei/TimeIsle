@@ -10,6 +10,7 @@ UMask=0077
 WorkingDirectory=/opt/timeisle/app/apps/server
 Environment=TIMEISLE_DB=/var/lib/timeisle/workspace.sqlite
 Environment=TIMEISLE_SERVE_WEB=1
+Environment=TIMEISLE_BACKUP_REPORT=/var/lib/timeisle-backup-status/last.json
 Environment=PYTHONDONTWRITEBYTECODE=1
 EnvironmentFile=/etc/timeisle/devices.env
 ExecStart=/opt/timeisle/py311/bin/python -m uvicorn workspace:factory --factory --host 127.0.0.1 --port 8765 --no-access-log --no-proxy-headers

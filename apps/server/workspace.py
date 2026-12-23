@@ -212,7 +212,21 @@ class Commit(Strict):
     data: Snapshot
 
 
-def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
+def backup_status(report: Path | None, now: int):
+    if report is None:
+        return None
+    try:
+        data = json.loads(report.read_text(encoding="utf-8"))
+        checked = data["checkedAt"]
+        if type(checked) is int and 0 < checked <= now and type(data["ok"]) is bool:
+            return {"checkedAt": checked, "ok": data["ok"], "stale": now - checked > 36 * 3600}
+    except (OSError, KeyError, TypeError, ValueError, RecursionError):
+        pass
+    return None
+
+
+def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
+               report: Path | None = None):
     if not isinstance(devices, dict) or not devices:
         raise ValueError("Configure TIMEISLE_DEVICES before starting")
     tokens = {}
@@ -252,7 +266,27 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
 
     registry = Registry(path.with_name(path.name + ".devices.sqlite"), tokens)
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    registry.install(api)
+    def overview(name):
+        with closing(sqlite3.connect(path)) as db:
+            row = db.execute(
+                """SELECT revision, saved_at, payload,
+                          (SELECT count(*) FROM versions WHERE owner=?)
+                   FROM versions LEFT JOIN version_times USING(owner, revision)
+                   WHERE owner=? ORDER BY revision DESC LIMIT 1""", (name, name)
+            ).fetchone()
+        revision, saved, payload, count = row or (0, None, None, 0)
+        data = json.loads(payload) if payload else {"items": [], "logs": []}
+        items = [i for i in data["items"] if not i.get("archived")]
+        return {
+            "revision": revision, "updatedAt": saved, "versions": count,
+            "inbox": sum(i["kind"] == "收件箱" for i in items),
+            "pending": sum(i["kind"] == "待办" and not i["done"] for i in items),
+            "ideas": sum(i["kind"] == "灵感" for i in items),
+            "logs": len(data["logs"]),
+            "backup": backup_status(report, int(time.time())),
+        }
+
+    registry.install(api, overview)
     api.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
@@ -265,7 +299,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str]):
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-TimeIsle-Schema"] = "2"
         if auth and auth.credentials.isascii():
-            name = registry.lookup(auth.credentials)
+            name = registry.lookup(auth.credentials, touch=True)
             if name:
                 return name
         raise HTTPException(401, "unauthorized")
@@ -390,7 +424,8 @@ def factory():
     web = Path(__file__).resolve().parents[1] / "client" / "dist"
     if path.is_relative_to(web):
         raise ValueError("Keep the database outside the public web folder")
-    app = create_app(path, devices, origins)
+    report = os.getenv("TIMEISLE_BACKUP_REPORT")
+    app = create_app(path, devices, origins, Path(report) if report else None)
     if os.getenv("TIMEISLE_SERVE_WEB") == "1":
         from fastapi.staticfiles import StaticFiles
 

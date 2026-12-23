@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Cloud, MonitorCheck, QrCode, ShieldCheck } from "lucide-react";
 import { ManageDevices, describe, newInvite, type GrantList } from "./Devices";
-import { deviceRequest } from "./pairing";
+import { deviceRequest, type Overview } from "./pairing";
 import { forgetManager, loadManager, saveManager } from "./deviceVault";
 import type { AutoSync } from "./useAutoSync";
 import "./webDevices.css";
@@ -14,15 +14,18 @@ export const hosted =
 type Access = {
   token: string;
   devices: GrantList;
+  overview?: Overview;
   initial: Awaited<ReturnType<typeof newInvite>> | null;
   remembered: boolean;
 };
 
 export function WebDevices({
+  visible,
   auto,
   sync,
   linked,
 }: {
+  visible: boolean;
   auto: AutoSync;
   sync: (token: string) => void;
   linked?: string;
@@ -47,9 +50,11 @@ export function WebDevices({
       try {
         const saved = await loadManager();
         if (!live || !saved) return;
-        const { devices } = await deviceRequest(server, "list", saved);
+        const result = await deviceRequest(server, "list", saved, {
+          overview: "1",
+        });
         if (live)
-          set({ token: saved, devices, initial: null, remembered: true });
+          set({ token: saved, ...result, initial: null, remembered: true });
       } catch (e) {
         if (live) say("管理登录未恢复，请重新验证或清除已保存的登录。");
       } finally {
@@ -73,7 +78,9 @@ export function WebDevices({
     wait(true);
     say("");
     try {
-      const { devices } = await deviceRequest(server, "list", token);
+      const result = await deviceRequest(server, "list", token, {
+        overview: "1",
+      });
       const initial = generate ? await newInvite(server, token) : null;
       let remembered = false;
       try {
@@ -84,7 +91,7 @@ export function WebDevices({
       } catch {
         say("浏览器未能更新管理登录，请检查存储权限。");
       }
-      set({ token, devices, initial, remembered });
+      set({ token, ...result, initial, remembered });
       edit("");
       remember(false);
     } catch (e) {
@@ -133,7 +140,12 @@ export function WebDevices({
       )}
       {access ? (
         <>
-          <ManageDevices server={server} token={access.token} center={access} />
+          <ManageDevices
+            visible={visible}
+            server={server}
+            token={access.token}
+            center={access}
+          />
           <section className="manager-sync">
             <div>
               <h3>

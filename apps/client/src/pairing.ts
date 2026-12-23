@@ -52,14 +52,29 @@ export async function readQR(file: File) {
   }
 }
 
-type Device = { id: string; label: string; created: number };
+type Device = {
+  id: string;
+  label: string;
+  created: number;
+  lastSeen?: number | null;
+};
+export type Overview = {
+  revision: number;
+  updatedAt: number | null;
+  versions: number;
+  inbox: number;
+  pending: number;
+  ideas: number;
+  logs: number;
+  backup: { checkedAt: number; ok: boolean; stale: boolean } | null;
+};
 type Replies = {
   create: { invite: string; ttl: number };
   claim: { code: string; token: string; ttl: number };
   poll: { approved: boolean };
   approve: { ok: boolean };
   cancel: { ok: boolean };
-  list: { devices: Device[] };
+  list: { devices: Device[]; overview?: Overview };
   revoke: { ok: boolean };
 };
 export async function deviceRequest<T extends keyof Replies>(

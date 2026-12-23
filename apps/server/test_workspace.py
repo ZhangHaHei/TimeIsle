@@ -16,7 +16,10 @@ import uvicorn
 
 from workspace import create_app
 from copy_workspace import copy_workspace
-from archive_workspace import archive
+from archive_workspace import archive, scheduled
+from workspace import backup_status
+import time
+from unittest.mock import patch
 from verify_backup import verify_backup
 
 
@@ -67,6 +70,29 @@ class Server:
 
 
 class WorkspaceTest(unittest.TestCase):
+    def test_backup_report(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as s:
+            folder = s.path.parent / "backups"
+            folder.mkdir()
+            report = s.path.parent / "last.json"
+            now = int(time.time())
+            self.assertIsNone(backup_status(report, now))
+            report.write_text("{", encoding="utf-8")
+            self.assertIsNone(backup_status(report, now))
+            data = dict(items=[], logs=[], timer=None, pools=[], dirs=[], dark=False)
+            self.assertEqual(s.call(s.keys[0], dict(space="one", revision=0, data=data))[0], 200)
+            self.assertEqual(scheduled(s.path, folder, report), 1)
+            status = backup_status(report, int(time.time()))
+            self.assertTrue(status["ok"])
+            self.assertFalse(status["stale"])
+            self.assertTrue(backup_status(report, status["checkedAt"] + 36 * 3600 + 1)["stale"])
+            with patch("archive_workspace.verify_backup", return_value=0):
+                with self.assertRaises(ValueError):
+                    scheduled(s.path, folder, report)
+            self.assertEqual(len(list(folder.glob("daily-*.sqlite"))), 1)
+            self.assertFalse(backup_status(report, int(time.time()))["ok"])
+            self.assertEqual(set(json.loads(report.read_text())), {"ok", "checkedAt"})
+
     def test_history_is_private_bounded_and_read_only(self):
         with tempfile.TemporaryDirectory() as root, Server(root) as s:
             a, b, c = s.keys

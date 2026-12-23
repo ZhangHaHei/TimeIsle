@@ -28,7 +28,7 @@ try {
   const b = await device(390);
   for (const p of [a, b]) {
     p.setDefaultTimeout(12000);
-    await nav(p, "设备管理");
+    await nav(p, "管理中心");
     await p.getByLabel("管理员令牌", { exact: true }).waitFor();
     assert.equal(new URL(p.url()).hash, "#devices");
     await p.waitForFunction(
@@ -47,10 +47,12 @@ try {
   await panel.getByLabel("管理员令牌").fill(secret);
   await panel.getByLabel("在此浏览器记住管理登录").check();
   await click(panel, "生成配对二维码");
+  await panel.getByText(/服务器尚无工作区版本/).waitFor();
+  await panel.locator(".manager-backup").waitFor();
   const qr = await panel.locator(".pair-qr").screenshot();
   assert.equal(await version(), 0);
   await nav(a, "此刻");
-  await nav(a, "设备管理");
+  await nav(a, "管理中心");
   assert.ok(await panel.locator(".pair-qr").isVisible());
   await nav(b, "设置");
   await b.locator(".syncbox summary").click();
@@ -94,7 +96,32 @@ try {
   await click(a, "同步设置 · 已同步");
   await a.getByText("停止同步并忘记此设备", { exact: true }).waitFor();
   assert.equal(await version(), 1);
-  await nav(a, "设备管理");
+  await nav(a, "管理中心");
+  await panel.getByText(/版本 1 · 保留 1 个版本/).waitFor();
+  await panel
+    .locator(".device-seen")
+    .filter({ hasText: /最近请求/ })
+    .waitFor();
+  assert.equal(await panel.locator("dd").count(), 4);
+  await a.setViewportSize({ width: 390, height: 840 });
+  await a.waitForFunction(
+    () => document.documentElement.scrollWidth <= innerWidth,
+  );
+  await panel
+    .locator(".manager-overview")
+    .screenshot({ path: "test-output/manager-overview.png" });
+  await a.setViewportSize({ width: 1280, height: 900 });
+  await a.route(
+    "**/api/v1/devices/list",
+    (route) => route.fulfill({ status: 503 }),
+    { times: 1 },
+  );
+  await click(panel, "刷新概览");
+  await panel.getByText(/刷新失败，概览/).waitFor();
+  assert.equal(await panel.locator(".manager-backup").count(), 0);
+  await click(panel, "刷新概览");
+  await panel.locator(".manager-backup").waitFor();
+  assert.equal(await version(), 1);
   await click(panel, "刷新列表");
   await a.waitForTimeout(700);
   a.once("dialog", (d) => d.accept());
@@ -110,7 +137,7 @@ try {
   await panel.getByText(/当前同步登录仍可管理设备/).waitFor();
   await click(a, "同步设置 · 已同步");
   await click(a, "停止同步并忘记此设备");
-  await nav(a, "设备管理");
+  await nav(a, "管理中心");
   await a.reload();
   await panel.getByLabel("管理员令牌").waitFor();
   await a.waitForFunction(

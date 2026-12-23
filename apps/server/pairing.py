@@ -31,20 +31,41 @@ class Registry:
                     id TEXT PRIMARY KEY, issuer TEXT, owner TEXT, label TEXT,
                     digest TEXT UNIQUE, created INTEGER
                 );
+                CREATE TABLE IF NOT EXISTS activity (
+                    device_id TEXT PRIMARY KEY,
+                    seen INTEGER NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS clear_activity AFTER DELETE ON devices
+                BEGIN DELETE FROM activity WHERE device_id=OLD.id; END;
             """
             )
 
-    def lookup(self, key: str):
+    def lookup(self, key: str, *, touch=False):
         digest = fingerprint(key)
         if digest in self.issuers:
             return self.issuers[digest]
-        with closing(sqlite3.connect(self.path)) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             row = db.execute(
-                "SELECT issuer,owner FROM devices WHERE digest=?", (digest,)
+                """SELECT issuer,owner,id,seen FROM devices
+                   LEFT JOIN activity ON device_id=id WHERE digest=?""", (digest,)
             ).fetchone()
-        if row and self.issuers.get(row[0]) == row[1]:
+            if not row or self.issuers.get(row[0]) != row[1]:
+                return None
+            now = int(time.time())
+            if touch and (row[3] is None or now - row[3] >= 15):
+                # A concurrent revocation must not recreate the activity row.
+                try:
+                    db.execute("PRAGMA busy_timeout=100")
+                    db.execute(
+                        """INSERT OR REPLACE INTO activity
+                           SELECT id,? FROM devices WHERE id=? AND digest=?""",
+                        (now, row[2], digest),
+                    )
+                    db.commit()
+                except sqlite3.OperationalError:
+                    # Activity is advisory. Don't fail sync on a busy activity table.
+                    db.rollback()
             return row[1]
-        return None
 
     def dispatch(self, action: str, key: str, body: dict):
         now = int(time.time())
@@ -123,10 +144,15 @@ class Registry:
                 return {"ok": True}
             if action == "list":
                 rows = db.execute(
-                    "SELECT id,label,created FROM devices WHERE owner=? ORDER BY created DESC",
+                    """SELECT id,label,created,seen FROM devices LEFT JOIN activity ON device_id=id
+                       WHERE owner=? ORDER BY created DESC""",
                     (owner,),
                 ).fetchall()
-                return {"devices": [dict(id=i, label=label, created=t) for i, label, t in rows]}
+                devices = [dict(id=i, label=label, created=t) for i, label, t, _ in rows]
+                if body.get("overview") == "1":
+                    for device, row in zip(devices, rows):
+                        device["lastSeen"] = row[3]
+                return {"devices": devices}
             if action == "revoke":
                 ident = body.get("id")
                 if not isinstance(ident, str):
@@ -138,7 +164,7 @@ class Registry:
                 return {"ok": True}
             raise HTTPException(404)
 
-    def install(self, api: FastAPI):
+    def install(self, api: FastAPI, overview):
         @api.post("/api/v1/devices/{action}")
         async def devices(action: str, request: Request, response: Response):
             response.headers["Cache-Control"] = "no-store"
@@ -158,4 +184,7 @@ class Registry:
                 raise HTTPException(400) from None
             if not isinstance(body, dict):
                 raise HTTPException(400)
-            return await run_in_threadpool(self.dispatch, action, key, body)
+            result = await run_in_threadpool(self.dispatch, action, key, body)
+            if action == "list" and body.get("overview") == "1":
+                result["overview"] = await run_in_threadpool(overview, self.issuers[fingerprint(key)])
+            return result
