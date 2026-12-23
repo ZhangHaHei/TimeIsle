@@ -3,7 +3,10 @@ import { validGrowth } from "./growth";
 import { validSpans } from "./practice";
 import { stages, kinds, devices, type Data } from "./model";
 export function decode(raw: string): Data {
-  const d = JSON.parse(raw);
+  return validate(JSON.parse(raw));
+}
+
+function validate(d: Data): Data {
   const strings = (v: unknown) =>
     Array.isArray(v) && v.every((s) => typeof s === "string");
   const number = (n: number) => Number.isFinite(n) && n >= 0;
@@ -81,8 +84,43 @@ export function decode(raw: string): Data {
           d.timer.start >= (d.timer.spans.at(-1)?.end ?? d.timer.begin)) &&
         d.items.some(
           (i: Data["items"][number]) =>
-            i.kind === "待办" && i.id === d.timer.id,
+            i.kind === "待办" && i.id === d.timer?.id,
         )));
   if (!valid) throw new Error("无效的时光屿数据");
+  if (d.trash !== undefined) {
+    const keys = new Set<string>();
+    const items: Data["items"] = [],
+      logs: Data["logs"] = [];
+    if (!Array.isArray(d.trash)) throw Error("回收站格式异常");
+    for (const e of d.trash) {
+      if (
+        !e ||
+        typeof e.key !== "string" ||
+        !e.key ||
+        keys.has(e.key) ||
+        !Number.isSafeInteger(e.at) ||
+        e.at < 0 ||
+        typeof e.remote !== "boolean" ||
+        "item" in e === "log" in e
+      )
+        throw Error("回收站记录异常");
+      keys.add(e.key);
+      if ("item" in e) {
+        if (
+          !Array.isArray(e.relations) ||
+          !e.relations.every(
+            (r) =>
+              r &&
+              strings([r.from, r.to]) &&
+              r.from !== r.to &&
+              (r.kind === "project" || r.kind === "links"),
+          )
+        )
+          throw Error("回收站关联异常");
+        items.push(e.item);
+      } else logs.push(e.log);
+    }
+    validate({ items, logs, pools: [], dirs: [], timer: null, dark: false });
+  }
   return d;
 }

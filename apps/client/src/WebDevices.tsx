@@ -21,11 +21,13 @@ type Access = {
 
 export function WebDevices({
   visible,
+  openTrash,
   auto,
   sync,
   linked,
 }: {
   visible: boolean;
+  openTrash: () => void;
   auto: AutoSync;
   sync: (token: string) => void;
   linked?: string;
@@ -160,6 +162,9 @@ export function WebDevices({
                     : "配对只授予设备访问权限。要让手机看到网页里的内容，请先预览并确认同步。"}
               </p>
             </div>
+            <button className="soft" disabled={busy} onClick={openTrash}>
+              本机回收站与批量管理
+            </button>
             <button
               className="soft"
               disabled={busy}

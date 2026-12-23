@@ -12,10 +12,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--images", action="store_true")
     parser.add_argument("--manager", action="store_true")
+    parser.add_argument("--trash", action="store_true")
     options = parser.parse_args()
     script = "tests/manager.mjs" if options.manager else (
         "tests/images.mjs" if options.images else "tests/upgrade.mjs"
     )
+    if options.trash:
+        script = "tests/trash.mjs"
     with tempfile.TemporaryDirectory() as root:
         server = Server(root)
         server.api.mount("/", StaticFiles(directory="apps/client/dist", html=True))

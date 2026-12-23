@@ -97,6 +97,8 @@ import { useAutoSync } from "./useAutoSync";
 import { takeInvitation } from "./pairing";
 import { Attachments } from "./Attachments";
 import { WebDevices, hosted } from "./WebDevices";
+import { TrashView, TrashPreview, type BatchPlan } from "./TrashView";
+import { recycle } from "./trash";
 import { Transfer } from "./Transfer";
 import { checkpoint } from "./backup";
 import { InboxReview } from "./InboxReview";
@@ -135,6 +137,7 @@ const icons: Record<string, LucideIcon> = {
   统计: ChartColumn,
   回顾: History,
   "AI 助手": Sparkles,
+  回收站: Trash2,
   管理中心: QrCode,
   设置: Settings,
   专注: Watch,
@@ -154,6 +157,7 @@ const intro: Record<string, string> = {
   回顾: "按时间查看你的实践记录",
   "AI 助手": "本地演示 · 仅根据当前数据生成建议",
   管理中心: "查看服务器工作区与备份，管理设备配对和访问权限",
+  回收站: "本机恢复与批量管理 · 时间记录可单独找回",
   设置: "当前设备存储 · 示例与个人记录一起统计",
 };
 const levels = ["放松", "适中", "充沛"];
@@ -261,6 +265,8 @@ function App({ workspace }: { workspace: Workspace }) {
     [ai, ask] = useState(""),
     [answer, reply] = useState(""),
     [preview, showPreview] = useState(false);
+  const [planTrash, reviewTrash] = useState<BatchPlan | null>(null);
+  const [trashVersion, refreshTrash] = useState(0);
   const [batch, mark] = useState<string[]>([]),
     [archived, archiveView] = useState(false),
     [undo, rememberUndo] = useState<Change | null>(null),
@@ -326,6 +332,7 @@ function App({ workspace }: { workspace: Workspace }) {
     editor(make(kind, "", attrs));
   }
   function close() {
+    reviewTrash(null);
     enqueue([]);
     show("");
     search("");
@@ -411,17 +418,17 @@ function App({ workspace }: { workspace: Workspace }) {
       toast("该记录已变化，请关闭后重试");
       return;
     }
-    patch({
-      logs: remove
-        ? d.logs.filter((x) => x.id !== l.id)
-        : editingLog
+    if (remove && editingLog) set(recycle(d, [], [editingLog]));
+    else
+      patch({
+        logs: editingLog
           ? d.logs.map((x) => (x.id === l.id ? l : x))
           : [l, ...d.logs],
-    });
+      });
     close();
     toast(
       remove
-        ? "已删除记录"
+        ? "时间记录已移入本机回收站"
         : editingLog
           ? "已修正记录"
           : "已补记 " + duration(l.sec),
@@ -1077,6 +1084,19 @@ function App({ workspace }: { workspace: Workspace }) {
   }
 
   function body() {
+    if (page === "回收站")
+      return (
+        <TrashView
+          key={trashVersion}
+          data={d}
+          now={now}
+          preview={(plan) => {
+            reviewTrash(plan);
+            toast("");
+            show(plan.action);
+          }}
+        />
+      );
     if (page === "管理中心") return null;
     if (page === "此刻") return home();
     if (page === "专注" && timer && active)
@@ -1174,6 +1194,10 @@ function App({ workspace }: { workspace: Workspace }) {
             </button>
           </div>
           <small>当前存储 · {workspace.name} · 默认仅保存到本机</small>
+          <button className="soft" onClick={() => go("回收站")}>
+            <Trash2 />
+            回收站与批量管理 · {d.trash?.length ?? 0}
+          </button>
           <Attachments data={d} open={editor} />
           <Transfer
             manageSync={manageSync}
@@ -1878,7 +1902,13 @@ function App({ workspace }: { workspace: Workspace }) {
               <button
                 type="button"
                 aria-label="删除"
-                onClick={() => show("删除条目")}
+                onClick={() => {
+                  if (!same(editableItem(existing), draft)) {
+                    toast("请先保存修改，再移入回收站");
+                    return;
+                  }
+                  show("删除条目");
+                }}
               >
                 <Trash2 />
               </button>
@@ -1892,6 +1922,23 @@ function App({ workspace }: { workspace: Workspace }) {
     );
   }
   function panel() {
+    if (planTrash && modal === planTrash.action)
+      return (
+        <TrashPreview
+          plan={planTrash}
+          current={d}
+          close={close}
+          apply={(next) => {
+            set(next);
+            reset();
+            mark([]);
+            rememberUndo(null);
+            refreshTrash((v) => v + 1);
+            toast(planTrash.action + " · " + planTrash.rows.length + " 项");
+            close();
+          }}
+        />
+      );
     if (modal === "重复链接")
       return (
         <>
@@ -2031,7 +2078,7 @@ function App({ workspace }: { workspace: Workspace }) {
             : modal === "删除条目"
               ? "移除「" +
                 draft.title +
-                "」并解除项目关联，保留已保存的时间记录。"
+                "」到本机回收站并解除关联，保留已保存的时间记录。下次同步时会从其他设备移除。"
               : "这段未保存的时间将被丢弃。"}
         </p>
         <footer>
@@ -2047,20 +2094,22 @@ function App({ workspace }: { workspace: Workspace }) {
                 roll(0);
                 go("此刻");
               }
-              if (modal === "删除条目")
-                patch({
-                  items: d.items
-                    .filter((t) => t.id !== draft.id)
-                    .map((t) =>
-                      t.project === draft.id || t.links?.includes(draft.id)
-                        ? {
-                            ...t,
-                            project: t.project === draft.id ? "" : t.project,
-                            links: t.links?.filter((id) => id !== draft.id),
-                          }
-                        : t,
-                    ),
-                });
+              if (modal === "删除条目") {
+                const saved = byId(draft.id);
+                if (
+                  !saved ||
+                  !same(editableItem(saved), draft) ||
+                  timer?.id === draft.id ||
+                  active?.project === draft.id
+                ) {
+                  toast("条目已变化，请重新打开");
+                  return;
+                }
+                set(recycle(d, [saved], []));
+                rememberUndo(null);
+                mark([]);
+                toast("已移入本机回收站");
+              }
               if (modal === "放弃计时") {
                 patch({ timer: null });
                 go("此刻");
@@ -2107,6 +2156,7 @@ function App({ workspace }: { workspace: Workspace }) {
               {pages.map(nav)}
             </div>
           ))}
+          {nav("回收站")}
         </nav>
         {hosted && nav("管理中心")}
         {nav("设置")}
@@ -2212,6 +2262,7 @@ function App({ workspace }: { workspace: Workspace }) {
             <div hidden={page !== "管理中心"}>
               <WebDevices
                 visible={page === "管理中心"}
+                openTrash={() => go("回收站")}
                 auto={auto}
                 linked={d.local?.sync?.endpoint}
                 sync={(value) => {

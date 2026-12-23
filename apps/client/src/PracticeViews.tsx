@@ -130,7 +130,7 @@ export function PracticeEditor({
       <>
         <p>
           删除「{original.title}」的 {duration(original.sec)}{" "}
-          记录？统计和续做入口会更新，任务完成状态保持不变。
+          记录？将移入本机回收站，统计和续做入口会更新，任务完成状态保持不变。
         </p>
         <footer>
           <button onClick={() => confirm(false)}>取消</button>

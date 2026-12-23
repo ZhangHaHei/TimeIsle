@@ -110,7 +110,12 @@ export type SyncPoint = {
   revision: number;
   base: Snapshot;
 };
+export type Relation = { from: string; to: string; kind: "project" | "links" };
+export type Deleted = { key: string; at: number; remote: boolean } & (
+  { item: Item; relations: Relation[] } | { log: Log }
+);
 export type Data = Snapshot & {
+  trash?: Deleted[];
   local?: { recovery: Snapshot; savedAt: number; sync?: SyncPoint };
 };
 export const uid = () => crypto.randomUUID();

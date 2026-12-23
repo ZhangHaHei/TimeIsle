@@ -6,6 +6,7 @@ import {
   type Snapshot,
   type SyncPoint,
 } from "./model";
+import { incomingTrash } from "./trash";
 import { decode } from "./validate";
 
 export const LIMIT = 32 * 1024 * 1024;
@@ -36,9 +37,20 @@ export function checkpoint(
   result: Snapshot,
   sync?: SyncPoint,
 ): Data {
+  const savedAt = Date.now();
+  const prior = current.local?.sync;
+  const trash =
+    sync &&
+    prior &&
+    sync.endpoint === prior.endpoint &&
+    sync.space === prior.space &&
+    sync.revision > prior.revision
+      ? incomingTrash(current, result, savedAt)
+      : current.trash;
   return {
     ...snapshot(result),
-    local: { recovery: paused(current), savedAt: Date.now(), sync },
+    ...(trash?.length ? { trash } : {}),
+    local: { recovery: paused(current), savedAt, sync },
   };
 }
 
