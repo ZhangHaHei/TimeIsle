@@ -89,7 +89,7 @@ TIMEISLE_DEVICES 的结构为 JSON 对象，键为稳定空间名，值为该空
 
 把模板中的三个单元文件装到 /etc/systemd/system 后执行 systemctl daemon-reload 和 systemctl enable --now timeisle.service timeisle-backup.timer。服务只监听 127.0.0.1:8765。用 ssh -N -L 127.0.0.1:18765:127.0.0.1:8765 用户@服务器 建立隧道，客户端填 http://127.0.0.1:18765。两台设备尽量用相同的固定本机端口，改变地址会触发重新绑定保护。
 
-每天服务器本地时间 03:15 执行在线备份，源文件为 /var/lib/timeisle/workspace.sqlite。校验成功后仅轮换 /var/backups/timeisle 中由计划任务按时间命名的最近 14 份。首次可运行 systemctl start timeisle-backup.service，检查 systemctl status timeisle-backup.service。对照前文恢复至独立目录。备份仍在同一台机器，设备配置需另存。
+每天服务器本地时间 03:15 执行在线备份，源文件为 /var/lib/timeisle/workspace.sqlite。归档后自动在临时目录恢复副本，核对记录、版本时间与数据模型。手动演练可在服务目录运行 `python -B verify_backup.py <备份路径>`，只输出已核验的版本数。校验成功后仅轮换 /var/backups/timeisle 中由计划任务按时间命名的最近 14 份。首次可运行 systemctl start timeisle-backup.service，检查 systemctl status timeisle-backup.service。对照前文恢复至独立目录。备份仍在同一台机器，设备配置需另存。
 
 ## 复测
 
