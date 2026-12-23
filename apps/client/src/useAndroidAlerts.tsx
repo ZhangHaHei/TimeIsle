@@ -13,6 +13,7 @@ declare global {
 
 export function useAndroidAlerts(saved: Data) {
   const [status, update] = useState("");
+  const enabled = status === "on" || status === "exact";
   const native = window.TimeIsleAlerts;
   useEffect(() => {
     if (!native) return;
@@ -29,7 +30,7 @@ export function useAndroidAlerts(saved: Data) {
     };
   }, [native]);
   useEffect(() => {
-    if (!native || status !== "on") return;
+    if (!native || !enabled) return;
     const t = saved.timer;
     const dates = saved.items
       .filter(
@@ -56,22 +57,36 @@ export function useAndroidAlerts(saved: Data) {
           onClick={() =>
             native.postMessage(
               JSON.stringify({
-                action: status === "on" ? "disable" : "enable",
+                action: enabled ? "disable" : "enable",
               }),
             )
           }
         >
-          {status === "on"
+          {enabled
             ? "关闭系统通知"
             : status === "blocked"
               ? "允许通知"
               : "开启系统通知"}
         </button>
       </div>
+      {status === "on" && (
+        <div className="row">
+          <span>普通提醒在后台或锁屏时可能延迟。</span>
+          <button
+            className="soft"
+            onClick={() =>
+              native.postMessage(JSON.stringify({ action: "exact" }))
+            }
+          >
+            设置精确提醒
+          </button>
+        </div>
+      )}
       <small>
+        {status === "exact" && "已启用精确提醒。"}
         {status === "blocked"
           ? "请在系统中允许时光屿发送通知。"
-          : "通知不显示任务名称与正文。锁屏或省电模式下提醒可能延迟。"}
+          : "通知不显示任务名称与正文。省电限制仍可能影响送达。"}
       </small>
     </>
   );

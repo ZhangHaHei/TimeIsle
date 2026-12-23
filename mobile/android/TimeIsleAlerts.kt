@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebView
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
@@ -42,29 +43,39 @@ object TimeIsleAlerts {
         (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 
     fun attach(activity: ComponentActivity, web: WebView) {
-        // Android WebView can report online after the system has lost its default route.
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        val origins = setOf("http://tauri.localhost", "https://tauri.localhost")
+        // WebView may keep reporting navigator.onLine=true without a default route.
+        // Keep the reply channel scoped to the trusted main frame that subscribed.
         val connectivity = activity.getSystemService(ConnectivityManager::class.java)
         if (connectivity != null) {
+            var client: JavaScriptReplyProxy? = null
+            fun report() {
+                if (activity.isDestroyed) return
+                val online = runCatching { connectivity.activeNetwork != null }.getOrNull() ?: return
+                client?.postMessage(if (online) "online" else "offline")
+            }
             val callback = object : ConnectivityManager.NetworkCallback() {
-                fun refresh() {
-                    web.post {
-                        if (!activity.isDestroyed) web.setNetworkAvailable(connectivity.activeNetwork != null)
-                    }
-                }
-                override fun onAvailable(network: Network) = refresh()
-                override fun onLost(network: Network) = refresh()
+                override fun onAvailable(network: Network) { web.post { report() } }
+                override fun onLost(network: Network) { web.post { report() } }
             }
             if (runCatching { connectivity.registerDefaultNetworkCallback(callback) }.isSuccess) {
+                WebViewCompat.addWebMessageListener(web, "TimeIsleNetwork", origins) { _, msg, _, main, reply ->
+                    if (main && msg.data == "status") {
+                        client = reply
+                        report()
+                    }
+                }
                 activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
-                    override fun onResume(owner: LifecycleOwner) = callback.refresh()
+                    override fun onResume(owner: LifecycleOwner) = report()
                     override fun onDestroy(owner: LifecycleOwner) {
+                        client = null
                         runCatching { connectivity.unregisterNetworkCallback(callback) }
                     }
                 })
             }
         }
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
-        WebViewCompat.addWebMessageListener(web, "TimeIsleAlerts", setOf("http://tauri.localhost", "https://tauri.localhost")) { _, message, _, main, reply ->
+        WebViewCompat.addWebMessageListener(web, "TimeIsleAlerts", origins) { _, message, _, main, reply ->
             if (!main) return@addWebMessageListener
             val cmd = runCatching { JSONObject(message.data ?: "") }.getOrNull() ?: return@addWebMessageListener
             val store = prefs(activity)
@@ -75,6 +86,15 @@ object TimeIsleAlerts {
                         if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                             activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4200)
                         else activity.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + activity.packageName)))
+                    }
+                }
+                "exact" -> if (Build.VERSION.SDK_INT >= 31 && allowed(activity) &&
+                    store.getBoolean("enabled", false) && !precise(activity)) {
+                    val uri = android.net.Uri.parse("package:" + activity.packageName)
+                    runCatching {
+                        activity.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, uri))
+                    }.onFailure {
+                        runCatching { activity.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)) }
                     }
                 }
                 "disable" -> {
@@ -89,7 +109,8 @@ object TimeIsleAlerts {
                     val now = System.currentTimeMillis()
                     val upcoming = (0 until dates.length()).map { dates.optLong(it) }.filter { it > now }.distinct().sorted()
                     val saved = store.getString("dates", null)
-                    if ((nextCheck == null && upcoming.isNotEmpty()) || saved != JSONArray(upcoming).toString()) {
+                    val modeChanged = store.getBoolean("precise", false) != precise(activity)
+                    if ((nextCheck == null && upcoming.isNotEmpty()) || modeChanged || saved != JSONArray(upcoming).toString()) {
                         fire(activity)
                         schedule(activity, upcoming)
                     }
@@ -106,14 +127,17 @@ object TimeIsleAlerts {
                     } else manager(activity).cancel(TIMER_ID)
                 }
             }
-            reply.postMessage(if (!store.getBoolean("enabled", false)) "off" else if (allowed(activity)) "on" else "blocked")
+            reply.postMessage(if (!store.getBoolean("enabled", false)) "off" else if (!allowed(activity)) "blocked" else if (precise(activity)) "exact" else "on")
         }
     }
     private fun pending(c: Context) = PendingIntent.getBroadcast(c, REMINDER_ID, Intent(c, ReminderReceiver::class.java),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     private fun alarm(c: Context) = requireNotNull(c.getSystemService(AlarmManager::class.java))
+    private fun precise(c: Context) = Build.VERSION.SDK_INT < 31 || alarm(c).canScheduleExactAlarms()
+
     private fun schedule(c: Context, dates: List<Long>) {
-        prefs(c).edit().putString("dates", JSONArray(dates).toString()).apply()
+        val exact = precise(c)
+        prefs(c).edit().putString("dates", JSONArray(dates).toString()).putBoolean("precise", exact).apply()
         val next = dates.firstOrNull()
         cancelCheck()
         if (next == null) {
@@ -126,7 +150,17 @@ object TimeIsleAlerts {
         val check = Runnable { fire(app) }
         nextCheck = check
         handler.postDelayed(check, (next - System.currentTimeMillis()).coerceAtLeast(1L))
-        alarm(c).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending(c))
+        val intent = pending(c)
+        if (exact) {
+            try {
+                alarm(c).setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, intent)
+                return
+            } catch (_: SecurityException) {
+                // Permission changed between checking access and scheduling.
+                prefs(c).edit().putBoolean("precise", false).apply()
+            }
+        }
+        alarm(c).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, intent)
     }
     private fun notification(c: Context, channel: String, label: String, id: Int): Notification.Builder {
         val b = if (Build.VERSION.SDK_INT >= 26) {

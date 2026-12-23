@@ -30,21 +30,32 @@ mkdirSync(dir, { recursive: true });
 copyFileSync("mobile/android/ShareActivity.kt", dir + "/ShareActivity.kt");
 
 copyFileSync("mobile/android/TimeIsleAlerts.kt", dir + "/TimeIsleAlerts.kt");
-const current = readFileSync(path, "utf8");
-if (!current.includes("com.zhanghahei.timeisle.ReminderReceiver")) {
-  writeFileSync(
-    path,
-    current
-      .replace(
-        "<application",
-        '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application',
-      )
-      .replace(
-        "</application>",
-        '<receiver android:name="com.zhanghahei.timeisle.ReminderReceiver" android:exported="false" />\n    </application>',
-      ),
-  );
+let current = readFileSync(path, "utf8");
+for (const permission of [
+  "ACCESS_NETWORK_STATE",
+  "POST_NOTIFICATIONS",
+  "SCHEDULE_EXACT_ALARM",
+]) {
+  const name = "android.permission." + permission;
+  if (!current.includes(name))
+    current = current.replace(
+      "<application",
+      '<uses-permission android:name="' + name + '" />\n    <application',
+    );
 }
+const receiver = "com.zhanghahei.timeisle.ReminderReceiver";
+const declaration =
+  '<receiver android:name="' + receiver + '" android:exported="false">';
+const tag = declaration.replace(">", " />");
+if (!current.includes(receiver))
+  current = current.replace("</application>", tag + "\n    </application>");
+// Upgrade previously generated projects as well as fresh ones.
+current = current.replace(
+  tag,
+  declaration +
+    '\n      <intent-filter>\n        <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />\n      </intent-filter>\n    </receiver>',
+);
+writeFileSync(path, current);
 const { identifier } = JSON.parse(
   readFileSync("apps/client/src-tauri/tauri.conf.json", "utf8"),
 );

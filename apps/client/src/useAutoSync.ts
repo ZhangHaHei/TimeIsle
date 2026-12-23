@@ -5,6 +5,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
+import { observeConnectivity } from "./connectivity";
 import type { Data, SyncPoint } from "./model";
 import { RetrySync, syncOnce } from "./sync";
 
@@ -47,15 +48,15 @@ export function useAutoSync(
       alive = false;
     };
   }, []);
-  useEffect(() => {
-    const update = () => setOffline(!navigator.onLine);
-    window.addEventListener("offline", update);
-    window.addEventListener("online", update);
-    return () => {
-      window.removeEventListener("offline", update);
-      window.removeEventListener("online", update);
-    };
-  }, []);
+  const onReconnect = useRef<(() => void) | null>(null);
+  useEffect(
+    () =>
+      observeConnectivity((online) => {
+        setOffline(!online);
+        if (online) onReconnect.current?.();
+      }),
+    [],
+  );
   function clearStored() {
     void forget().catch(() => warn("无法移除已保存的登录，请在原设备撤销授权"));
   }
@@ -116,6 +117,7 @@ export function useAutoSync(
     let timer: number;
     let delay = 2000;
     let running = false;
+    let retryOnReconnect = false;
     function schedule(ms: number) {
       clearTimeout(timer);
       timer = window.setTimeout(run, ms);
@@ -152,7 +154,7 @@ export function useAutoSync(
               ? "同步暂不可用，稍后自动重试"
               : "暂未同步，联网后自动重试",
           );
-          schedule(delay);
+          schedule(retryOnReconnect ? 100 : delay);
           delay = Math.min(60000, delay * 2);
         } else {
           if (error instanceof Error && error.message.includes("令牌")) stop();
@@ -165,6 +167,7 @@ export function useAutoSync(
         }
       } finally {
         running = false;
+        retryOnReconnect = false;
       }
     }
     function wake() {
@@ -176,14 +179,17 @@ export function useAutoSync(
         } else schedule(100);
       }
     }
-    window.addEventListener("online", wake);
+    onReconnect.current = () => {
+      if (running) retryOnReconnect = true;
+      else wake();
+    };
     document.addEventListener("visibilitychange", wake);
     if (document.hidden) void run();
     else schedule(1000);
     return () => {
       controller.abort();
       clearTimeout(timer);
-      window.removeEventListener("online", wake);
+      onReconnect.current = null;
       document.removeEventListener("visibilitychange", wake);
     };
   }, [data, ready, session, apply, paused]);
