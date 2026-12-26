@@ -52,3 +52,23 @@ run_backup(key, "restore", "--archive", str(archive), "--dest", "isolated/restor
 ## 验收
 
 执行 `python -B apps/server/test_offsite_backup.py -v`。用临时库演练每日归档、加密、独立恢复、重复拉取、轮换和失败保护。缺少接收端依赖时跳过本组测试，缺少 `sh` 时跳过远程命令的本地模拟。测试不连接线上。
+
+## Windows 登录账户自动拉取
+
+在已能无交互 SSH 登录的个人 Windows 账户下运行，先安装接收端依赖和 pywin32。执行 `./scripts/install-windows-backup.ps1 -Server 用户名@服务器 -Python python.exe的完整路径`。首次成功拉取后创建 `TimeIsle-EncryptedBackup`，使用当前账户和 pythonw.exe，登录时与每天 04:15 运行，错过后补跑。失败后每 30 分钟重试，最多三次。使用服务器归档时间之后的本地时刻，电脑长期离线或一直未登录会中断拉取。单次拉取只取最新一份。
+
+备份目录为个人文件夹下的 TimeIsleBackups，包含 runner 运行副本、最多 14 份 .tib、状态文件 status.json 和当前 Windows 用户保护的 key.dpapi。运行副本独立于开发目录，升级快照模型时同步维护。不要重置密钥或删除账户。仅复制密文和 key.dpapi 到新电脑不保证能恢复，需在原用户仍可用时规划迁移。本方案覆盖服务器丢失、电脑与原 Windows 账户仍可用的场景。不会向外部发送通知，可核对状态文件更新时间及任务退出码。
+
+在 PowerShell 中可验证最近一份，或显式恢复到新的文件。恢复结果是明文，须选择私有位置。
+
+```powershell
+$root = Join-Path $env:USERPROFILE 'TimeIsleBackups'
+Get-ScheduledTaskInfo -TaskName TimeIsle-EncryptedBackup
+Get-Content "$root/status.json"
+$file = (Get-ChildItem $root -Filter '*.tib' | Sort-Object Name | Select-Object -Last 1).FullName
+python -E -s -B "$root/runner/windows_backup.py" verify --archive $file
+# 需要离线恢复时再运行下一行
+# python -E -s -B "$root/runner/windows_backup.py" restore --archive $file --dest "$root/restored.sqlite"
+```
+
+停止定时拉取可用 `Disable-ScheduledTask -TaskName TimeIsle-EncryptedBackup`。保留现有目录与原账户，仍可离线回读。
