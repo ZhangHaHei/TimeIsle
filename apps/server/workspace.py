@@ -330,6 +330,15 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
                     raise HTTPException(422, "invalid_workspace") from None
                 if commit.space != name or commit.revision != revision:
                     raise HTTPException(409, "revision_changed")
+                # A completed session cannot be active in the same revision.
+                # Check only writes so older snapshots remain readable for repair.
+                active = commit.data.timer
+                if active and any(
+                    not log.manual and log.tid == active.id and
+                    (log.time == active.begin or log.id == f"session-{active.begin}-{active.id}")
+                    for log in commit.data.logs
+                ):
+                    raise HTTPException(422, "session_already_finished")
                 payload = commit.data.model_dump_json(exclude_unset=True)
                 if len(payload.encode()) > LIMIT:
                     raise HTTPException(413, "workspace_too_large")

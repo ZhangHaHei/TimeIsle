@@ -7,7 +7,8 @@ import {
 } from "./imageParts";
 import { alignSamples } from "./sampleMerge";
 import { noteText } from "./library";
-import type { Data, Snapshot, SyncPoint } from "./model";
+import { competingSessions } from "./competingSessions";
+import type { Data, Log, Snapshot, SyncPoint } from "./model";
 
 export function endpointOf(input: string) {
   let u: URL;
@@ -330,6 +331,8 @@ export const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 export type Choice = "local" | "remote" | "both";
 export type Conflict = {
   canCopy?: boolean;
+  competing?: boolean;
+  sameRecord?: boolean;
   key: string;
   local: string;
   remote: string;
@@ -340,6 +343,7 @@ export function reconcile(
   base?: Snapshot,
   choices: Record<string, Choice> = {},
   copyTag = "copy",
+  now = Date.now(),
 ) {
   const aligned = base
     ? { value: local, count: 0 }
@@ -534,7 +538,7 @@ export function reconcile(
     return result;
   }
   const items = rows("items", local.items, remote.items, base?.items);
-  const logs = rows("logs", local.logs, remote.logs, base?.logs).sort(
+  let logs = rows("logs", local.logs, remote.logs, base?.logs).sort(
     (a, b) => b.time - a.time,
   );
   // Finishing a session supersedes a concurrent pause/resume of that same session.
@@ -551,22 +555,62 @@ export function reconcile(
       ? null
       : timer;
   }
-  const timer = resolve(
-    "timer",
-    live(local.timer),
-    live(remote.timer),
-    live(base?.timer ?? null),
-    (t) =>
-      t
-        ? (items.find((i) => i.id === t.id)?.title ?? "计时") +
-          " · " +
-          new Date(t.begin).toLocaleString() +
-          (t.start ? " 计时中" : " 已暂停") +
-          " · 累计 " +
-          Math.floor(t.ms / 1000) +
-          " 秒"
-        : "无计时",
+  const left = live(local.timer),
+    right = live(remote.timer),
+    prior = live(base?.timer ?? null);
+  const sameSession =
+    left && right && left.id === right.id && left.begin === right.begin;
+  const competing = competingSessions(
+    local,
+    remote,
+    base,
+    sameSession || same(left, prior) ? null : left,
+    sameSession || same(right, prior) ? null : right,
+    now,
   );
+  // Divergent endings of the same session use one ID. Preserve the losing
+  // note as a local copy without appending a second duration to the timeline.
+  const candidates: Log[] = [];
+  const localLogs = new Map(local.logs.map((l) => [l.id, l]));
+  const remoteLogs = new Map(remote.logs.map((l) => [l.id, l]));
+  for (const conflict of conflicts) {
+    if (!conflict.key.startsWith("logs/")) continue;
+    const id = conflict.key.slice(5),
+      a = localLogs.get(id),
+      b = remoteLogs.get(id);
+    if (!a || !b) continue;
+    conflict.sameRecord = true;
+    candidates.push(choices[conflict.key] === "remote" ? a : b);
+  }
+  let timer = resolve("timer", left, right, prior, (t) =>
+    t
+      ? (items.find((i) => i.id === t.id)?.title ?? "计时") +
+        " · " +
+        new Date(t.begin).toLocaleString() +
+        (t.start ? " 计时中" : " 已暂停") +
+        " · 累计 " +
+        Math.floor(t.ms / 1000) +
+        " 秒"
+      : "无计时",
+  );
+  if (competing) {
+    const key = competing.hasTimer ? "timer" : "overlappingLogs";
+    const conflict = {
+      key,
+      competing: true,
+      local: competing.local,
+      remote: competing.remote,
+    };
+    const existing = conflicts.findIndex((c) => c.key === key);
+    if (existing >= 0) conflicts[existing] = conflict;
+    else conflicts.push(conflict);
+    const remoteWins = choices[key] === "remote";
+    const dropped = remoteWins ? competing.localLogs : competing.remoteLogs;
+    if (competing.hasTimer) timer = remoteWins ? right : left;
+    const hidden = new Set(dropped.map((l) => l.id));
+    logs = logs.filter((l) => !hidden.has(l.id));
+    candidates.push(...dropped);
+  }
   // A project removed on one device can still have new children on another.
   // Honor the project decision while keeping those children as independent items.
   const projects = new Set(
@@ -633,7 +677,7 @@ export function reconcile(
     dirs,
     pools: [...new Set([...remote.pools, ...local.pools])],
   };
-  return { data, conflicts, detached, sampleCount: aligned.count };
+  return { data, conflicts, detached, candidates, sampleCount: aligned.count };
 }
 export function anchor(
   d: Data,
@@ -684,6 +728,8 @@ export async function syncOnce(
   if (clean) value = remote;
   else if (!same(remote, { ...base, dark: local.dark })) {
     const merged = reconcile(local, remote, base);
+    if (merged.conflicts.some((c) => c.competing))
+      throw Error("两端计时或投入时间冲突，请在设置中预览并选择保留的投入");
     if (merged.conflicts.length || merged.detached.length)
       throw Error("两端修改冲突，请在设置中预览同步");
     value = checked(merged.data);

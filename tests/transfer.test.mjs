@@ -1,3 +1,4 @@
+import { keepCandidates } from "../apps/client/src/competingSessions.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { seed, make } from "../apps/client/src/model.ts";
@@ -143,7 +144,13 @@ test("S03 同一会话重复结束只保留一条记录", () => {
   };
   const a = { ...d, logs: [record] },
     b = { ...d, logs: [{ ...record, note: "手机结束" }] };
-  const { data, conflicts } = reconcile(a, b, { ...d, logs: [], timer });
+  const { data, conflicts, candidates } = reconcile(a, b, {
+    ...d,
+    logs: [],
+    timer,
+  });
+  assert.equal(candidates[0].note, "手机结束");
+  assert.equal(conflicts[0].sameRecord, true);
   assert.equal(conflicts.length, 1);
   assert.equal(data.logs.length, 1);
   assert.equal(data.logs[0].sec, 3000);
@@ -310,4 +317,123 @@ test("S03 同一专注在另一端已结束，离线暂停不能复活它或阻�
       base,
     ).conflicts.some((x) => x.key === "timer"),
   );
+});
+
+test("S03 不同设备并发计时先暂停同步，按预览冻结落选计时且本机保留", async (t) => {
+  const base = { ...seed(), logs: [] };
+  const [a, b] = base.items.filter((i) => i.kind === "待办");
+  const left = {
+    ...base,
+    timer: { id: a.id, begin: 1000, start: 1000, ms: 0, spans: [] },
+  };
+  const right = {
+    ...base,
+    timer: { id: b.id, begin: 2000, start: 2000, ms: 0, spans: [] },
+  };
+  const local = checkpoint(base, left, {
+    endpoint: "https://sync.example.com",
+    space: "A",
+    revision: 1,
+    base,
+  });
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push(options.method);
+    return Response.json({ space: "A", revision: 2, data: right });
+  });
+  await assert.rejects(
+    syncOnce(local, "a", new AbortController().signal),
+    /计时或投入时间冲突/,
+  );
+  assert.deepEqual(calls, ["GET"]);
+  for (const timer of ["local", "remote"]) {
+    const result = reconcile(left, right, base, { timer }, "test", 6000);
+    assert.equal(result.conflicts.length, 1);
+    assert.equal(result.conflicts[0].key, "timer");
+    assert.deepEqual(
+      result.data.timer,
+      timer === "local" ? left.timer : right.timer,
+    );
+    assert.equal(result.data.logs.length, 0);
+    const next = keepCandidates(
+      checkpoint(local, checked(result.data)),
+      result.candidates,
+    );
+    assert.equal(next.trash.length, 1);
+    assert.equal(next.trash[0].log.sec, timer === "local" ? 4 : 5);
+    assert.ok(!JSON.stringify(next.local.recovery).includes("trash"));
+  }
+});
+
+test("S03 不同设备离线结束只隔离交集，暂停空档及相邻区间保留", () => {
+  const base = { ...seed(), logs: [] };
+  const log = (id, time, sec) => ({
+    ...seed().logs[0],
+    id,
+    time,
+    sec,
+    demo: false,
+  });
+  const a = {
+    ...log("left", 1000, 3),
+    spans: [
+      { start: 1000, end: 2000 },
+      { start: 4000, end: 6000 },
+    ],
+  };
+  const b = log("right", 5000, 2);
+  const free = log("gap", 2000, 2);
+  const left = { ...base, logs: [a] },
+    right = { ...base, logs: [b, free] };
+  assert.equal(
+    reconcile(left, { ...right, logs: [free] }, base).conflicts.length,
+    0,
+  );
+  for (const pick of ["local", "remote"]) {
+    const result = reconcile(left, right, base, { overlappingLogs: pick });
+    assert.equal(result.conflicts[0].key, "overlappingLogs");
+    assert.ok(result.data.logs.includes(free));
+    assert.equal(result.data.logs.length, 2);
+    const local = checkpoint(base, left, {
+      endpoint: "https://sync.example.com",
+      space: "A",
+      revision: 1,
+      base,
+    });
+    const next = keepCandidates(
+      checkpoint(local, checked(result.data), {
+        ...local.local.sync,
+        revision: 2,
+        base: result.data,
+      }),
+      result.candidates,
+    );
+    assert.equal(next.trash.length, 1);
+    assert.deepEqual(next.trash[0].log, pick === "local" ? b : a);
+  }
+});
+
+test("S03 一端新计时另一端新记录重叠时不静默双算", () => {
+  const base = { ...seed(), logs: [] };
+  const left = {
+    ...base,
+    timer: { id: base.items[0].id, begin: 1000, start: 1000, ms: 0 },
+  };
+  const right = {
+    ...base,
+    logs: [{ ...seed().logs[0], time: 1500, sec: 2, demo: false, id: "saved" }],
+  };
+
+  const result = reconcile(
+    left,
+    right,
+    base,
+    { timer: "remote" },
+    "test",
+    5000,
+  );
+  assert.equal(result.conflicts[0].key, "timer");
+  assert.equal(result.data.timer, null);
+  assert.equal(result.data.logs.length, 1);
+  assert.equal(result.candidates[0].sec, 4);
 });

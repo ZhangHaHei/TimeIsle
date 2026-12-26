@@ -791,6 +791,8 @@ progress {
   box-shadow: 0 5px 20px #22382e22;
 }
 .toast {
+  max-width: calc(100vw - 32px);
+  overflow-wrap: anywhere;
   bottom: 85px;
 }
 .timing article {

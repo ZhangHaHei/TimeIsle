@@ -20,6 +20,17 @@ const sqlite: Store = {
   save: (expected, payload) => invoke("save_workspace", { expected, payload }),
 };
 
+export function saveFailure(reason: unknown) {
+  if (reason === stale)
+    return "另一个窗口已修改数据。请导出当前修改后重新打开。";
+  if (
+    (reason instanceof DOMException && reason.name === "QuotaExceededError") ||
+    reason === "storage_full"
+  )
+    return "本机存储空间不足，修改尚未保存。请先导出，再释放空间并重试。";
+  return "写入失败，修改尚未保存。请先导出，再重试。";
+}
+
 async function browserStore(): Promise<Store> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open("timeisle", 1);
@@ -34,8 +45,20 @@ async function browserStore(): Promise<Store> {
     load: () =>
       new Promise((resolve, reject) => {
         const tx = db.transaction("workspace");
-        const req = tx.objectStore("workspace").get(1);
-        tx.oncomplete = () => resolve(req.result ?? null);
+        const req = tx.objectStore("workspace").openCursor(1);
+        tx.oncomplete = () => {
+          if (!req.result) return resolve(null);
+          const row = req.result.value;
+          if (
+            !Array.isArray(row) ||
+            row.length !== 2 ||
+            !Number.isSafeInteger(row[0]) ||
+            row[0] < 1 ||
+            typeof row[1] !== "string"
+          )
+            return reject(new Error("本地记录格式不正确"));
+          resolve([row[0], row[1]]);
+        };
         tx.onabort = () => reject(tx.error);
       }),
     save: (expected, payload) =>
@@ -49,7 +72,12 @@ async function browserStore(): Promise<Store> {
             tx.abort();
             return;
           }
-          table.put([expected + 1, payload], 1);
+          try {
+            table.put([expected + 1, payload], 1);
+          } catch (error) {
+            reject(error);
+            tx.abort();
+          }
         };
         tx.oncomplete = () => resolve(expected + 1);
         tx.onabort = () => reject(tx.error);

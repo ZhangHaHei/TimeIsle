@@ -67,7 +67,7 @@ import {
   type Item,
   type Kind,
 } from "./model";
-import { connect, stale, type Workspace } from "./storage";
+import { connect, saveFailure, type Workspace } from "./storage";
 import { useShares } from "./shares";
 import { useDesktop } from "./desktop";
 import { Planning, Checklist, Reminder } from "./TaskFields";
@@ -108,7 +108,7 @@ import { validTags, parseTags } from "./tags";
 import { TrashView, TrashPreview, type BatchPlan } from "./TrashView";
 import { recycle } from "./trash";
 import { Transfer } from "./Transfer";
-import { checkpoint } from "./backup";
+import { checkpoint, downloadBackup } from "./backup";
 import { InboxReview } from "./InboxReview";
 import {
   actionFor,
@@ -623,12 +623,7 @@ function App({ workspace }: { workspace: Workspace }) {
         }
       },
       (reason) => {
-        if (current)
-          fail(
-            reason === stale
-              ? "另一个窗口已修改数据。请导出当前修改后重新打开。"
-              : "写入失败，请重试或在设置中导出。",
-          );
+        if (current) fail(saveFailure(reason));
       },
     );
     return () => {
@@ -2551,7 +2546,22 @@ function App({ workspace }: { workspace: Workspace }) {
             <>
               {error}
               <button onClick={() => tryAgain((n) => n + 1)}>重试</button>
-              <button onClick={() => go("设置")}>前往设置</button>
+              <button
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      "导出当前工作区（含尚未保存的修改）？JSON 含个人内容，未加密，不含回收站和登录信息。",
+                    )
+                  )
+                    void downloadBackup(d).catch(() =>
+                      window.alert(
+                        "导出未完成。请保留当前页面，释放空间后再试。",
+                      ),
+                    );
+                }}
+              >
+                导出当前修改
+              </button>
             </>
           ) : persisted !== d ? (
             "正在保存到本机…"
@@ -2567,7 +2577,10 @@ const root = createRoot(document.getElementById("root")!);
 connect()
   .then((workspace) => root.render(<App workspace={workspace} />))
   .catch((err) => {
-    console.error("打开本地数据失败", err);
+    console.error(
+      "打开本地数据失败",
+      err instanceof Error ? err.name : "StorageError",
+    );
     root.render(
       <article>
         <section>

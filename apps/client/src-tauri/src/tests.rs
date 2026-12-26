@@ -1,0 +1,157 @@
+use super::*;
+use std::{env, path::PathBuf, process, time::SystemTime};
+
+const SNAPSHOT: &str = r#"{"timer":{"ms":600000,"start":0},"title":"练琴"}"#;
+
+struct TempWorkspace(PathBuf);
+
+impl TempWorkspace {
+    fn new() -> Self {
+        let dir = env::temp_dir().join(format!(
+            "timeisle-test-{}-{}-{}",
+            process::id(),
+            std::thread::current()
+                .name()
+                .unwrap_or("test")
+                .replace(':', "_"),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+    fn db(&self) -> Connection {
+        open(&self.0).unwrap()
+    }
+}
+
+impl Drop for TempWorkspace {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn restart_conflict_and_failed_write_preserve_the_last_snapshot() {
+    let dir = TempWorkspace::new();
+    let first = dir.db();
+    let second = dir.db();
+    assert_eq!(read(&first).unwrap(), None);
+    assert_eq!(write(&first, 0, "{}").unwrap(), 1);
+    assert_eq!(write(&second, 0, "{}").unwrap_err(), STALE);
+    assert_eq!(write(&second, 1, SNAPSHOT).unwrap(), 2);
+    assert_eq!(write(&first, 1, "{}").unwrap_err(), STALE);
+    assert!(write(&second, 2, "broken").is_err());
+    drop(first);
+    drop(second);
+    assert_eq!(read(&dir.db()).unwrap(), Some((2, SNAPSHOT.to_owned())));
+}
+
+#[test]
+fn disk_full_keeps_revision_and_allows_retry() {
+    let dir = TempWorkspace::new();
+    let db = dir.db();
+    write(&db, 0, SNAPSHOT).unwrap();
+    // Reach SQLITE_FULL without filling the host disk.
+    let pages: i64 = db.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+    db.pragma_update(None, "max_page_count", pages).unwrap();
+    let next = serde_json::json!({"note": "x".repeat(128 * 1024)}).to_string();
+    assert_eq!(write(&db, 1, &next).unwrap_err(), "storage_full");
+    drop(db);
+    let reopened = dir.db();
+    assert_eq!(read(&reopened).unwrap(), Some((1, SNAPSHOT.to_owned())));
+    assert_eq!(write(&reopened, 1, &next).unwrap(), 2);
+    drop(reopened);
+    assert_eq!(read(&dir.db()).unwrap(), Some((2, next)));
+}
+
+#[test]
+fn out_of_space_on_first_import_leaves_database_ready_for_retry() {
+    let dir = TempWorkspace::new();
+    let db = dir.db();
+    let pages: i64 = db.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+    db.pragma_update(None, "max_page_count", pages).unwrap();
+    let legacy = serde_json::json!({"note": "z".repeat(128 * 1024)}).to_string();
+    assert_eq!(write(&db, 0, &legacy).unwrap_err(), "storage_full");
+    drop(db);
+    assert_eq!(read(&dir.db()).unwrap(), None);
+    assert_eq!(write(&dir.db(), 0, &legacy).unwrap(), 1);
+    assert_eq!(read(&dir.db()).unwrap(), Some((1, legacy)));
+}
+
+#[test]
+fn uncommitted_pages_are_rolled_back_after_process_exit() {
+    const CHILD: &str = "TIMEISLE_TEST_UNCOMMITTED_WORKSPACE";
+    if let Some(path) = env::var_os(CHILD) {
+        let db = open(Path::new(&path)).unwrap();
+        assert_eq!(read(&db).unwrap(), Some((1, SNAPSHOT.to_owned())));
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let next = serde_json::json!({"note": "y".repeat(256 * 1024)}).to_string();
+        write(&db, 1, &next).unwrap();
+        db.cache_flush().unwrap();
+        // No connection drop or ROLLBACK. The next process must recover.
+        process::exit(87);
+    }
+
+    let dir = TempWorkspace::new();
+    write(&dir.db(), 0, SNAPSHOT).unwrap();
+    let size = || dir.0.join(DB_NAME).metadata().unwrap().len();
+    let committed_size = size();
+    let status = process::Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::uncommitted_pages_are_rolled_back_after_process_exit",
+        ])
+        .env(CHILD, &dir.0)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(87));
+    assert!(size() > committed_size);
+    assert!(
+        dir.0
+            .join("timeisle.sqlite3-journal")
+            .metadata()
+            .unwrap()
+            .len()
+            > 512
+    );
+    assert_eq!(read(&dir.db()).unwrap(), Some((1, SNAPSHOT.to_owned())));
+    assert_eq!(size(), committed_size);
+    assert_eq!(write(&dir.db(), 1, "{}").unwrap(), 2);
+    assert_eq!(read(&dir.db()).unwrap(), Some((2, "{}".into())));
+}
+
+#[test]
+fn damaged_or_unrelated_files_are_never_seeded() {
+    let dir = TempWorkspace::new();
+    let file = dir.0.join(DB_NAME);
+    let db = Connection::open(&file).unwrap();
+    db.execute_batch("CREATE TABLE unrelated (id INTEGER PRIMARY KEY)")
+        .unwrap();
+    drop(db);
+    let other = fs::read(&file).unwrap();
+    for bytes in [other, b"not a database".to_vec(), vec![]] {
+        fs::write(&file, &bytes).unwrap();
+        assert!(open(&dir.0).and_then(|db| read(&db)).is_err());
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn invalid_stored_payload_fails_integrity_check() {
+    let dir = TempWorkspace::new();
+    let db = dir.db();
+    write(&db, 0, SNAPSHOT).unwrap();
+    db.execute_batch(
+        "PRAGMA ignore_check_constraints = ON;
+        UPDATE workspace SET payload = 'broken' WHERE id = 1;",
+    )
+    .unwrap();
+    drop(db);
+    let file = dir.0.join(DB_NAME);
+    let damaged = fs::read(&file).unwrap();
+    assert_eq!(read(&dir.db()).unwrap_err(), "damaged_database");
+    assert_eq!(fs::read(&file).unwrap(), damaged);
+}

@@ -70,6 +70,35 @@ class Server:
 
 
 class WorkspaceTest(unittest.TestCase):
+    def test_timer_race_and_finished_session(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as s:
+            items = [dict(id=name, kind="待办", title=name, note="", date="", min=15,
+                          dir="", pool="", done=False, repeat=False, energy=0, project="",
+                          created="2026-12-23") for name in ("a", "b")]
+            data = dict(items=items, logs=[], timer=None, pools=[], dirs=[], dark=False)
+            a, b = s.keys[:2]
+            self.assertEqual(s.call(a, dict(space="one", revision=0, data=data))[0], 200)
+
+            def start(i):
+                active = dict(id=items[i]["id"], begin=1000, start=1000, ms=0, spans=[])
+                return s.call(s.keys[i], dict(space="one", revision=1, data=dict(data, timer=active)))
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(start, (0, 1)))
+            self.assertEqual(sorted(code for code, _ in results), [200, 409])
+            winner = next(head for code, head in results if code == 200)
+            self.assertEqual(s.call(b)[1], winner)
+            name = winner["data"]["timer"]["id"]
+            log = dict(id=f"session-1000-{name}", tid=name, title=name, time=1000,
+                       dir="", sec=2, note="结束", next="", more=False)
+            winner["data"]["logs"] = [log]
+            self.assertEqual(s.call(a, winner)[0], 422)
+            winner["data"]["timer"] = None
+            self.assertEqual(s.call(a, winner)[0], 200)
+            self.assertEqual(s.call(b, winner)[0], 409)
+            self.assertEqual(s.call(b)[1]["data"]["logs"], [log])
+
+
     def test_tags_round_trip_and_backup(self):
         with tempfile.TemporaryDirectory() as root, Server(root) as s:
             a, b, _ = s.keys

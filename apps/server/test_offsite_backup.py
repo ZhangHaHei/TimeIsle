@@ -1,0 +1,162 @@
+"""Offline drills. No network, real databases, keys or production configuration."""
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from archive_workspace import archive
+from verify_backup import verify_backup
+
+AVAILABLE = importlib.util.find_spec("cryptography") and hasattr(sqlite3.Connection, "deserialize")
+if AVAILABLE:
+    import offsite_backup as offsite
+    from cryptography.exceptions import InvalidTag
+
+
+@unittest.skipUnless(AVAILABLE, "Optional offsite backup dependencies unavailable")
+class OffsiteTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.folder = self.root / "vault"
+        self.folder.mkdir()
+        self.key = os.urandom(32)
+        dbfile = self.root / "source.sqlite"
+        with closing(sqlite3.connect(dbfile)) as db, db:
+            db.execute("CREATE TABLE versions(owner,revision,payload)")
+            db.execute("CREATE TABLE version_times(owner,revision,saved_at)")
+            for i in (1, 2):
+                data = dict(items=[], logs=[], timer=None, dark=False,
+                            pools=["private-offsite-fixture"], dirs=[str(i)])
+                db.execute("INSERT INTO versions VALUES ('one',?,?)", (i, json.dumps(data)))
+                db.execute("INSERT INTO version_times VALUES ('one',?,?)", (i, i * 1000))
+        self.assertEqual(archive(dbfile, self.root), 2)
+        self.original = next(self.root.glob("daily-*.sqlite"))
+        self.data = self.original.read_bytes()
+        self.stamp = datetime.now(timezone.utc) - timedelta(minutes=5)
+
+    def packet(self, seconds=0, data=None):
+        stamp = self.stamp + timedelta(seconds=seconds)
+        name = stamp.strftime("daily-%Y%m%dT%H%M%S%fZ.sqlite")
+        raw = self.data if data is None else data
+        return f"{name} {len(raw)}\n".encode() + raw
+
+    def ingest(self, seconds=0, packet=None, key=None, keep=2):
+        if key is None:
+            key = self.key
+        with tempfile.TemporaryDirectory(dir=self.folder) as scratch:
+            stream = io.BytesIO(packet or self.packet(seconds))
+            encrypted = offsite.receive(stream, Path(scratch), key, 36)
+            self.assertNotIn(b"private-offsite-fixture", encrypted.read_bytes())
+            name, count = offsite.publish(encrypted, self.folder, key, keep)
+            self.assertEqual(count, 2)
+            return self.folder / name
+
+    @unittest.skipUnless(shutil.which("sh"), "Remote shell fixture requires sh")
+    def test_remote_script_only_returns_latest_archive(self):
+        self.assertGreater(self.original.stat().st_size, 0)
+        (self.root / "daily-19990101T000000000000Z.sqlite").write_bytes(b"old")
+        script = offsite.REMOTE.replace("/var/backups/timeisle", ".")
+        result = subprocess.run(["sh", "-c", script], cwd=self.root, capture_output=True, check=True)
+        self.assertEqual(result.stdout, f"{self.original.name} {len(self.data)}\n".encode() + self.data)
+
+    def test_restore_rejects_leftover_sqlite_sidecars(self):
+        backup = self.ingest()
+        dest = self.root / "already-used.sqlite"
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = Path(str(dest) + suffix)
+            sidecar.write_bytes(b"existing")
+            with self.assertRaises(FileExistsError):
+                offsite.restore(backup, self.key, dest)
+            self.assertFalse(dest.exists())
+            self.assertEqual(sidecar.read_bytes(), b"existing")
+            sidecar.unlink()
+
+    def test_isolated_restore_and_no_overwrite(self):
+        backup = self.ingest()
+        original_ciphertext = backup.read_bytes()
+        self.assertEqual(self.ingest().read_bytes(), original_ciphertext)
+        dest = self.root / "isolated.sqlite"
+        self.assertEqual(offsite.restore(backup, self.key), (backup.name, 2))
+        self.assertFalse(dest.exists())
+        self.assertEqual(offsite.restore(backup, self.key, dest), (backup.name, 2))
+        self.assertEqual(dest.read_bytes(), self.data)
+        self.assertEqual(verify_backup(dest), 2)
+        with self.assertRaises(FileExistsError):
+            offsite.restore(backup, self.key, dest)
+        self.assertEqual(dest.read_bytes(), self.data)
+
+    def test_wrong_key_or_damaged_snapshot_never_writes_plaintext(self):
+        backup = self.ingest()
+        dest = self.root / "never.sqlite"
+        with self.assertRaises(InvalidTag):
+            offsite.restore(backup, os.urandom(32), dest)
+        raw = bytearray(backup.read_bytes())
+        raw[-80] ^= 1
+        backup.write_bytes(raw)
+        with self.assertRaises(InvalidTag):
+            offsite.restore(backup, self.key, dest)
+        self.assertFalse(dest.exists())
+
+    def test_failed_or_stale_transfer_does_not_rotate(self):
+        kept = self.ingest()
+        for packet in (self.packet(5)[:-1], self.packet(5) + b"\n", self.packet(-48 * 3600),
+                       self.packet(4, b"not a workspace"), self.packet(-40), b"../../invalid\n"):
+            with self.subTest(packet_length=len(packet)):
+                with self.assertRaises((EOFError, ValueError)):
+                    self.ingest(packet=packet, keep=1)
+                self.assertEqual(list(self.folder.iterdir()), [kept])
+        with self.assertRaises(InvalidTag):
+            self.ingest(seconds=5, key=os.urandom(32), keep=1)
+        self.assertEqual(list(self.folder.iterdir()), [kept])
+        unrelated = self.folder / "notes.tib"
+        unrelated.write_bytes(b"preserve")
+        two, three = self.ingest(1), self.ingest(2)
+        self.assertCountEqual(self.folder.iterdir(), [unrelated, two, three])
+
+    def test_rejects_invalid_model_even_when_sqlite_is_valid(self):
+        with closing(sqlite3.connect(self.original)) as db, db:
+            db.execute("UPDATE versions SET payload = '{}'")
+        with self.assertRaises(ValueError):
+            self.ingest(packet=self.packet(1, self.original.read_bytes()))
+        self.assertFalse(list(self.folder.iterdir()))
+
+    def test_pull_cli_status_and_transport_failure(self):
+        argv = ["offsite_backup.py", "pull", "--host", "test.invalid", "--folder", str(self.folder)]
+        for rc in (3, 0):
+            with patch.object(sys, "argv", argv), patch.object(sys, "stdin") as incoming, \
+                    patch.object(sys, "stdout", new_callable=io.StringIO) as stdout, \
+                    patch("offsite_backup.subprocess.Popen") as ssh:
+                incoming.buffer = io.BytesIO(self.key)
+                child = ssh.return_value.__enter__.return_value
+                child.stdout = io.BytesIO(self.packet())
+                child.wait.return_value = rc
+                self.assertEqual(offsite.main(), int(bool(rc)))
+                report = json.loads((self.folder / "status.json").read_text())
+                self.assertEqual(report["ok"], rc == 0)
+                self.assertEqual(json.loads(stdout.getvalue()), report)
+                self.assertNotIn("private-offsite-fixture", stdout.getvalue())
+                self.assertEqual(len(list(self.folder.glob("*.tib"))), int(rc == 0))
+        backup = next(self.folder.glob("*.tib"))
+        script = Path(__file__).with_name("offsite_backup.py")
+        verify = [sys.executable, "-B", str(script), "verify", "--archive", str(backup)]
+        result = subprocess.run(verify, input=self.key, capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout)["versions"], 2)
+        result = subprocess.run(verify, input=b"too short", capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(json.loads(result.stdout)["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()

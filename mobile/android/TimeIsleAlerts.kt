@@ -202,6 +202,8 @@ object TimeIsleAlerts {
     }
 }
 
+// BOOT_COMPLETED and exact-access grants use the same drain as the alarm.
+// Only opted-in users with pending timestamps can produce a notification.
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = TimeIsleAlerts.fire(context)
 }

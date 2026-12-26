@@ -5,32 +5,60 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::{fs, path::Path, time::Duration};
 use tauri::Manager;
 
+const DB_NAME: &str = "timeisle.sqlite3";
 const STALE: &str = "stale_revision";
+
+fn database_error(error: rusqlite::Error) -> String {
+    if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+        "storage_full".into()
+    } else {
+        error.to_string()
+    }
+}
 
 fn open(path: &Path) -> Result<Connection, String> {
     fs::create_dir_all(path).map_err(|e| e.to_string())?;
-    let db = Connection::open(path.join("timeisle.sqlite3")).map_err(|e| e.to_string())?;
+    let file = path.join(DB_NAME);
+    // An empty file can also be a truncated database. Only initialize a new
+    // workspace when there was no file at all; never repair in place on open.
+    let fresh = match fs::metadata(&file) {
+        Ok(meta) if meta.len() == 0 => return Err("empty_database".into()),
+        Ok(_) => false,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => return Err(e.to_string()),
+    };
+    let db = Connection::open(file).map_err(database_error)?;
     db.busy_timeout(Duration::from_secs(3))
-        .map_err(|e| e.to_string())?;
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS workspace (
-            id INTEGER PRIMARY KEY CHECK (id = 1),
-            revision INTEGER NOT NULL CHECK (revision > 0),
-            payload TEXT NOT NULL CHECK (json_valid(payload))
-        );",
-    )
-    .map_err(|e| e.to_string())?;
+        .map_err(database_error)?;
+    if fresh {
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS workspace (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                revision INTEGER NOT NULL CHECK (revision > 0),
+                payload TEXT NOT NULL CHECK (json_valid(payload))
+            );",
+        )
+        .map_err(database_error)?;
+    }
     Ok(db)
 }
 
 fn read(db: &Connection) -> Result<Option<(i64, String)>, String> {
+    // Run only on workspace load, not on each edit. The first read also
+    // lets SQLite roll back a hot journal before judging the database.
+    let check: String = db
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+        .map_err(database_error)?;
+    if check != "ok" {
+        return Err("damaged_database".into());
+    }
     db.query_row(
         "SELECT revision, payload FROM workspace WHERE id = 1",
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .optional()
-    .map_err(|e| e.to_string())
+    .map_err(database_error)
 }
 
 // The revision comparison belongs in the write statement so two processes
@@ -48,7 +76,7 @@ fn write(db: &Connection, expected: i64, payload: &str) -> Result<i64, String> {
             params![payload, expected],
         )
     }
-    .map_err(|e| e.to_string())?;
+    .map_err(database_error)?;
     if changed != 1 {
         return Err(STALE.into());
     }
@@ -100,35 +128,4 @@ pub fn run() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn restart_conflict_and_failed_write_preserve_the_last_snapshot() {
-        let dir = std::env::temp_dir().join(format!(
-            "timeisle-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let first = open(&dir).unwrap();
-        let second = open(&dir).unwrap();
-        assert_eq!(read(&first).unwrap(), None);
-        assert_eq!(write(&first, 0, "{}").unwrap(), 1);
-        assert_eq!(write(&second, 0, "{}").unwrap_err(), STALE);
-        let snapshot = r#"{"timer":{"ms":600000,"start":0},"title":"练琴"}"#;
-        assert_eq!(write(&second, 1, snapshot).unwrap(), 2);
-        assert_eq!(write(&first, 1, "{}").unwrap_err(), STALE);
-        assert!(write(&second, 2, "broken").is_err());
-        drop(first);
-        drop(second);
-        assert_eq!(
-            read(&open(&dir).unwrap()).unwrap(),
-            Some((2, snapshot.to_owned()))
-        );
-        fs::remove_file(dir.join("timeisle.sqlite3")).unwrap();
-        fs::remove_dir(dir).unwrap();
-    }
-}
+mod tests;

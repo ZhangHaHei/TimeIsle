@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { keepCandidates } from "./competingSessions";
 import { JoinDevice, ManageDevices } from "./Devices";
 import type { Invitation } from "./pairing";
 import type { AutoSync } from "./useAutoSync";
 import { Cloud, Download, Upload, History } from "lucide-react";
-import { date, duration, uid, type Data, type Snapshot } from "./model";
+import { duration, uid, type Data, type Snapshot } from "./model";
 import {
-  backup,
+  downloadBackup,
   checked,
   checkpoint,
   LIMIT,
@@ -120,7 +121,7 @@ export function Transfer({
       consumed();
     }
   }, []);
-  const [preview, set] = useState<Preview | null>(null);
+  const [preview, set] = useState<(Preview & { at: number }) | null>(null);
   const review = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (preview) review.current?.focus();
@@ -154,7 +155,7 @@ export function Transfer({
     }
   }, [pending, saved]);
   function stage(value: Preview | null, useIncoming = false) {
-    set(value);
+    set(value && { ...value, at: Date.now() });
     pick({});
     mode(useIncoming);
     say("");
@@ -188,13 +189,14 @@ export function Transfer({
       ? { data: snapshot(current), conflicts: [] }
       : replace
         ? { data: incoming, conflicts: [] }
-        : reconcile(current, incoming, link?.base, picks, copyTag);
+        : reconcile(current, incoming, link?.base, picks, copyTag, preview.at);
     const result = {
       ...merged.data,
       dark: remote ? current.dark : merged.data.dark,
     };
     return {
       ...merged,
+      candidates: "candidates" in merged ? merged.candidates : [],
       sampleCount: "sampleCount" in merged ? merged.sampleCount : 0,
       detached: "detached" in merged ? merged.detached : [],
       blocked: !!remote && incompatible(result, remote.head),
@@ -203,24 +205,6 @@ export function Transfer({
       uploads: remote && incoming ? delta(incoming, result) : [],
     };
   }, [preview, replace, picks, link, remote]);
-  async function download() {
-    const blob = new Blob([await backup(data)], { type: "application/json" });
-    const file = new File([blob], "TimeIsle-" + date() + ".json", {
-      type: "application/json",
-    });
-    if (
-      /Android|iPhone|iPad/.test(navigator.userAgent) &&
-      navigator.canShare?.({ files: [file] })
-    ) {
-      await navigator.share({ files: [file] });
-      return;
-    }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "TimeIsle-" + date() + "-" + Date.now() + ".json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-  }
   async function load(file: File) {
     stage(null);
     if (file.size > LIMIT) throw Error("请选择 32 MiB 以内的文件");
@@ -346,6 +330,7 @@ export function Transfer({
     else if (automatic && next.local?.sync) auto.start(secret, next.local.sync);
     else if (auto.session) auto.stop();
     stage(null);
+    next = keepCandidates(next, plan.candidates);
     wait(next);
     apply(next);
   }
@@ -359,7 +344,11 @@ export function Transfer({
         备份包含笔记、图片和记录原文，文件未加密。运行中的计时按导出时刻暂停保存。
       </p>
       <div className="actions">
-        <button className="soft" disabled={busy} onClick={() => run(download)}>
+        <button
+          className="soft"
+          disabled={busy}
+          onClick={() => run(() => downloadBackup(data))}
+        >
           <Download />
           导出 JSON
         </button>
@@ -672,7 +661,21 @@ export function Transfer({
           )}
           {plan.conflicts.map((x) => (
             <div className="decision" key={x.key}>
-              <b>同一内容有两个版本，请选择</b>
+              <b>
+                {x.competing
+                  ? "两端计时或投入重叠，请选择保留哪一侧"
+                  : "同一内容有两个版本，请选择"}
+              </b>
+              {x.competing && (
+                <small>
+                  只处理下列冲突。未选的投入保存在本机回收站，不计入统计。未选计时按预览时刻截取，不足一秒不生成记录。任务状态请单独核对。
+                </small>
+              )}
+              {x.sameRecord && (
+                <small>
+                  只计入选中的一条记录。另一版本留在本机回收站，需先移除同一记录才能恢复。
+                </small>
+              )}
               {x.canCopy && (
                 <small>
                   未冲突的修改会自动合并。保留两份时，本机版本保留原编号，另一份另存为副本。

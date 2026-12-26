@@ -351,3 +351,22 @@ export async function parseBackup(text: string) {
     source: "TimeIsle 旧快照 · 无校验码",
   };
 }
+
+export async function downloadBackup(data: Data) {
+  const blob = new Blob([await backup(data)], { type: "application/json" });
+  const file = new File([blob], "TimeIsle-" + date() + ".json", {
+    type: "application/json",
+  });
+  if (
+    /Android|iPhone|iPad/.test(navigator.userAgent) &&
+    navigator.canShare?.({ files: [file] })
+  ) {
+    await navigator.share({ files: [file] });
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "TimeIsle-" + date() + "-" + Date.now() + ".json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}

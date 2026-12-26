@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-      - run: python -m pip install -r apps/server/requirements.txt
+      - run: python -m pip install -r apps/server/requirements.txt cryptography
       - run: python -B -m unittest discover -s apps/server -v
 
   browser:
@@ -41,4 +41,6 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: python -B apps/server/browser_smoke.py
+      - run: python -B apps/server/upgrade_smoke.py --timers
+      - run: node tests/storage-faults.mjs
       - run: node --import tsx tests/planning.mjs

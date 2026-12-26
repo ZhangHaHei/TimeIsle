@@ -103,6 +103,22 @@ test("Android generation adds optional exact alarm permission once, including ex
     );
     assert.equal(result.match(/ReminderReceiver"/g)?.length, 1);
     assert.match(result, /SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED/);
+    assert.equal(
+      result.match(/android\.permission\.RECEIVE_BOOT_COMPLETED"/g)?.length,
+      1,
+    );
+    assert.equal(
+      result.match(/android\.intent\.action\.BOOT_COMPLETED"/g)?.length,
+      1,
+    );
+    writeFileSync(
+      manifest,
+      result.replace(
+        '<action android:name="android.intent.action.BOOT_COMPLETED" />',
+        "",
+      ),
+    );
+    assert.match(generate(), /android\.intent\.action\.BOOT_COMPLETED/);
     assert.doesNotMatch(result, /USE_EXACT_ALARM/);
   }
 });

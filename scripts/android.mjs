@@ -34,6 +34,7 @@ let current = readFileSync(path, "utf8");
 for (const permission of [
   "ACCESS_NETWORK_STATE",
   "POST_NOTIFICATIONS",
+  "RECEIVE_BOOT_COMPLETED",
   "SCHEDULE_EXACT_ALARM",
 ]) {
   const name = "android.permission." + permission;
@@ -55,6 +56,15 @@ current = current.replace(
   declaration +
     '\n      <intent-filter>\n        <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />\n      </intent-filter>\n    </receiver>',
 );
+const exactAction =
+  '<action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />';
+const bootAction =
+  '<action android:name="android.intent.action.BOOT_COMPLETED" />';
+if (!current.includes(bootAction))
+  current = current.replace(
+    exactAction,
+    exactAction + "\n        " + bootAction,
+  );
 writeFileSync(path, current);
 const { identifier } = JSON.parse(
   readFileSync("apps/client/src-tauri/tauri.conf.json", "utf8"),

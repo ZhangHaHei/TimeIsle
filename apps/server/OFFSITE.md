@@ -1,0 +1,54 @@
+# 工作区异地副本与恢复演练
+
+这套工具在接收端运行。服务器继续用 `archive_workspace.py` 生成已校验的每日快照，无需修改公网服务、设备注册或同步接口。接收端使用 SSH 读取最新一份归档，不读取活动数据库。单机本地测试只能证明流程可用，必须将密文实际存到另一台机器才有异地副本。
+
+## 范围与准备
+
+- 归档包含全部工作区、保留的历史版本和图片。它不含设备授权库、原始令牌、代理配置、应用程序、尚未同步的条目或本机回收站。恢复后另行配置空间与设备。
+- 接收端使用带 `sqlite3.Connection.deserialize` 的 Python 3.11 或更高版本，安装 `apps/server/requirements.txt` 和接收端专用的 `cryptography`。服务进程无需安装加密依赖。
+- 使用受信任的 SSH 主机配置和已核对的主机密钥。专用账户需能列出并读取 `/var/backups/timeisle`，远端使用 Linux 的 `stat`、`cat` 及 POSIX shell。任务以非交互模式运行，不会自动接受新主机密钥。
+- 建立只允许备份用户访问、支持硬链接的专用目录。每个目录只放同一服务器、同一密钥的副本，不要同时运行多个拉取任务。
+- 从独立密钥保管工具取得 32 个随机原始字节，与密文分开留存可恢复的副本。更换密钥请改用新目录。密钥通过二进制标准输入传递，写入后关闭管道。不要附加换行、传递文本编码、写入命令行或日志。
+
+## 调用与检查
+
+下面的 Python 函数适用于外层计划任务已在内存中取得密钥的情况。工作目录为项目根目录。示例中的 `backup-host` 是 SSH 主机别名。
+
+```python
+import subprocess
+import sys
+
+def run_backup(key: bytes, *args: str):
+    return subprocess.run(
+        [sys.executable, "-B", "apps/server/offsite_backup.py", *args],
+        input=key, check=True, timeout=900,
+    )
+
+run_backup(key, "pull", "--host", "backup-host", "--folder", "vault", "--keep", "14")
+```
+
+`pull` 按 UTC 文件名选取最新的 `daily-*.sqlite`。默认拒绝超过 36 小时、超前超过 5 分钟、版本数为零或超过 512 MiB 的快照。可用 `--max-age-hours` 调整时效限制。前台拉取和计划任务应分时运行。每天同名归档重复拉取时只校验，不重复占用保留名额。
+
+1. SSH 输出直接流式加密到临时密文，使用 AES-256-GCM 和每份独立的随机数。文件名参与认证，迁移时保留原始文件名。
+2. 传输长度、进程退出状态、密文回读认证、内存 SQLite 完整性与每个历史版本的数据模型全部检查通过后，才将副本发布到目标目录。普通拉取与校验不会主动写入明文数据库。校验需在内存保存完整副本，预留数倍于归档大小的可用内存。
+3. 默认保留 14 份。旧密钥不匹配、上一份密文损坏、归档过期或比已有副本更旧时会停止。保留原目录排查，必要时另建目录重新拉取。
+4. 任务返回非零时应告警。标准输出与目录中的 `status.json` 记录成功状态和校验时间，成功时包含归档文件名与版本数。若程序未启动或状态文件无法更新，请根据任务退出状态和上次成功时间判定。还需检查最新文件名的 UTC 时间，校验时间与服务器快照时间可能不同。
+
+## 恢复到隔离目录
+
+从成功报告取得文件名，先校验，再恢复到专用目录内全新的文件名。恢复会生成明文数据库，请限制该目录访问权限。
+
+```python
+from pathlib import Path
+import json
+
+archive = Path("vault") / json.loads(Path("vault/status.json").read_text())["archive"]
+run_backup(key, "verify", "--archive", str(archive))
+run_backup(key, "restore", "--archive", str(archive), "--dest", "isolated/restored.sqlite")
+```
+
+已有目标、遗留的 WAL、共享内存或回滚日志都会阻止恢复。恢复后可执行 `python -B apps/server/verify_backup.py isolated/restored.sqlite` 再核对版本。恢复演练应另起隔离实例，检查历史、图片与计时，确保没有连接真实设备。整机切换前还需单独准备服务程序、设备配置、访问权限及回退方案。
+
+## 验收
+
+执行 `python -B apps/server/test_offsite_backup.py -v`。用临时库演练每日归档、加密、独立恢复、重复拉取、轮换和失败保护。缺少接收端依赖时跳过本组测试，缺少 `sh` 时跳过远程命令的本地模拟。测试不连接线上。
