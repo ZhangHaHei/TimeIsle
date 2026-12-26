@@ -16,11 +16,12 @@ if __name__ == "__main__":
     parser.add_argument("--search", action="store_true")
     parser.add_argument("--collection", action="store_true")
     parser.add_argument("--timers", action="store_true")
+    parser.add_argument("--windows-timers", action="store_true")
     options = parser.parse_args()
     script = "tests/manager.mjs" if options.manager else (
         "tests/images.mjs" if options.images else "tests/upgrade.mjs"
     )
-    if options.timers:
+    if options.timers or options.windows_timers:
         script = "tests/timerConflict.mjs"
     if options.collection:
         script = "tests/collection.mjs"
@@ -35,4 +36,9 @@ if __name__ == "__main__":
             env = dict(
                 os.environ, SMOKE_URL=server.url, SMOKE_KEY=server.keys[0], OTHER_KEY=server.keys[1]
             )
-            subprocess.run(["node", script], env=env, check=True, timeout=100)
+            command = ["node", script]
+            if options.windows_timers:
+                if script != "tests/timerConflict.mjs":
+                    parser.error("--windows-timers requires the dedicated timer scenario")
+                command.append("--windows")
+            subprocess.run(command, env=env, check=True, timeout=100)

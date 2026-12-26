@@ -9,11 +9,10 @@ import {
   errors,
   url,
 } from "./syncBrowser.mjs";
-try {
+async function check(a) {
   const key = process.env.SMOKE_KEY,
     other = process.env.OTHER_KEY;
-  const a = await device(1280),
-    b = await device(390);
+  const b = await device(390);
   await preview(a, key);
   await confirm(a);
   await preview(b, other);
@@ -26,16 +25,23 @@ try {
     ).json();
   const before = await head();
   for (const p of [a, b]) {
+    await p.context().setOffline(true);
+    await p.waitForFunction(() => !navigator.onLine);
     await nav(p, "此刻");
     await click(p, "帮我选一件事");
     await click(p, "开始专注");
     await p.locator("main[aria-busy=false]").waitFor();
   }
   await b.waitForTimeout(1200);
+  assert.equal((await head()).revision, before.revision);
+  await a.context().setOffline(false);
+  await a.waitForFunction(() => navigator.onLine);
   await preview(a, key);
   await confirm(a);
   const first = await head();
   assert.ok(first.data.timer);
+  await b.context().setOffline(false);
+  await b.waitForFunction(() => navigator.onLine);
   await preview(b, other);
   const conflict = b
     .locator(".decision")
@@ -129,6 +135,17 @@ try {
   console.log(
     "Concurrent timers: preview blocked until selection, remote retained, local candidate survives restart",
   );
+}
+try {
+  if (process.argv.includes("--windows")) {
+    const { launch } = await import("./windowsDriver.mjs");
+    await launch(async (p, click) => {
+      await click("恢复初始示例");
+      await click("确认");
+      await p.locator('main[aria-busy="false"]').waitFor();
+      await check(p);
+    });
+  } else await check(await device(1280));
 } finally {
   await browser.close();
 }

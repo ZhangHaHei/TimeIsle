@@ -120,6 +120,49 @@ try {
   await other.getByRole("button", { name: "保存", exact: true }).click();
   await other.getByText(/另一个窗口已修改数据/).waitFor({ timeout: 5000 });
   await context.close();
+  // Mock only the Android message bridge. No system alarm or phone involved.
+  const mock = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  mock.setDefaultTimeout(5000);
+  await mock.addInitScript(() => {
+    window.requests = [];
+    window.TimeIsleAlerts = {
+      postMessage(raw) {
+        const { action } = JSON.parse(raw);
+        window.requests.push(action);
+        const data =
+          action === "diagnostics"
+            ? JSON.stringify({
+                type: "reminder",
+                next: 0,
+                due: 1798275180000,
+                submitted: 1798275214921,
+                channelBlocked: true,
+                channelSettings: true,
+              })
+            : "exact";
+        queueMicrotask(() => this.onmessage?.({ data }));
+      },
+    };
+  });
+  await mock.goto(url);
+  await mock.getByRole("button", { name: "菜单", exact: true }).click();
+  await mock
+    .locator("aside")
+    .getByRole("button", { name: "设置", exact: true })
+    .click();
+  await mock.getByText(/系统已关闭「待办提醒」/).waitFor();
+  await mock.getByText("查看提醒时间与通知设置").click();
+  await mock.getByText(/相差 35 秒/).waitFor();
+  await mock.getByRole("button", { name: "待办通知设置", exact: true }).click();
+  assert.ok(
+    await mock.evaluate(
+      () =>
+        window.requests.includes("channel") &&
+        document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await mock.close();
+  console.log("Android reminder report with mock bridge passed");
   console.log(
     "IndexedDB migration, reload and concurrent window protection passed",
   );

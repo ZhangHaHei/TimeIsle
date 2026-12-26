@@ -63,6 +63,52 @@ class OffsiteTest(unittest.TestCase):
             self.assertEqual(count, 2)
             return self.folder / name
 
+    @unittest.skipUnless(sys.platform == "win32" and importlib.util.find_spec("win32crypt"),
+                         "Windows recovery requires pywin32")
+    def test_windows_restored_workspace_serves_with_fresh_credentials(self):
+        # A synthetic vault, a new database directory and two sets of random
+        # fixture credentials. Never use the interactive user's actual vault.
+        import win32crypt
+        from test_workspace import Server
+
+        script = Path(__file__).with_name("windows_backup.py")
+
+        def run(*args):
+            return subprocess.run(
+                [sys.executable, "-E", "-s", "-B", str(script), *map(str, args),
+                 "--folder", str(self.folder)],
+                capture_output=True, check=False, timeout=30,
+            )
+
+        self.assertEqual(run("init").returncode, 0)
+        protected = (self.folder / "key.dpapi").read_bytes()
+        _, key = win32crypt.CryptUnprotectData(protected, None, None, None, 1)
+        self.assertEqual(len(key), 32)
+        self.assertEqual(run("init").returncode, 1)
+        self.assertEqual((self.folder / "key.dpapi").read_bytes(), protected)
+        encrypted = self.ingest(key=key)
+        self.assertEqual(run("verify", "--archive", encrypted).returncode, 0)
+        clean = self.root / "replacement"
+        clean.mkdir()
+        restored = clean / "workspace.db"
+        args = ("restore", "--archive", encrypted, "--dest", restored)
+        self.assertEqual(run(*args).returncode, 0)
+        self.assertEqual(run(*args).returncode, 1)
+        self.assertEqual(restored.read_bytes(), self.data)
+        with Server(clean) as server:
+            code, head = server.call(server.keys[0])
+            self.assertEqual(code, 200)
+            self.assertEqual(head["revision"], 2)
+            self.assertEqual(head["data"]["dirs"], ["2"])
+            head["data"]["dirs"].append("post-restore")
+            code, updated = server.call(server.keys[1], head)
+            self.assertEqual(code, 200)
+            self.assertEqual(updated["revision"], 3)
+            previous_login = server.keys[0]
+        with Server(clean) as restarted:
+            self.assertEqual(restarted.call(previous_login)[0], 401)
+            self.assertEqual(restarted.call(restarted.keys[0]), (200, updated))
+
     @unittest.skipUnless(shutil.which("sh"), "Remote shell fixture requires sh")
     def test_remote_script_only_returns_latest_archive(self):
         self.assertGreater(self.original.stat().st_size, 0)

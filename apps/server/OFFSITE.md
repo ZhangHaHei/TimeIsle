@@ -73,6 +73,10 @@ python -E -s -B "$root/runner/windows_backup.py" verify --archive $file
 
 停止定时拉取可用 `Disable-ScheduledTask -TaskName TimeIsle-EncryptedBackup`。保留现有目录与原账户，仍可离线回读。
 
+## 在 Windows 演练恢复
+
+已安装 pywin32 和接收端依赖时运行 `python -B apps/server/test_offsite_backup.py OffsiteTest.test_windows_restored_workspace_serves_with_fresh_credentials -v`。测试只用临时密钥和合成快照，另起回环服务，验证写入和重启。真实故障时须保留原密文、原 Windows 账户和密钥，将恢复文件放入空目录。设备凭据需另行配置，核对版本和内容后再开放访问。本次演练不会操作正在运行的服务。
+
 ## Windows 本机备份提醒
 
 已有 `TimeIsle-EncryptedBackup` 的用户可以另外安装提醒，无需重建拉取任务。以同一 Windows 账户在项目根目录运行。安装器会沿用原任务的 Python 环境并检查 pywin32。它不改拉取时间或密钥。

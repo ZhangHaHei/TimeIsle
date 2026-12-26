@@ -17,7 +17,8 @@ async function device(width) {
   return p;
 }
 async function nav(p, name) {
-  if (p.viewportSize().width < 900) await click(p, "菜单");
+  if ((p.viewportSize()?.width ?? (await p.evaluate(() => innerWidth))) < 900)
+    await click(p, "菜单");
   await click(p.locator("aside"), name);
 }
 async function preview(p, key) {

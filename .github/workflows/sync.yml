@@ -37,7 +37,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: python -m pip install -r apps/server/requirements.txt
+      - run: python -m pip install -r apps/server/requirements.txt cryptography pywin32
+      - run: python -B apps/server/test_offsite_backup.py OffsiteTest.test_windows_restored_workspace_serves_with_fresh_credentials -v
       - run: npm ci
       - run: npm run build
       - run: python -B apps/server/browser_smoke.py
