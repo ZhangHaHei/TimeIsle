@@ -63,6 +63,64 @@ class OffsiteTest(unittest.TestCase):
             self.assertEqual(count, 2)
             return self.folder / name
 
+    def test_portable_recovery_kit_no_windows_login(self):
+        import recovery_kit as kit
+
+        archive = self.ingest()
+        dest = self.root / "fresh.sqlite"
+        portable = self.root / "offline.tik"
+        secret = "only a temporary exercise password"
+        output = io.StringIO()
+
+        def run(action, value=secret, extra=None):
+            argv = ["kit", action, "--kit", str(portable), "--archive", str(archive)]
+            if action == "restore":
+                argv.extend(["--dest", str(dest)])
+            with patch.object(sys, "argv", argv), patch.object(sys, "stdout", output), \
+                    patch.object(sys.stdin, "isatty", return_value=True), \
+                    patch.object(kit, "getpass", side_effect=[value, extra or value]):
+                return kit.main()
+
+        with patch.dict(os.environ, USERPROFILE=str(self.root)), \
+                patch.object(kit, "windows_key", return_value=self.key) as local:
+            self.assertEqual(run("export", "short"), 1)
+            self.assertEqual(run("export", extra="different"), 1)
+            local.assert_not_called()
+            self.assertFalse(portable.exists())
+            self.assertEqual(run("export"), 0)
+            local.assert_called_once()
+            content = portable.read_bytes()
+            self.assertNotIn(self.key, content)
+            self.assertNotIn(secret.encode(), content)
+            self.assertEqual(run("export"), 1)
+            self.assertEqual(portable.read_bytes(), content)
+        with patch.object(kit, "windows_key", side_effect=AssertionError) as local:
+            self.assertEqual(run("verify"), 0)
+            self.assertEqual(run("restore", secret + "wrong"), 1)
+            self.assertFalse(dest.exists())
+            portable.write_bytes(content[:-16])
+            self.assertEqual(run("restore"), 1)
+            self.assertFalse(dest.exists())
+            portable.write_bytes(content)
+            self.assertEqual(run("restore"), 0)
+            self.assertEqual(run("restore"), 1)
+            self.assertEqual(dest.read_bytes(), self.data)
+            local.assert_not_called()
+        self.assertNotIn(secret, output.getvalue())
+        self.assertNotIn(self.key.hex(), output.getvalue())
+
+    def test_recovery_kit_refuses_redirects_and_wrong_archive(self):
+        import recovery_kit as kit
+        with patch.object(sys.stdin, "isatty", return_value=False), \
+                patch.object(kit, "getpass") as prompt:
+            with self.assertRaises(RuntimeError):
+                kit.password_prompt()
+            prompt.assert_not_called()
+        path = self.root / "offline.tik"
+        with self.assertRaises(InvalidTag):
+            kit.create_kit(path, self.ingest(), os.urandom(32), os.urandom(32))
+        self.assertFalse(path.exists())
+
     @unittest.skipUnless(sys.platform == "win32" and importlib.util.find_spec("win32crypt"),
                          "Windows recovery requires pywin32")
     def test_windows_restored_workspace_serves_with_fresh_credentials(self):

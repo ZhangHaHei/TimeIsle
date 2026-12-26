@@ -73,6 +73,33 @@ python -E -s -B "$root/runner/windows_backup.py" verify --archive $file
 
 停止定时拉取可用 `Disable-ScheduledTask -TaskName TimeIsle-EncryptedBackup`。保留现有目录与原账户，仍可离线回读。
 
+## 独立离线恢复包
+
+用于原 Windows 账户或电脑丢失后读取 **另行保留的服务器归档**。需要同时拥有一个匹配的 `.tib` 文件、一个 `.tik` 恢复包和独立口令。只有恢复包无法还原工作区。工具不会自动生成恢复包，不会将密钥或口令发送到服务器。只有导出步骤需要原 Windows 用户和 pywin32。
+
+1. 在原 Windows 账户中打开可信的本机终端，进入仓库根目录。准备独立介质，确认盘符，将下方示例中的 `U:\TimeIsle.tik` 改为未占用的文件名。不要把恢复包放在备份目录内。
+2. 在终端提示时输入至少 16 个字符的独立长口令并重复一次。建议用密码管理器生成，和恢复包分开保管。不要通过聊天、命令行参数、环境变量、脚本或管道传入口令。
+3. 运行校验并重新输入口令。校验成功后安全移除介质。另行保存需要恢复的加密归档，保持其原文件名。更换备份密钥后需要新的恢复包，旧归档仍需对应的旧包。
+
+```powershell
+$vault = Join-Path $env:USERPROFILE 'TimeIsleBackups'
+$file = (Get-ChildItem $vault -Filter 'daily-*.tib' | Sort-Object Name | Select-Object -Last 1).FullName
+$kit = 'U:\TimeIsle.tik'
+python -E -s -B apps/server/recovery_kit.py export --archive $file --kit $kit
+python -E -s -B apps/server/recovery_kit.py verify --archive $file --kit $kit
+```
+
+恢复时使用可信的代码副本和接收端依赖。在新环境中将 `$file` 与 `$kit` 设为实际文件路径，再执行校验。以下命令将明文写到当前目录下的新文件，请提前选择私有目录作为目标。不会覆盖已有文件、重置密钥、恢复设备授权或重建拉取任务。
+
+```powershell
+python -E -s -B apps/server/recovery_kit.py verify --archive $file --kit $kit
+if ($LASTEXITCODE -eq 0) {
+    python -E -s -B apps/server/recovery_kit.py restore --archive $file --kit $kit --dest ./restored.sqlite
+}
+```
+
+请勿在导出或验证失败时删除原备份。副本和恢复包只保存在同一台电脑，仍有整机丢失风险。工具不会找回遗忘的口令。测试只使用临时密钥、模拟终端输入和合成快照，不代表个人密钥已经另存。
+
 ## 在 Windows 演练恢复
 
 已安装 pywin32 和接收端依赖时运行 `python -B apps/server/test_offsite_backup.py OffsiteTest.test_windows_restored_workspace_serves_with_fresh_credentials -v`。测试只用临时密钥和合成快照，另起回环服务，验证写入和重启。真实故障时须保留原密文、原 Windows 账户和密钥，将恢复文件放入空目录。设备凭据需另行配置，核对版本和内容后再开放访问。本次演练不会操作正在运行的服务。
