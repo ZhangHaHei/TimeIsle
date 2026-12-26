@@ -108,6 +108,60 @@ try {
   await page.getByText("无法打开本地数据").waitFor();
   assert.equal(await row(), null);
   console.log("Malformed IndexedDB record was not reseeded");
+  const choose = (target, data) =>
+    target.getByLabel("选择 JSON 备份").setInputFiles({
+      name: "backup.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(data)),
+    });
+  const activate = "确认创建恢复副本";
+  await page.setViewportSize({ width: 390, height: 820 });
+  await choose(page, { ...backup, sha256: "bad" });
+  await page.getByRole("alert").waitFor();
+  assert.equal(await button(activate).count(), 0);
+  assert.equal(await row(), null);
+  await choose(page, backup);
+  await button(activate).waitFor();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await button("取消").click();
+  await page.reload();
+  await page.getByText("无法打开本地数据").waitFor();
+  // A stale second preview must never overwrite the first confirmed recovery.
+  const other = await context.newPage();
+  other.setDefaultTimeout(6500);
+  await other.goto(origin);
+  await choose(other, backup);
+  await other.getByRole("button", { name: activate }).waitFor();
+  await choose(page, backup);
+  await button(activate).click();
+  await page.locator("main").waitFor();
+  await other.getByRole("button", { name: activate }).click();
+  await other.getByRole("alert").waitFor();
+  await other.close();
+  await page.setViewportSize({width:1280,height:840});
+  await button("设置").click();
+  await page.getByText(/IndexedDB · 恢复副本/).waitFor();
+  await button("收件箱").click();
+  await page.getByText(title, { exact: true }).first().waitFor();
+  await button("快速记录").click();
+  const update = "恢复后继续记录";
+  await page.locator("dialog input").first().fill(update);
+  await page
+    .locator("dialog")
+    .getByRole("button", { name: "保存", exact: true })
+    .click();
+  await page.locator('main[aria-busy="false"]').waitFor();
+  await page.reload();
+  await button("收件箱").click();
+  await page.getByText(update, { exact: true }).first().waitFor();
+  assert.equal(await row(), null);
+  console.log(
+    "Recovery validation, cancellation, concurrent restore guard and isolated edits passed",
+  );
 } finally {
   await browser.close();
   server.close();

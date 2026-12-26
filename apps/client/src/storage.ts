@@ -11,14 +11,85 @@ type Snapshot = [revision: number, payload: string];
 export interface Store {
   name: string;
   load(): Promise<Snapshot | null>;
+  recover?(revision: number, payload: string): Promise<void>;
   save(expected: number, payload: string): Promise<number>;
 }
 
-const sqlite: Store = {
-  name: "SQLite",
-  load: () => invoke("load_workspace"),
-  save: (expected, payload) => invoke("save_workspace", { expected, payload }),
-};
+// Recovery is only offered for a known unreadable original. Transient
+// failures and damaged recovery copies must not switch workspaces.
+export class RecoveryAvailable extends Error {
+  constructor(readonly restore: (payload: string) => Promise<void>) {
+    super("unreadable_workspace");
+  }
+}
+
+async function sqliteStore(): Promise<Store> {
+  const recovered = await invoke<boolean>("recovered_workspace");
+  return {
+    name: recovered ? "SQLite · 恢复副本" : "SQLite",
+    async load() {
+      let row: Snapshot | null;
+      try {
+        row = await invoke("load_workspace", { recovered });
+      } catch (e) {
+        if (!recovered && (e === "empty_database" || e === "damaged_database"))
+          throw new RecoveryAvailable((payload) =>
+            invoke("recover_workspace", { expected: null, payload }),
+          );
+        throw e;
+      }
+      return row;
+    },
+    recover: recovered
+      ? undefined
+      : (expected, payload) =>
+          invoke("recover_workspace", { expected, payload }),
+    save: (expected, payload) =>
+      invoke("save_workspace", { expected, payload, recovered }),
+  };
+}
+
+function validRow(row: unknown): row is Snapshot {
+  if (
+    !Array.isArray(row) ||
+    row.length !== 2 ||
+    !Number.isSafeInteger(row[0]) ||
+    row[0] < 1 ||
+    typeof row[1] !== "string"
+  )
+    return false;
+  return true;
+}
+
+function readable(row: unknown) {
+  if (!validRow(row)) return false;
+  try {
+    decode(row[1]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const recoveryKey = "recovered";
+function recoverBrowser(db: IDBDatabase, payload: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("workspace", "readwrite");
+    const table = tx.objectStore("workspace");
+    const original = table.openCursor(1);
+    original.onsuccess = () => {
+      if (!original.result || readable(original.result.value)) {
+        reject(stale);
+        tx.abort();
+        return;
+      }
+      // add is exclusive even when two failed tabs confirm at the same time.
+      table.add([1, payload], recoveryKey);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+}
 
 export function saveFailure(reason: unknown) {
   if (reason === stale)
@@ -40,24 +111,34 @@ async function browserStore(): Promise<Store> {
     req.onblocked = () => reject(new Error("数据库更新被其他页面阻止"));
   });
   db.onversionchange = () => db.close();
+  const recovered = await new Promise<boolean>((resolve, reject) => {
+    const tx = db.transaction("workspace");
+    const req = tx.objectStore("workspace").count(recoveryKey);
+    tx.oncomplete = () => resolve(req.result === 1);
+    tx.onabort = () => reject(tx.error);
+  });
+  const key = recovered ? recoveryKey : 1;
   return {
-    name: "IndexedDB",
+    recover: recovered
+      ? undefined
+      : (_, payload) => recoverBrowser(db, payload),
+    name: recovered ? "IndexedDB · 恢复副本" : "IndexedDB",
     load: () =>
       new Promise((resolve, reject) => {
         const tx = db.transaction("workspace");
-        const req = tx.objectStore("workspace").openCursor(1);
+        const req = tx.objectStore("workspace").openCursor(key);
         tx.oncomplete = () => {
-          if (!req.result) return resolve(null);
+          if (!req.result) return recovered ? reject(stale) : resolve(null);
           const row = req.result.value;
-          if (
-            !Array.isArray(row) ||
-            row.length !== 2 ||
-            !Number.isSafeInteger(row[0]) ||
-            row[0] < 1 ||
-            typeof row[1] !== "string"
-          )
-            return reject(new Error("本地记录格式不正确"));
-          resolve([row[0], row[1]]);
+          if (!validRow(row))
+            return reject(
+              recovered
+                ? new Error("恢复副本格式不正确")
+                : new RecoveryAvailable((payload) =>
+                    recoverBrowser(db, payload),
+                  ),
+            );
+          resolve(row);
         };
         tx.onabort = () => reject(tx.error);
       }),
@@ -65,15 +146,19 @@ async function browserStore(): Promise<Store> {
       new Promise((resolve, reject) => {
         const tx = db.transaction("workspace", "readwrite");
         const table = tx.objectStore("workspace");
-        const req = table.get(1);
+        const active = table.count(recoveryKey);
+        const req = table.get(key);
         req.onsuccess = () => {
-          if ((req.result?.[0] ?? 0) !== expected) {
+          if (
+            active.result !== Number(recovered) ||
+            (req.result?.[0] ?? 0) !== expected
+          ) {
             reject(stale);
             tx.abort();
             return;
           }
           try {
-            table.put([expected + 1, payload], 1);
+            table.put([expected + 1, payload], key);
           } catch (error) {
             reject(error);
             tx.abort();
@@ -103,7 +188,15 @@ export async function openWorkspace(store: Store, legacy: () => string | null) {
     }
   }
   let [revision, saved] = snapshot;
-  const initial = decode(saved);
+  let initial: Data;
+  try {
+    initial = decode(saved);
+  } catch (error) {
+    const recover = store.recover;
+    if (recover)
+      throw new RecoveryAvailable((payload) => recover(revision, payload));
+    throw error;
+  }
   let pending = Promise.resolve();
   let dirty = false;
   return {
@@ -137,7 +230,7 @@ export type Workspace = Awaited<ReturnType<typeof openWorkspace>>;
 export async function connect() {
   const native = isTauri();
   const workspace = await openWorkspace(
-    native ? sqlite : await browserStore(),
+    native ? await sqliteStore() : await browserStore(),
     () => (native ? null : localStorage.getItem(legacyKey)),
   );
   if (native && !/Android|iPhone|iPad/i.test(navigator.userAgent)) {

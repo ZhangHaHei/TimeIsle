@@ -43,4 +43,5 @@ jobs:
       - run: python -B apps/server/browser_smoke.py
       - run: python -B apps/server/upgrade_smoke.py --timers
       - run: node tests/storage-faults.mjs
+      - run: node tests/storage-quota.mjs
       - run: node --import tsx tests/planning.mjs

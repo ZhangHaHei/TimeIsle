@@ -72,3 +72,24 @@ python -E -s -B "$root/runner/windows_backup.py" verify --archive $file
 ```
 
 停止定时拉取可用 `Disable-ScheduledTask -TaskName TimeIsle-EncryptedBackup`。保留现有目录与原账户，仍可离线回读。
+
+## Windows 本机备份提醒
+
+已有 `TimeIsle-EncryptedBackup` 的用户可以另外安装提醒，无需重建拉取任务。以同一 Windows 账户在项目根目录运行。安装器会沿用原任务的 Python 环境并检查 pywin32。它不改拉取时间或密钥。
+
+```powershell
+# 查看报告、对应密文是否存在及任务状态，不发送提醒
+python -I -B apps/server/windows_backup_alert.py --check-task
+# 可选演练。仅向当前用户提交一条固定内容的测试通知
+python -I -B apps/server/windows_backup_alert.py --test-notification
+# 预览后安装独立任务
+./scripts/install-windows-backup-alert.ps1 -WhatIf
+./scripts/install-windows-backup-alert.ps1
+Get-ScheduledTaskInfo -TaskName TimeIsle-BackupAlert
+```
+
+`TimeIsle-BackupAlert` 在登录约 10 分钟后检查一次，另从安装约 15 分钟后开始每小时检查。检查只在当前用户登录时运行。任务读取本机 `status.json`，核对快照文件名、存在性、最小长度、上次拉取结果和时间。报告损坏、拉取失败、任务停用，或校验时间和服务器快照时间任意一项超过 36 小时，都可能触发提醒。它不解密备份，不替代 `verify` 和定期恢复演练。
+
+通知仅在本机显示固定文字，不发送到外部服务。持续故障每 24 小时最多通知一次。检测到恢复后，下一次故障可重新通知。检查结果和上次提交时间记录在 `%USERPROFILE%\TimeIsleBackupAlert\state.json`。退出码 0 表示检查正常或演练已提交，1 表示存在问题，2 表示监控执行异常。演练不读取备份，不改去重记录。系统勿扰设置可能隐藏通知，演练时请同时检查屏幕或通知中心。
+
+使用 `Disable-ScheduledTask -TaskName TimeIsle-BackupAlert` 可单独停用提醒。用 `python -B apps/server/test_windows_backup_alert.py -v` 验证失效、过期、故障去重、恢复和通知重试。测试使用临时报告和模拟通知，不触碰已安装任务。

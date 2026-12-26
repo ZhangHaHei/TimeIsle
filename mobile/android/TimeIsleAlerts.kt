@@ -18,6 +18,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.webkit.WebView
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
@@ -99,6 +100,32 @@ object TimeIsleAlerts {
                         if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                             activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4200)
                         else activity.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + activity.packageName)))
+                    }
+                }
+                "diagnostics" -> if (store.getBoolean("enabled", false)) {
+                    val next = JSONArray(store.getString("dates", "[]") ?: "[]").optLong(0, 0L)
+                    val level = if (Build.VERSION.SDK_INT >= 26)
+                        manager(activity).getNotificationChannel(TASKS)?.importance else null
+                    reply.postMessage(JSONObject()
+                        .put("type", "reminder")
+                        .put("next", next)
+                        .put("due", store.getLong("lastDue", 0L))
+                        .put("submitted", store.getLong("lastSubmitted", 0L))
+                        .put("channelBlocked", level == NotificationManager.IMPORTANCE_NONE)
+                        .put("channelSettings", Build.VERSION.SDK_INT >= 26)
+                        .toString())
+                    return@addWebMessageListener
+                }
+                "channel" -> if (Build.VERSION.SDK_INT >= 26 && store.getBoolean("enabled", false)) {
+                    runCatching {
+                        manager(activity).createNotificationChannel(
+                            NotificationChannel(TASKS, "待办提醒", NotificationManager.IMPORTANCE_DEFAULT))
+                        activity.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                            .putExtra(Settings.EXTRA_CHANNEL_ID, TASKS))
+                    }.onFailure {
+                        runCatching { activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.parse("package:" + activity.packageName))) }
                     }
                 }
                 "exact" -> if (Build.VERSION.SDK_INT >= 31 && allowed(activity) &&
@@ -197,6 +224,9 @@ object TimeIsleAlerts {
                 .setContentTitle("有待办到提醒时间了").setContentText("打开时光屿查看")
                 .setAutoCancel(true).build()
             manager(c).notify(REMINDER_ID, n)
+            // This measures submission, not visibility or user acknowledgement.
+            store.edit().putLong("lastDue", dates.first())
+                .putLong("lastSubmitted", System.currentTimeMillis()).apply()
         }
         schedule(c, dates.filter { it > now })
     }

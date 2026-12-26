@@ -155,3 +155,41 @@ fn invalid_stored_payload_fails_integrity_check() {
     assert_eq!(read(&dir.db()).unwrap_err(), "damaged_database");
     assert_eq!(fs::read(&file).unwrap(), damaged);
 }
+
+#[test]
+fn recovery_publishes_verified_copy_and_gates_stale_clients() {
+    for damaged in [b"truncated".to_vec(), vec![]] {
+        let dir = TempWorkspace::new();
+        let file = dir.0.join(DB_NAME);
+        fs::write(&file, &damaged).unwrap();
+        assert!(recover(&dir.0, None, "invalid").is_err());
+        assert!(!has_recovery(&dir.0).unwrap());
+        recover(&dir.0, None, SNAPSHOT).unwrap();
+        assert_eq!(
+            read(&active(&dir.0, true).unwrap()).unwrap(),
+            Some((1, SNAPSHOT.into()))
+        );
+        assert_eq!(active(&dir.0, false).unwrap_err(), STALE);
+        assert_eq!(recover(&dir.0, None, "{}").unwrap_err(), STALE);
+        write(&active(&dir.0, true).unwrap(), 1, "{}").unwrap();
+        assert_eq!(
+            read(&active(&dir.0, true).unwrap()).unwrap(),
+            Some((2, "{}".into()))
+        );
+        assert_eq!(fs::read(&file).unwrap(), damaged);
+        fs::remove_file(dir.0.join(RECOVERY).join(DB_NAME)).unwrap();
+        assert!(active(&dir.0, true).is_err());
+        assert!(active(&dir.0, false).is_err());
+    }
+}
+
+#[test]
+fn recovery_rechecks_invalid_model_revision() {
+    let dir = TempWorkspace::new();
+    assert!(recover(&dir.0, None, SNAPSHOT).is_err());
+    write(&dir.db(), 0, "{}").unwrap();
+    assert_eq!(recover(&dir.0, None, SNAPSHOT).unwrap_err(), STALE);
+    assert_eq!(recover(&dir.0, Some(2), SNAPSHOT).unwrap_err(), STALE);
+    recover(&dir.0, Some(1), SNAPSHOT).unwrap();
+    assert_eq!(read(&dir.db()).unwrap(), Some((1, "{}".into())));
+}

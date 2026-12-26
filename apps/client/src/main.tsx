@@ -68,6 +68,7 @@ import {
   type Kind,
 } from "./model";
 import { connect, saveFailure, type Workspace } from "./storage";
+import { Recovery } from "./Recovery";
 import { useShares } from "./shares";
 import { useDesktop } from "./desktop";
 import { Planning, Checklist, Reminder } from "./TaskFields";
@@ -2581,15 +2582,5 @@ connect()
       "打开本地数据失败",
       err instanceof Error ? err.name : "StorageError",
     );
-    root.render(
-      <article>
-        <section>
-          <h1>无法打开本地数据</h1>
-          <p>请检查存储权限、剩余空间和数据格式。原有内容已保留。</p>
-          <button className="primary" onClick={() => location.reload()}>
-            重新加载
-          </button>
-        </section>
-      </article>,
-    );
+    root.render(<Recovery failure={err} />);
   });

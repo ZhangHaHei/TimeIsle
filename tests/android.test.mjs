@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readReport } from "../apps/client/src/reminderReport.ts";
 import { observeConnectivity } from "../apps/client/src/connectivity.ts";
 
 test("native route wins over stale online signals, reconnects once, unsubscribes", () => {
@@ -120,5 +121,37 @@ test("Android generation adds optional exact alarm permission once, including ex
     );
     assert.match(generate(), /android\.intent\.action\.BOOT_COMPLETED/);
     assert.doesNotMatch(result, /USE_EXACT_ALARM/);
+  }
+});
+
+test("Android 时间报告只接受完整时间对与通知类别状态，不接收待办内容", () => {
+  const r = {
+    type: "reminder",
+    next: 0,
+    due: 1798275180000,
+    submitted: 1798275214921,
+    channelBlocked: true,
+    channelSettings: true,
+  };
+  const result = readReport(JSON.stringify({ ...r, title: "private" }));
+  assert.deepEqual(result, {
+    next: 0,
+    due: r.due,
+    submitted: r.submitted,
+    channelBlocked: true,
+    channelSettings: true,
+  });
+  assert.equal(Math.round((result.submitted - result.due) / 1000), 35);
+  assert.equal(readReport("exact"), null);
+  assert.ok(readReport(JSON.stringify({ ...r, due: 0, submitted: 0 })));
+  for (const fields of [
+    { type: "other" },
+    { due: 0 },
+    { next: -1 },
+    { submitted: r.due - 1 },
+    { channelBlocked: "true" },
+    { submitted: 8.65e15 },
+  ]) {
+    assert.equal(readReport(JSON.stringify({ ...r, ...fields })), null);
   }
 });

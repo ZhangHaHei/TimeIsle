@@ -437,3 +437,166 @@ test("S03 一端新计时另一端新记录重叠时不静默双算", () => {
   assert.equal(result.data.logs.length, 1);
   assert.equal(result.candidates[0].sec, 4);
 });
+
+function historicalLog(id, second, length = 5) {
+  const time = second * 1000;
+  return {
+    id,
+    title: "旧记录 " + id,
+    tid: "task-" + id,
+    dir: "方向",
+    time,
+    sec: length,
+    spans: [{ start: time, end: time + length * 1000 }],
+    more: false,
+    next: "",
+    note: "原文 " + id,
+  };
+}
+
+test("S03 改时与异端新增重叠，选新增侧恢复旧时间，改动仅留本机", async (t) => {
+  const old = historicalLog("a", 10),
+    moved = { ...historicalLog("a", 30), note: "改动" },
+    added = historicalLog("b", 31);
+  const base = { ...seed(), logs: [old] };
+  const point = {
+    endpoint: "https://sync.example.com",
+    space: "A",
+    revision: 1,
+    base,
+  };
+  const local = checkpoint(base, { ...base, logs: [moved] }, point);
+  const remote = { ...base, logs: [added, old] };
+  const methods = [];
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    methods.push(options.method);
+    return Response.json({ space: "A", revision: 2, data: remote });
+  });
+  await assert.rejects(
+    syncOnce(local, "a", new AbortController().signal),
+    /冲突/,
+  );
+  assert.deepEqual(methods, ["GET"]);
+  for (const [left, right, choice] of [
+    [local, remote, "remote"],
+    [remote, local, "local"],
+  ]) {
+    const plan = reconcile(left, right, base, { overlappingLogs: choice });
+    assert.equal(plan.conflicts.length, 1);
+    assert.equal(plan.conflicts[0].historical, true);
+    assert.deepEqual(plan.data.logs, [added, old]);
+    assert.deepEqual(plan.candidates, [moved]);
+    const next = keepCandidates(
+      checkpoint(local, checked(plan.data), {
+        ...point,
+        revision: 3,
+        base: plan.data,
+      }),
+      plan.candidates,
+    );
+    assert.deepEqual(
+      next.trash.map((e) => e.log),
+      [moved],
+    );
+    assert.ok(!("trash" in next.local.sync.base));
+  }
+  const other = reconcile(local, remote, base, { overlappingLogs: "local" });
+  assert.deepEqual(other.data.logs, [moved]);
+  assert.deepEqual(other.candidates, [added]);
+});
+
+test("S03 两端分别改时，退回旧位置要纳入关联移位，其他调整不回退", () => {
+  const a = historicalLog("a", 10),
+    b = historicalLog("b", 30),
+    c = historicalLog("c", 50),
+    d = historicalLog("d", 60);
+  const base = { ...seed(), logs: [a, b, c, d] };
+  const x = historicalLog("a", 100),
+    y = historicalLog("b", 102),
+    z = historicalLog("c", 30),
+    unrelated = historicalLog("d", 80);
+  const local = { ...base, logs: [x, b, c, d] },
+    remote = { ...base, logs: [a, y, z, unrelated] };
+  const chosen = reconcile(local, remote, base, { overlappingLogs: "local" });
+  assert.deepEqual(chosen.data.logs, [x, unrelated, c, b]);
+  assert.deepEqual(chosen.candidates, [y, z]);
+  assert.match(chosen.conflicts[0].remote, /旧记录 c/);
+  assert.doesNotMatch(chosen.conflicts[0].remote, /旧记录 d/);
+  const alternate = reconcile(local, remote, base, {
+    overlappingLogs: "remote",
+  });
+  assert.deepEqual(alternate.data.logs, [y, unrelated, z, a]);
+  assert.deepEqual(alternate.candidates, [x]);
+});
+
+test("S03 保留同端已有重叠、基线交集与分段空档，不因改备注触发时间冲突", () => {
+  const a = historicalLog("a", 10),
+    b = historicalLog("b", 11),
+    base = { ...seed(), logs: [a, b] };
+  const changed = { ...a, note: "仅改备注" },
+    shortened = historicalLog("b", 12, 4);
+  const local = { ...base, logs: [changed, b] },
+    remote = { ...base, logs: [a, shortened] };
+  assert.deepEqual(reconcile(local, remote, base).conflicts, []);
+  const oneSide = { ...base, logs: [a, b, historicalLog("c", 13)] };
+  assert.deepEqual(reconcile(local, oneSide, base).conflicts, []);
+  const multi = {
+    ...a,
+    sec: 10,
+    spans: [...a.spans, { start: 30000, end: 35000 }],
+  };
+  assert.deepEqual(
+    reconcile(
+      { ...base, logs: [multi, b] },
+      { ...base, logs: [a, historicalLog("b", 15, 15)] },
+      base,
+    ).conflicts,
+    [],
+  );
+  const conflict = reconcile(
+    { ...base, logs: [multi, b] },
+    { ...base, logs: [a, historicalLog("b", 15, 16)] },
+    base,
+  );
+  assert.equal(conflict.conflicts[0].historical, true);
+});
+
+test("S03 已改时与另一端活动计时只保留选中的记录版本，未选计时进入回收站", () => {
+  const original = historicalLog("one", 1),
+    changed = historicalLog("one", 50),
+    base = { ...seed(), logs: [original] };
+  const local = { ...base, logs: [changed] },
+    remote = {
+      ...base,
+      timer: {
+        id: base.items[0].id,
+        start: 50000,
+        begin: 50000,
+        ms: 0,
+        spans: [],
+      },
+    };
+  const plan = reconcile(local, remote, base, { timer: "remote" }, "x", 55000);
+  assert.deepEqual(plan.data.logs, [original]);
+  assert.deepEqual(plan.data.timer, remote.timer);
+  assert.deepEqual(plan.candidates, [changed]);
+  const other = reconcile(local, remote, base, { timer: "local" }, "x", 55000);
+  assert.deepEqual(other.data.logs, [changed]);
+  assert.equal(other.data.timer, null);
+  assert.equal(other.candidates[0].sec, 5);
+});
+
+test("S03 选边不能复活此前删除且无改动的历史记录", () => {
+  const old = historicalLog("deleted", 10),
+    prior = historicalLog("prior", 30);
+  const base = { ...seed(), logs: [old, prior] };
+  const moved = historicalLog("prior", 12, 10),
+    added = historicalLog("added", 20);
+  const local = { ...base, logs: [moved] },
+    remote = { ...base, logs: [old, prior, added] };
+  const plan = reconcile(local, remote, base, { overlappingLogs: "remote" });
+  assert.equal(plan.conflicts.length, 1);
+  assert.deepEqual(plan.data.logs, [prior, added]);
+  assert.deepEqual(plan.candidates, [moved]);
+  assert.doesNotMatch(plan.conflicts[0].remote, /deleted/);
+});

@@ -1617,3 +1617,19 @@ progress {
     height: 56px;
   }
 }
+
+article.recovery {
+  max-width: 700px;
+  overflow-wrap: anywhere;
+}
+.recovery input {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+}
+.recovery .row {
+  flex-wrap: wrap;
+}
+.recovery p[role="alert"] {
+  color: var(--gold);
+}

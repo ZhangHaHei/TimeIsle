@@ -333,6 +333,7 @@ export type Conflict = {
   canCopy?: boolean;
   competing?: boolean;
   sameRecord?: boolean;
+  historical?: boolean;
   key: string;
   local: string;
   remote: string;
@@ -560,6 +561,13 @@ export function reconcile(
     prior = live(base?.timer ?? null);
   const sameSession =
     left && right && left.id === right.id && left.begin === right.begin;
+  // A deleted, otherwise unchanged row must not reappear just because
+  // another record now occupies its former slot on the deleting device.
+  const removed = new Set(base?.logs.map((log) => log.id));
+  for (const log of logs) removed.delete(log.id);
+  for (const conflict of conflicts) {
+    if (conflict.key.startsWith("logs/")) removed.delete(conflict.key.slice(5));
+  }
   const competing = competingSessions(
     local,
     remote,
@@ -567,14 +575,22 @@ export function reconcile(
     sameSession || same(left, prior) ? null : left,
     sameSession || same(right, prior) ? null : right,
     now,
+    removed,
   );
   // Divergent endings of the same session use one ID. Preserve the losing
   // note as a local copy without appending a second duration to the timeline.
   const candidates: Log[] = [];
   const localLogs = new Map(local.logs.map((l) => [l.id, l]));
   const remoteLogs = new Map(remote.logs.map((l) => [l.id, l]));
-  for (const conflict of conflicts) {
+  // The timeline choice already selects the complete rows of these IDs.
+  // Do not also ask for an incompatible row-level decision.
+  for (let i = conflicts.length - 1; i >= 0; i--) {
+    const conflict = conflicts[i];
     if (!conflict.key.startsWith("logs/")) continue;
+    if (competing?.affected.has(conflict.key.slice(5))) {
+      conflicts.splice(i, 1);
+      continue;
+    }
     const id = conflict.key.slice(5),
       a = localLogs.get(id),
       b = remoteLogs.get(id);
@@ -598,6 +614,7 @@ export function reconcile(
     const conflict = {
       key,
       competing: true,
+      historical: competing.historical,
       local: competing.local,
       remote: competing.remote,
     };
@@ -607,9 +624,20 @@ export function reconcile(
     const remoteWins = choices[key] === "remote";
     const dropped = remoteWins ? competing.localLogs : competing.remoteLogs;
     if (competing.hasTimer) timer = remoteWins ? right : left;
-    const hidden = new Set(dropped.map((l) => l.id));
-    logs = logs.filter((l) => !hidden.has(l.id));
-    candidates.push(...dropped);
+    const chosen = remoteWins ? remoteLogs : localLogs;
+    const original = new Map(base?.logs.map((l) => [l.id, l]));
+    logs = logs.filter((l) => !competing.affected.has(l.id));
+    for (const id of competing.affected) {
+      const row = chosen.get(id);
+      if (row) logs.push(row);
+    }
+    logs.sort((a, b) => b.time - a.time);
+    for (const log of dropped) {
+      // The baseline itself is not a discarded edit. Skip it when a
+      // newer version is adopted, but preserve a deletion's prior row.
+      if (!chosen.has(log.id) || !same(log, original.get(log.id)))
+        candidates.push(log);
+    }
   }
   // A project removed on one device can still have new children on another.
   // Honor the project decision while keeping those children as independent items.

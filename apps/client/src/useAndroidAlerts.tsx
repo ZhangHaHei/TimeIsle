@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { Data } from "./model";
 
+import { readReport, reminderTime } from "./reminderReport";
+
 interface AlertsBridge {
   postMessage(value: string): void;
   onmessage: ((event: MessageEvent<string>) => void) | null;
@@ -13,13 +15,22 @@ declare global {
 
 export function useAndroidAlerts(saved: Data) {
   const [status, update] = useState("");
+  const [report, setReport] = useState<ReturnType<typeof readReport>>(null);
   const enabled = status === "on" || status === "exact";
   const native = window.TimeIsleAlerts;
   useEffect(() => {
     if (!native) return;
     const refresh = () =>
       native.postMessage(JSON.stringify({ action: "status" }));
-    native.onmessage = ({ data }) => update(data);
+    native.onmessage = ({ data }) => {
+      if (["on", "off", "exact", "blocked"].includes(data)) {
+        update(data);
+        if (data === "off" || data === "blocked") setReport(null);
+        return;
+      }
+      const latest = readReport(data);
+      if (latest) setReport(latest);
+    };
     refresh();
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
@@ -47,6 +58,18 @@ export function useAndroidAlerts(saved: Data) {
       }),
     );
   }, [native, status, saved]);
+  useEffect(() => {
+    if (!native || !enabled) return;
+    const refresh = () =>
+      native.postMessage(JSON.stringify({ action: "diagnostics" }));
+    refresh();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [native, enabled, saved, status]);
   if (!native || !status) return null;
   return (
     <>
@@ -88,6 +111,62 @@ export function useAndroidAlerts(saved: Data) {
           ? "请在系统中允许时光屿发送通知。"
           : "通知不显示任务名称与正文。省电限制仍可能影响送达。"}
       </small>
+      {enabled && report && (
+        <>
+          {report.channelBlocked && (
+            <p role="alert">
+              系统已关闭「待办提醒」通知类别，请在系统设置中允许。
+            </p>
+          )}
+          <details
+            onToggle={(e) => {
+              if (e.currentTarget.open)
+                native.postMessage(JSON.stringify({ action: "diagnostics" }));
+            }}
+          >
+            <summary>查看提醒时间与通知设置</summary>
+            <p>
+              {report.next
+                ? "下次计划提醒 · " + reminderTime(report.next)
+                : "暂无待提醒事项"}
+            </p>
+            {report.due > 0 && (
+              <>
+                <p>
+                  上次计划 · {reminderTime(report.due)}
+                  <br />
+                  提交系统 · {reminderTime(report.submitted)}（相差{" "}
+                  {Math.round((report.submitted - report.due) / 1000)} 秒）
+                </p>
+                <small>
+                  多条逾期提醒合并时按最早一条计算。提交时间不能证明通知已显示或屏幕已亮起。
+                </small>
+              </>
+            )}
+            <p>精确提醒不保证自动亮屏。可检查系统中的锁屏通知与通知光效。</p>
+            <div className="row">
+              <button
+                className="soft"
+                onClick={() =>
+                  native.postMessage(JSON.stringify({ action: "diagnostics" }))
+                }
+              >
+                刷新提醒状态
+              </button>
+              {report.channelSettings && (
+                <button
+                  className="soft"
+                  onClick={() =>
+                    native.postMessage(JSON.stringify({ action: "channel" }))
+                  }
+                >
+                  待办通知设置
+                </button>
+              )}
+            </div>
+          </details>
+        </>
+      )}
       {status === "exact" && (
         <details>
           <summary>锁屏后提醒仍然延迟？</summary>
