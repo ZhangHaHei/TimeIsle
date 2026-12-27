@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { LIMIT, parseBackup } from "./backup";
+import { originalChanges } from "./files";
+import { BACKUP_LIMIT, parseBackup } from "./backup";
 import { RecoveryAvailable } from "./storage";
 
 type Preview = Awaited<ReturnType<typeof parseBackup>>;
@@ -14,8 +15,8 @@ export function Recovery({ failure }: { failure: unknown }) {
     report("");
     lock(true);
     try {
-      if (file.size > LIMIT)
-        return report("文件超过 32 MiB，请选择更小的备份。");
+      if (file.size > BACKUP_LIMIT)
+        return report("文件超过 208 MiB，请选择更小的备份。");
       const result = await parseBackup(await file.text());
       show(result);
     } catch {
@@ -29,7 +30,10 @@ export function Recovery({ failure }: { failure: unknown }) {
     lock(true);
     report("");
     try {
-      await recovery.restore(JSON.stringify(preview.data));
+      await recovery.restore(
+        JSON.stringify(preview.data),
+        originalChanges(preview.data),
+      );
       window.location.reload();
     } catch {
       show(null);

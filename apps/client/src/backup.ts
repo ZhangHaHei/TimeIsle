@@ -7,8 +7,19 @@ import {
   type SyncPoint,
 } from "./model";
 import { incomingTrash } from "./trash";
+import {
+  base64Of,
+  bindOriginal,
+  bytesOf,
+  carryOriginals,
+  groupOriginals,
+  originalBlob,
+  originalSize,
+  workspaceLimit,
+} from "./files";
 import { decode } from "./validate";
 
+export const BACKUP_LIMIT = 208 * 1024 * 1024;
 export const LIMIT = 32 * 1024 * 1024;
 export function snapshot({
   growth,
@@ -33,6 +44,7 @@ export function snapshot({
 // Users must still be able to remove files from a workspace above the limit.
 export function fitsAttachments(current: Snapshot, next: Snapshot) {
   if (!next.items.some((i) => i.files)) return true;
+  if (originalSize(next.items) > workspaceLimit) return false;
   const bytes = (value: Snapshot) =>
     new Blob([JSON.stringify(snapshot(value))]).size;
   const size = bytes(next);
@@ -160,6 +172,11 @@ export function checked(value: unknown): Snapshot {
         Number.isFinite(+new Date(d.timer.begin)),
       "计时数据无效",
     );
+  check(
+    originalSize(d.items) <= workspaceLimit,
+    "附件原件超过容量或大小不一致",
+  );
+  carryOriginals(value as Snapshot, d);
   return snapshot(d);
 }
 
@@ -170,17 +187,70 @@ async function digest(data: Snapshot) {
     x.toString(16).padStart(2, "0"),
   ).join("");
 }
-export async function backup(d: Data) {
+// Keep the existing JSON envelope for old workspaces. Version 2 stores
+// each unique original once, outside the hashed metadata. The reference
+// inside that metadata authenticates the expected length and byte digest.
+async function backupBlob(d: Data) {
   const data = checked(paused(d));
-  const raw = JSON.stringify({
+  const groups = groupOriginals(data.items);
+  const header = JSON.stringify({
     format: "TimeIsle",
-    version: 1,
+    version: groups.size ? 2 : 1,
     createdAt: new Date().toISOString(),
     data,
     sha256: await digest(data),
   });
-  check(new Blob([raw]).size <= LIMIT, "备份超过 32 MiB，暂不支持导出");
-  return raw;
+  check(new Blob([header]).size <= LIMIT, "备份中的工作区快照超过 32 MiB");
+  if (!groups.size) return new Blob([header]);
+  const parts: BlobPart[] = [header.slice(0, -1), ',"originals":{'];
+  let first = true;
+  for (const [key, refs] of groups) {
+    const blob = await originalBlob(refs);
+    parts.push((first ? "" : ",") + JSON.stringify(key) + ':"');
+    first = false;
+    const block = 768 * 1024;
+    for (let offset = 0; offset < blob.size; offset += block) {
+      const bytes = new Uint8Array(
+        await blob.slice(offset, offset + block).arrayBuffer(),
+      );
+      parts.push(new Blob([base64Of(bytes)]));
+    }
+    parts.push('"');
+  }
+  parts.push("}}");
+  const result = new Blob(parts);
+  check(result.size <= BACKUP_LIMIT, "备份超过 208 MiB");
+  return result;
+}
+export async function backup(d: Data) {
+  return (await backupBlob(d)).text();
+}
+
+async function restoreOriginals(data: Snapshot, originals: unknown) {
+  const groups = groupOriginals(data.items);
+  check(
+    originals &&
+      typeof originals === "object" &&
+      !Array.isArray(originals) &&
+      Object.keys(originals).length === groups.size,
+    "附件原件清单无效",
+  );
+  for (const [key, refs] of groups) {
+    const body = (originals as Record<string, string>)[key];
+    check(
+      typeof body === "string" &&
+        body.length === 4 * Math.ceil(refs[0].size / 3),
+      "附件原件缺失或不完整",
+    );
+    const chunks: Blob[] = [];
+    for (let i = 0; i < body.length; i += 1024 * 1024) {
+      const part = body.slice(i, i + 1024 * 1024);
+      const bin = atob(part);
+      check(btoa(bin) === part, "附件原件编码无效");
+      chunks.push(new Blob([bytesOf(bin)]));
+    }
+    await bindOriginal(refs, new Blob(chunks));
+  }
 }
 
 type LegacyTask = {
@@ -326,21 +396,31 @@ function migrate(d: Legacy) {
   });
 }
 export async function parseBackup(text: string) {
-  check(new Blob([text]).size <= LIMIT, "备份超过 32 MiB");
+  const bytes = new Blob([text]).size;
+  check(bytes <= BACKUP_LIMIT, "备份超过 208 MiB");
   let obj;
   try {
     obj = JSON.parse(text);
   } catch {
     throw Error("无法读取 JSON，请检查文件是否完整");
   }
+  const separate = obj?.format === "TimeIsle" && obj.version === 2;
+  if (!separate) check(bytes <= LIMIT, "备份超过 32 MiB");
   if (obj?.format === "TimeIsle") {
-    check(obj.version === 1, "暂不支持该备份版本");
+    check(separate || obj.version === 1, "暂不支持该备份版本");
+    if (separate)
+      check(
+        new Blob([JSON.stringify(obj.data)]).size <= LIMIT,
+        "工作区快照超过 32 MiB",
+      );
     check(
       obj.sha256 === (await digest(obj.data)),
       "备份校验失败，请选择完整文件",
     );
     const data = checked(obj.data);
     check(!data.timer?.start, "备份中的计时必须已暂停");
+    if (separate) await restoreOriginals(data, obj.originals);
+    else check(!groupOriginals(data.items).size, "备份缺少附件原件");
     return { data, source: "TimeIsle · 已校验" };
   }
   if (Array.isArray(obj?.tasks)) {
@@ -355,6 +435,7 @@ export async function parseBackup(text: string) {
     }
   }
   const data = checked(obj);
+  check(!groupOriginals(data.items).size, "快照缺少附件原件");
   return {
     data: { ...data, timer: data.timer ? { ...data.timer, start: 0 } : null },
     source: "TimeIsle 旧快照 · 无校验码",
@@ -362,7 +443,7 @@ export async function parseBackup(text: string) {
 }
 
 export async function downloadBackup(data: Data) {
-  const blob = new Blob([await backup(data)], { type: "application/json" });
+  const blob = await backupBlob(data);
   const file = new File([blob], "TimeIsle-" + date() + ".json", {
     type: "application/json",
   });

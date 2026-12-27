@@ -1,8 +1,8 @@
 """Opt-in private workspace transport. No public registration or default accounts."""
 import base64
+import hashlib
 import json
 import os
-import re
 import sqlite3
 import time
 import unicodedata
@@ -19,9 +19,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from starlette.concurrency import run_in_threadpool
 
 import image_parts
+import originals
 from pairing import Registry
 
 LIMIT = image_parts.LIMIT
+ARCHIVE_BUDGET = 480 * 1024 * 1024
 bearer = HTTPBearer(auto_error=False)
 
 
@@ -34,41 +36,18 @@ class Step(Strict):
     done: bool
 
 
-UNSAFE = re.compile(r'[\x00-\x1f\x7f-\x9f<>:"/\\|?*\u061c\u200e\u200f\u202a-\u202e'
-                    r'\u2066-\u2069\ud800-\udfff\ufeff]')
-DEVICE = re.compile(r"con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³]", re.I | re.ASCII)
-SIGNATURES = {
-    "pdf": b"%PDF-", "png": b"\x89PNG\r\n\x1a\n",
-    "jpeg": b"\xff\xd8\xff", "jpg": b"\xff\xd8\xff",
-    "docx": b"PK\x03\x04", "xlsx": b"PK\x03\x04", "pptx": b"PK\x03\x04",
-}
-
-
 class Attachment(Strict):
     name: str = Field(min_length=1, max_length=120)
     body: str = Field(min_length=4, max_length=image_parts.ENCODED_LIMIT)
 
     @model_validator(mode="after")
     def validate_file(self):
-        stem, _, ext = self.name.rpartition(".")
-        if (UNSAFE.search(self.name) or self.name.strip() != self.name
-                or not stem.replace(".", "").strip()
-                or DEVICE.fullmatch(stem.partition(".")[0].rstrip())):
-            raise ValueError("invalid attachment name")
+        ext = originals.extension(self.name)
         raw = base64.b64decode(self.body, validate=True)
         if (not 0 < len(raw) <= image_parts.FILE_LIMIT
                 or base64.b64encode(raw).decode("ascii") != self.body):
             raise ValueError("invalid attachment encoding or size")
-        ext = ext.lower()
-        # Check signatures only. Never unpack or render uploaded documents.
-        if ext in ("txt", "md"):
-            valid = "\0" not in raw.decode("utf-8")
-        elif ext == "webp":
-            valid = raw.startswith(b"RIFF") and raw[8:12] == b"WEBP"
-        else:
-            valid = ext in SIGNATURES and raw.startswith(SIGNATURES[ext])
-        if not valid:
-            raise ValueError("invalid attachment type")
+        originals.validate_bytes(ext, raw)
         return self
 
 
@@ -89,7 +68,7 @@ class Item(Strict):
     project: str
     created: str
     image: str | None = None
-    files: list[Attachment] = Field(default_factory=list, min_length=1, max_length=8)
+    files: list[Attachment | originals.Reference] = Field(default_factory=list, min_length=1, max_length=8)
     focused: bool = False
     watched: bool = False
     stage: Literal["构思", "准备", "进行", "完成", "放弃", "归档"] = "进行"
@@ -121,7 +100,9 @@ class Item(Strict):
 
     @model_validator(mode="after")
     def scheduling(self):
-        if len({f.body for f in self.files}) != len(self.files):
+        if len({f.sha256 if isinstance(f, originals.Reference) else
+                hashlib.sha256(base64.b64decode(f.body)).hexdigest()
+                for f in self.files}) != len(self.files):
             raise ValueError("duplicate attachment")
         tags = [unicodedata.normalize("NFKC", tag).lower() for tag in self.tags]
         if (any(not tag or len(tag) > 24 for tag in self.tags)
@@ -312,6 +293,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         )
 
         image_parts.init(db)
+        originals.init(db)
         with db:
             image_parts.purge(db)
 
@@ -343,7 +325,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         allow_origins=origins,
         allow_methods=["GET", "PUT", "POST"],
         allow_headers=["Authorization", "Content-Type"],
-        expose_headers=["X-TimeIsle-Schema", "X-TimeIsle-Tags", "X-TimeIsle-Files"],
+        expose_headers=["X-TimeIsle-Schema", "X-TimeIsle-Tags", "X-TimeIsle-Files", "X-TimeIsle-Originals"],
     )
 
     def owner(response: Response, auth: HTTPAuthorizationCredentials | None = Depends(bearer)):
@@ -351,6 +333,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         response.headers["X-TimeIsle-Schema"] = "2"
         response.headers["X-TimeIsle-Tags"] = "1"
         response.headers["X-TimeIsle-Files"] = "1"
+        response.headers["X-TimeIsle-Originals"] = "1"
         if auth and auth.credentials.isascii():
             name = registry.lookup(auth.credentials, touch=True)
             if name:
@@ -368,10 +351,16 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
                 image_parts.check_client(current, accept)
                 try:
                     value = json.loads(body)
-                    if isinstance(value, dict) and "parts" in value:
+                    if not isinstance(value, dict):
+                        raise ValueError("invalid commit")
+                    used = set()
+                    uploads = value.pop("originals", {})
+                    if uploads:
+                        image_parts.purge(db)
+                    if "parts" in value:
                         if value.get("space") != name or value.get("revision") != revision:
                             raise HTTPException(409, "revision_changed")
-                        value = image_parts.unpack(db, name, current, value)
+                        value = image_parts.unpack(db, name, current, value, used)
                     commit = Commit.model_validate(value)
                 except (ValueError, RecursionError, OverflowError):
                     raise HTTPException(422, "invalid_workspace") from None
@@ -393,6 +382,12 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
                 image_parts.check_client(updated, accept)
                 if updated != current:
                     revision += 1
+                    try:
+                        originals.commit(db, name, revision, updated, current, uploads, used)
+                    except (ValueError, OverflowError):
+                        raise HTTPException(422, "invalid_original") from None
+                    db.executemany("DELETE FROM incoming_parts WHERE owner=? AND digest=?",
+                                   [(name, key) for key in used])
                     current = updated
                     db.execute("INSERT INTO versions VALUES(?,?,?)", (name, revision, payload))
                     db.execute(
@@ -406,6 +401,11 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
                     db.execute(
                         "DELETE FROM versions WHERE owner=? AND revision<=?", (name, revision - 10)
                     )
+                    # Leave headroom below the 512 MiB encrypted archive ceiling.
+                    total, = db.execute("""SELECT coalesce(sum(length(body)),0) +
+                        (SELECT sum(length(cast(payload AS blob))) FROM versions) FROM originals""").fetchone()
+                    if total > ARCHIVE_BUDGET:
+                        raise HTTPException(413, "archive_capacity")
         return image_parts.response(
             {"space": name, "revision": revision, "data": current}, accept
         )

@@ -1,5 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {
+  addFiles,
+  originalChanges,
+  originalBlob,
+  originalLimit,
+  separateFiles,
+  originalSize,
+  validFiles,
+} from "../apps/client/src/files.ts";
+import {
+  receiveOriginals,
+  sendOriginals,
+} from "../apps/client/src/originalTransfer.ts";
+import { openWorkspace } from "../apps/client/src/storage.ts";
 import { make } from "../apps/client/src/model.ts";
 import {
   backup,
@@ -269,4 +283,163 @@ test("D03 合成旧库导入、添加附件再备份，保留一千篇笔记、�
   );
   assert.equal(requests, 125);
   assert.deepEqual(checked(pulled), enriched);
+});
+
+test("S04c 旧附件仅显式迁移，去重不丢文件名，保留旧备份与来源", async () => {
+  const next = {
+    ...data,
+    items: [
+      item,
+      { ...item, id: "alias", files: [{ ...memo, name: "另存.txt" }] },
+    ],
+  };
+  assert.equal(JSON.parse(await backup(next)).version, 1);
+  const items = await separateFiles(
+    (await parseBackup(await backup(next))).data.items,
+  );
+  assert.equal(items[1].files[0].name, "另存.txt");
+  assert.equal(items[1].files[0].sha256, items[0].files[1].sha256);
+  assert.equal(
+    await (await originalBlob(items[1].files)).text(),
+    "内容不参与索引",
+  );
+  assert.equal(originalChanges({ ...data, items }).writes.size, 2);
+  assert.ok(item.files[0].body);
+  assert.equal(
+    incompatible(
+      { ...data, items },
+      { ...point, schema: 2, filesSupported: true },
+    ),
+    true,
+  );
+  assert.equal(
+    incompatible(
+      { ...data, items },
+      { ...point, schema: 2, filesSupported: true, originalsSupported: true },
+    ),
+    false,
+  );
+});
+test("S04c 备份按原件去重，拒绝缺件、多件、同长度损坏及无原件快照", async () => {
+  const { files } = await addFiles([], [new File(["original"], "原件.md")]);
+  const first = { ...item, files };
+  const source = { ...data, items: [first, { ...first, id: "b" }] };
+  const raw = await backup(source);
+  const obj = JSON.parse(raw);
+  const key = files[0].sha256;
+  assert.equal(obj.version, 2);
+  assert.deepEqual(Object.keys(obj.originals), [key]);
+  const restored = (await parseBackup(raw)).data;
+  assert.equal(
+    await (await originalBlob(restored.items[1].files)).text(),
+    "original",
+  );
+  for (const originals of [
+    {},
+    null,
+    { ...obj.originals, x: "x" },
+    { [key]: btoa("tampered") },
+  ]) {
+    await assert.rejects(
+      parseBackup(JSON.stringify({ ...obj, originals })),
+      /原件/,
+    );
+  }
+  await assert.rejects(
+    parseBackup(JSON.stringify({ ...obj, version: 1 })),
+    /原件/,
+  );
+  await assert.rejects(parseBackup(JSON.stringify(obj.data)), /原件/);
+  await assert.rejects(backup(obj.data), /缺少附件原件/);
+});
+test("S04c 引用上限按内容计算，单件 64 MiB，总量 128 MiB，拒绝冲突大小", () => {
+  const file = { sha256: "a".repeat(64), size: originalLimit, name: "x.pdf" };
+  assert.equal(validFiles([file]), true);
+  assert.equal(validFiles([{ ...file, size: file.size + 1 }]), false);
+  assert.equal(validFiles([{ ...file, body: "eA==" }]), false);
+  assert.equal(validFiles([{ ...file, sha256: "Z".repeat(64) }]), false);
+  const second = { ...file, sha256: "b".repeat(64) };
+  const source = {
+    ...data,
+    items: [
+      { ...item, files: [file, second] },
+      { ...item, id: "b", files: [file] },
+    ],
+  };
+  assert.equal(originalSize(source.items), 2 * originalLimit);
+  assert.ok(fitsAttachments(base, source));
+  for (const f of [
+    { ...file, size: 1 },
+    { ...file, sha256: "c".repeat(64), size: 1 },
+  ]) {
+    const invalid = {
+      ...source,
+      items: [source.items[0], { ...source.items[1], files: [f] }],
+    };
+    assert.equal(fitsAttachments(base, invalid), false);
+    assert.throws(() => checked(invalid), /原件/);
+  }
+});
+test("S04c 写失败保留原件重试，成功才释放，回收站、回退点和同步基线均可保留", async () => {
+  const { files } = await addFiles([], [new File(["hello"], "a.txt")]);
+  const ref = { ...item, files };
+  const value = { ...data, items: [ref] };
+  const key = files[0].sha256;
+  let attempt = 0;
+  const workspace = await openWorkspace(
+    {
+      name: "mock",
+      load: async () => [1, JSON.stringify(base)],
+      save: async (n, raw, changes) => {
+        assert.equal(n, 1);
+        assert.equal(await changes.writes.get(key).text(), "hello");
+        if (!attempt++) throw Error("quota");
+        return 2;
+      },
+    },
+    () => null,
+  );
+  await assert.rejects(workspace.save(value), /quota/);
+  assert.ok(workspace.pending());
+  await workspace.save(value);
+  assert.equal(originalChanges(value).writes.size, 0);
+  for (const d of [
+    recycle(value, [ref], []),
+    { ...base, local: { recovery: value } },
+    { ...base, local: { sync: { base: value } } },
+  ]) {
+    assert.deepEqual(originalChanges(d).keep, [key]);
+  }
+  assert.deepEqual(originalChanges(base).keep, []);
+});
+
+test("S04c 多个原件断点续传，失败前取回的完整原件不重传，标题改动不传字节", async () => {
+  const { files } = await addFiles(
+    [],
+    [new File(["first"], "1.txt"), new File(["second"], "2.txt")],
+  );
+  const source = { ...data, items: [{ ...item, files }] };
+  let attempts = 0;
+  const reads = [];
+  const post = async ({ action, file, offset }) => {
+    assert.equal(action, "readFile");
+    reads.push(file);
+    const text = file === files[0].sha256 ? "first" : "second";
+    if (++attempts === 2) throw Error("offline");
+    return { offset, sha256: file, size: text.length, body: btoa(text) };
+  };
+  await assert.rejects(
+    receiveOriginals(structuredClone(source), base, post),
+    /offline/,
+  );
+  const result = structuredClone(source);
+  await receiveOriginals(result, base, post);
+  assert.deepEqual(reads, [files[0].sha256, files[1].sha256, files[1].sha256]);
+  assert.equal(originalChanges(result).writes.size, 2);
+  result.items[0].title = "只改标题";
+  const manifest = await sendOriginals(result, async ({ action }) => {
+    assert.equal(action, "checkFiles");
+    return { missing: [] };
+  });
+  assert.deepEqual(manifest, {});
 });

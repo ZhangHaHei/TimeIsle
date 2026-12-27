@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   addFiles,
+  originalBlob,
   fileInventory,
   fileSize,
   validFiles,
@@ -28,7 +29,12 @@ test("支持的原件保留原始字节及名称，文件类型不依赖浏览�
       type: "application/octet-stream",
     });
     const { files } = await addFiles([], [file]);
-    assert.deepEqual(files, [row(name, content)]);
+    assert.equal(files[0].name, name);
+    assert.equal(files[0].body, undefined);
+    assert.deepEqual(
+      Buffer.from(await (await originalBlob(files)).arrayBuffer()),
+      Buffer.from(content),
+    );
     assert.equal(fileSize(files[0]), file.size);
     assert.ok(validFiles(files), name);
   }
@@ -124,14 +130,21 @@ test("拒绝损坏的编码、无效文件头、非纯文本及额外字段", as
   }
 });
 
-test("单个文件原始大小不超过 4 MiB，拒绝读取不完整的文件", async () => {
+test("旧附件上限 4 MiB，新附件上限 64 MiB，拒绝读取不完整的文件", async () => {
   const name = "上限.txt";
   const bytes = Buffer.alloc(limit, 97);
   const { files } = await addFiles([], [new File([bytes], name)]);
   assert.ok(validFiles(files));
   assert.equal(fileSize(files[0]), limit);
   assert.equal(validFiles([row(name, Buffer.alloc(limit + 1, 97))]), false);
-  await assert.rejects(addFiles([], [new File([bytes, "x"], name)]), /4 MiB/);
+  assert.equal(
+    (await addFiles([], [new File([bytes, "x"], name)])).files[0].size,
+    limit + 1,
+  );
+  await assert.rejects(
+    addFiles([], [{ size: 64 * 1024 * 1024 + 1, name }]),
+    /64 MiB/,
+  );
   await assert.rejects(
     addFiles(
       [],
@@ -165,7 +178,9 @@ test("按内容跳过重复，允许同名不同内容，混入无效文件或�
   ];
   const { files, skipped } = await addFiles(original, batch);
   assert.equal(skipped, 2);
-  assert.deepEqual(files, [...original, row("原件.txt", "2")]);
+  assert.equal(files.length, 2);
+  assert.equal(files[0], original[0]);
+  assert.equal(await (await originalBlob([files[1]])).text(), "2");
   assert.ok(validFiles(files));
   await assert.rejects(
     addFiles(original, [...batch, new File(["文本"], "伪装.pdf")]),

@@ -12,6 +12,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--images", action="store_true")
     parser.add_argument("--files", action="store_true")
+    parser.add_argument("--originals", action="store_true")
     parser.add_argument("--manager", action="store_true")
     parser.add_argument("--trash", action="store_true")
     parser.add_argument("--search", action="store_true")
@@ -29,6 +30,8 @@ if __name__ == "__main__":
         script = "tests/backgroundTimers.mjs"
     if options.files:
         script = "tests/files.mjs"
+    if options.originals:
+        script = "tests/originals.mjs"
     if options.collection:
         script = "tests/collection.mjs"
     if options.search:
@@ -47,5 +50,5 @@ if __name__ == "__main__":
                 if script != "tests/timerConflict.mjs":
                     parser.error("--windows-timers requires the dedicated timer scenario")
                 command.append("--windows")
-            timeout = 240 if options.background_timers else 100
+            timeout = 240 if options.background_timers or options.originals else 100
             subprocess.run(command, env=env, check=True, timeout=timeout)

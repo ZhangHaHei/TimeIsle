@@ -239,3 +239,54 @@ fn failed_recovery_write_preserves_both_original_and_last_commit() {
     );
     assert_eq!(fs::read(&original).unwrap(), source);
 }
+
+#[test]
+fn originals_are_atomic_deduplicated_and_collected_after_last_reference() {
+    let dir = TempWorkspace::new();
+    let db = dir.db();
+    let key = original_digest(b"offline");
+    let keep = vec![key.clone(), key.clone()];
+    let files = Originals::from([(key.clone(), STANDARD.encode(b"offline"))]);
+    assert_eq!(
+        with_originals(&db, 0, SNAPSHOT, files.clone(), keep.clone()).unwrap(),
+        1
+    );
+    assert_eq!(
+        with_originals(&db, 1, SNAPSHOT, Originals::new(), keep.clone()).unwrap(),
+        2
+    );
+    assert_eq!(
+        with_originals(&db, 2, "{}", Originals::new(), vec!["lost".into()]).unwrap_err(),
+        "missing_original"
+    );
+    assert_eq!(
+        with_originals(&db, 1, "{}", Originals::new(), vec![]).unwrap_err(),
+        STALE
+    );
+    let invalid = Originals::from([(key.clone(), STANDARD.encode(b"wrong"))]);
+    assert_eq!(
+        with_originals(&db, 2, "{}", invalid, keep.clone()).unwrap_err(),
+        "invalid_original"
+    );
+    assert_eq!(read(&db).unwrap().unwrap().0, 2);
+    assert_eq!(
+        db.query_row("SELECT body FROM originals", [], |r| r.get::<_, Vec<u8>>(0))
+            .unwrap(),
+        b"offline"
+    );
+    with_originals(&db, 2, "{}", Originals::new(), vec![]).unwrap();
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM originals", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    drop(db);
+    recover_files(&dir.0, Some(3), SNAPSHOT, files, keep).unwrap();
+    assert_eq!(
+        active(&dir.0, true)
+            .unwrap()
+            .query_row("SELECT body FROM originals", [], |r| r.get::<_, Vec<u8>>(0))
+            .unwrap(),
+        b"offline"
+    );
+}

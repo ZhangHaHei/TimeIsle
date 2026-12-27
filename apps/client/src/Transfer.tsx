@@ -11,7 +11,7 @@ import {
   fitsAttachments,
   checked,
   checkpoint,
-  LIMIT,
+  BACKUP_LIMIT,
   parseBackup,
   snapshot,
 } from "./backup";
@@ -211,7 +211,7 @@ export function Transfer({
   }, [preview, replace, picks, link, remote]);
   async function load(file: File) {
     stage(null);
-    if (file.size > LIMIT) throw Error("请选择 32 MiB 以内的文件");
+    if (file.size > BACKUP_LIMIT) throw Error("请选择 208 MiB 以内的文件");
     const incoming = await parseBackup(await file.text());
     stage(
       { current: data, source: incoming.source, incoming: incoming.data },
@@ -302,7 +302,7 @@ export function Transfer({
       throw Error("请先处理所有冲突");
     const value = checked(plan.data);
     if (!replace && !fitsAttachments(data, value))
-      throw Error("合并后工作区将超过 32 MiB，请先整理附件");
+      throw Error("合并后将超过原件或快照限制，请先整理附件");
     let next = checkpoint(data, value);
     if (remote) {
       const { endpoint, head } = remote;
@@ -314,6 +314,7 @@ export function Transfer({
           revision: head.revision,
           incremental: head.incremental,
           filesSupported: head.filesSupported,
+          originalsSupported: head.originalsSupported,
           data: { ...value, dark: head.data?.dark ?? value.dark },
         },
         undefined,
@@ -617,7 +618,7 @@ export function Transfer({
           {remote && (
             <small>
               {remote.head.incremental
-                ? "图片和附件按需分片传输，断网后重新同步可复用已上传的分片。"
+                ? "图片和附件分片传输，断网重试可复用已上传分片。预览时会取回本机缺少的原件。"
                 : "此服务使用完整快照传输，图片和附件随工作区一同同步。"}
             </small>
           )}

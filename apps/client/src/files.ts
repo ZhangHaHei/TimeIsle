@@ -1,6 +1,11 @@
-import type { Item } from "./model";
+import type { Item, Data, Snapshot } from "./model";
 
-export type ItemFile = { name: string; body: string };
+export type InlineFile = { name: string; body: string };
+export type Original = { name: string; size: number; sha256: string };
+export type ItemFile = InlineFile | Original;
+export const originalLimit = 64 * 1024 * 1024;
+export const workspaceLimit = 128 * 1024 * 1024;
+const hashPattern = /^[a-f0-9]{64}$/;
 
 export const fileCount = 8;
 const maxBytes = 4 * 1024 * 1024;
@@ -37,7 +42,7 @@ function extension(name: string) {
   return /^[a-z]+$/i.test(suffix) ? suffix.toLowerCase() : "";
 }
 
-function bytesOf(binary: string) {
+export function bytesOf(binary: string) {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
@@ -65,15 +70,33 @@ export function validFiles(value: unknown): value is ItemFile[] {
   if (!Array.isArray(value) || !value.length || value.length > fileCount)
     return false;
   const seen = new Set<string>();
+  const inline = new Set<string>();
   for (const file of value) {
     if (
       !file ||
       typeof file !== "object" ||
       Array.isArray(file) ||
-      Object.keys(file).length !== 2 ||
       !Object.hasOwn(file, "name") ||
-      !Object.hasOwn(file, "body")
+      typeof file.name !== "string"
     )
+      return false;
+    if (Object.hasOwn(file, "sha256")) {
+      if (
+        Object.keys(file).length !== 3 ||
+        !Object.hasOwn(file, "size") ||
+        !Number.isSafeInteger(file.size) ||
+        file.size < 1 ||
+        file.size > originalLimit ||
+        !signatures.has(extension(file.name)) ||
+        typeof file.sha256 !== "string" ||
+        !hashPattern.test(file.sha256) ||
+        seen.has(file.sha256)
+      )
+        return false;
+      seen.add(file.sha256);
+      continue;
+    }
+    if (Object.keys(file).length !== 2 || !Object.hasOwn(file, "body"))
       return false;
     const { name, body } = file;
     if (
@@ -81,7 +104,7 @@ export function validFiles(value: unknown): value is ItemFile[] {
       typeof body !== "string" ||
       !body.length ||
       body.length > maxEncodedBytes ||
-      seen.has(body)
+      inline.has(body)
     )
       return false;
     try {
@@ -95,53 +118,192 @@ export function validFiles(value: unknown): value is ItemFile[] {
     } catch {
       return false;
     }
-    seen.add(body);
+    inline.add(body);
   }
   return true;
 }
 
-async function readFile(file: File): Promise<ItemFile> {
+export function base64Of(bytes: Uint8Array) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+export async function hashBytes(buffer: ArrayBuffer) {
+  const hash = await crypto.subtle.digest("SHA-256", buffer);
+  return Array.from(new Uint8Array(hash), (x) =>
+    x.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+// A draft or sync preview keeps its own bytes. Cancelling it never writes to disk.
+const pending = new WeakMap<Original, Blob>();
+let load: ((key: string) => Promise<Blob | undefined>) | undefined;
+export function useOriginalStore(reader: typeof load) {
+  load = reader;
+}
+export function groupOriginals(items: Item[]) {
+  const groups = new Map<string, Original[]>();
+  for (const i of items)
+    for (const f of i.files ?? [])
+      if ("sha256" in f) {
+        const group = groups.get(f.sha256);
+        if (group) group.push(f);
+        else groups.set(f.sha256, [f]);
+      }
+  return groups;
+}
+export function originalSize(items: Item[]) {
+  const groups = groupOriginals(items);
+  let total = 0;
+  for (const group of groups.values()) {
+    if (group.some((f) => f.size !== group[0].size)) return Infinity;
+    total += group[0].size;
+  }
+  return groups.size > 8192 ? Infinity : total;
+}
+
+async function checkType(file: Original, blob: Blob) {
+  const ext = extension(file.name);
+  if (!signatures.has(ext) || blob.size !== file.size)
+    throw Error("附件信息不符 · " + file.name);
+  if (ext === "txt" || ext === "md") {
+    const reader = blob.stream().getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (decoder.decode(value, { stream: true }).includes("\0"))
+          throw Error();
+      }
+      decoder.decode();
+    } catch {
+      throw Error(file.name + " 需要使用 UTF-8 纯文本。");
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    const header = String.fromCharCode(
+      ...new Uint8Array(await blob.slice(0, 12).arrayBuffer()),
+    );
+    if (!matchesFormat(ext, header))
+      throw Error(file.name + " 的内容与扩展名不符。");
+  }
+}
+
+export async function verifyOriginal(refs: Original[], blob: Blob) {
+  if (
+    blob.size !== refs[0].size ||
+    (await hashBytes(await blob.arrayBuffer())) !== refs[0].sha256
+  )
+    throw Error("附件原件校验失败 · " + refs[0].name);
+  const types = new Set<string>();
+  for (const f of refs) {
+    if (f.size !== blob.size || f.sha256 !== refs[0].sha256)
+      throw Error("附件信息不一致");
+    const ext = extension(f.name);
+    if (!types.has(ext)) await checkType(f, blob);
+    types.add(ext);
+  }
+}
+export async function bindOriginal(refs: Original[], blob: Blob) {
+  await verifyOriginal(refs, blob);
+  for (const f of refs) pending.set(f, blob);
+}
+export async function localOriginal(refs: Original[]) {
+  for (const f of refs) if (pending.has(f)) return pending.get(f)!;
+  return load?.(refs[0].sha256);
+}
+export async function originalBlob(refs: Original[]) {
+  const blob = await localOriginal(refs);
+  if (!blob) throw Error("缺少附件原件，请从备份恢复 · " + refs[0].name);
+  await verifyOriginal(refs, blob);
+  return blob;
+}
+
+// JSON validation returns fresh objects, so preserve verified draft bytes explicitly.
+export function carryOriginals(source: Snapshot, target: Snapshot) {
+  const groups = groupOriginals(source.items);
+  for (const [key, refs] of groupOriginals(target.items)) {
+    const old = groups.get(key)?.find((f) => pending.has(f));
+    if (old) for (const f of refs) pending.set(f, pending.get(old)!);
+  }
+}
+export function originalChanges(data: Data) {
+  const groups = groupOriginals([
+    ...data.items,
+    ...(data.local?.recovery?.items ?? []),
+    ...(data.local?.sync?.base?.items ?? []),
+    ...(data.trash ?? []).flatMap((e) => ("item" in e ? [e.item] : [])),
+  ]);
+  const writes = new Map<string, Blob>();
+  for (const [key, refs] of groups) {
+    const draft = refs.find((f) => pending.has(f));
+    if (draft) writes.set(key, pending.get(draft)!);
+  }
+  return {
+    keep: [...groups.keys()],
+    writes,
+    release() {
+      for (const refs of groups.values())
+        for (const f of refs) pending.delete(f);
+    },
+  };
+}
+export type OriginalChanges = ReturnType<typeof originalChanges>;
+
+async function readFile(file: File): Promise<Original> {
   const { name } = file;
   const ext = extension(name);
   if (!ext) throw Error("文件名无效，请用简短的常规文件名并保留扩展名。");
   if (!signatures.has(ext)) throw Error(name + " 的格式暂不支持。");
   if (!file.size) throw Error(name + " 是空文件。");
-  if (file.size > maxBytes) throw Error(name + " 超过 4 MiB。");
-  let bytes;
+  if (file.size > originalLimit) throw Error(name + " 超过 64 MiB。");
+  let buffer;
   try {
-    bytes = new Uint8Array(await file.arrayBuffer());
+    buffer = await file.arrayBuffer();
   } catch {
     throw Error(name + " 无法读取，请检查文件权限。");
   }
-  if (bytes.length !== file.size) throw Error(name + " 读取不完整。");
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000)
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  if (!matchesFormat(ext, binary))
-    throw Error(
-      name +
-        (ext === "md" || ext === "txt"
-          ? " 需要使用 UTF-8 纯文本。"
-          : " 的内容与扩展名不符。"),
-    );
-  return { name, body: btoa(binary) };
+  if (buffer.byteLength !== file.size) throw Error(name + " 读取不完整。");
+  const result = { name, size: file.size, sha256: await hashBytes(buffer) };
+  const blob = new Blob([buffer]);
+  await checkType(result, blob);
+  pending.set(result, blob);
+  return result;
 }
 
-// Read each batch sequentially. Only publish a draft after the whole batch passes.
 export async function addFiles(existing: ItemFile[], selected: File[]) {
   if (selected.length > fileCount) throw Error("每次最多选择 8 个文件。");
   const files = [...existing];
+  const seen = new Set<string>();
+  for (const row of files)
+    seen.add(
+      "sha256" in row
+        ? row.sha256
+        : await hashBytes(bytesOf(atob(row.body)).buffer),
+    );
   let skipped = 0;
+  let size = files.reduce((sum, f) => sum + ("size" in f ? f.size : 0), 0);
   for (const input of selected) {
     const file = await readFile(input);
-    if (files.some((f) => f.body === file.body)) skipped++;
-    else if (files.length >= fileCount) throw Error("每条最多添加 8 个附件。");
-    else files.push(file);
+    if (seen.has(file.sha256)) {
+      skipped++;
+      continue;
+    }
+    if (files.length >= fileCount) throw Error("每条最多添加 8 个附件。");
+    if ((size += file.size) > workspaceLimit)
+      throw Error("原件合计超过 128 MiB。");
+    seen.add(file.sha256);
+    files.push(file);
   }
   return { files, skipped };
 }
 
-export function fileSize({ body }: ItemFile) {
+export function fileSize(file: ItemFile) {
+  if ("size" in file) return file.size;
+  const { body } = file;
   return (
     body.length * 0.75 - (body.endsWith("==") ? 2 : body.endsWith("=") ? 1 : 0)
   );
@@ -152,7 +314,12 @@ export function fileInventory(items: Item[]) {
     (owner.files ?? []).map((file) => ({ owner, file, size: fileSize(file) })),
   );
   rows.sort((a, b) => b.size - a.size);
-  const unique = new Map(rows.map(({ file, size }) => [file.body, size]));
+  const unique = new Map(
+    rows.map(({ file, size }) => [
+      "body" in file ? file.body : "sha256:" + file.sha256,
+      size,
+    ]),
+  );
   return {
     rows,
     count: unique.size,
@@ -168,10 +335,10 @@ export function bytes(size: number) {
       : (size / 1048576).toFixed(2) + " MiB";
 }
 
-export function downloadFile(file: ItemFile) {
-  const blob = new Blob([bytesOf(atob(file.body))], {
-    type: "application/octet-stream",
-  });
+export async function downloadFile(file: ItemFile) {
+  const original =
+    "body" in file ? bytesOf(atob(file.body)) : await originalBlob([file]);
+  const blob = new Blob([original], { type: "application/octet-stream" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = file.name;
@@ -180,4 +347,40 @@ export function downloadFile(file: ItemFile) {
   } finally {
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   }
+}
+
+// Only migrate active entries after an explicit preview. The checkpoint
+// retains the old snapshot, including the inline bytes, for local rollback.
+export async function separateFiles(items: Item[]) {
+  const converted: Item[] = [];
+  const seen = new Map<string, Original>();
+  for (const item of items) {
+    if (!item.files?.some((f) => "body" in f)) {
+      converted.push(item);
+      continue;
+    }
+    const files: Original[] = [];
+    for (const f of item.files) {
+      if ("sha256" in f) {
+        files.push(f);
+        continue;
+      }
+      const cached = seen.get(f.body);
+      if (cached) {
+        const ref = { ...cached, name: f.name };
+        pending.set(ref, pending.get(cached)!);
+        files.push(ref);
+      } else {
+        const ref = await readFile(new File([bytesOf(atob(f.body))], f.name));
+        seen.set(f.body, ref);
+        files.push(ref);
+      }
+    }
+    if (!validFiles(files))
+      throw Error("同一条目中含有重复或无效的附件，请先整理 · " + item.title);
+    converted.push({ ...item, files });
+  }
+  if (originalSize(converted) > workspaceLimit)
+    throw Error("迁移后原件将超出容量，请先整理附件。");
+  return converted;
 }

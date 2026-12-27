@@ -62,6 +62,18 @@ try {
   await click("新增笔记");
   await dialog.getByLabel("标题或想法").fill(title);
   await dialog.getByLabel("Markdown 正文").fill(note);
+  const file = Buffer.concat([
+    Buffer.from("%PDF-1.7\n"),
+    randomBytes(192 * 1024),
+  ]);
+  await dialog
+    .getByLabel("选择附件")
+    .setInputFiles({
+      name: "测试原件.pdf",
+      mimeType: "application/pdf",
+      buffer: file,
+    });
+  await dialog.getByText("测试原件.pdf", { exact: true }).waitFor();
   await click("保存", dialog);
 
   await page.getByText(/本机存储空间不足/).waitFor();
@@ -82,6 +94,8 @@ try {
     assert.ok(drafts[0].note === note, "Draft body changed");
   }
   assertDraft(backup.data);
+  assert.equal(Object.keys(backup.originals).length, 1);
+  assert.ok(Object.values(backup.originals)[0] === file.toString("base64"));
   assert.ok(!("local" in backup.data));
 
   await quota(undefined);
@@ -93,6 +107,11 @@ try {
   const [revision, payload] = await row();
   assert.equal(revision, prior[0] + 1);
   assertDraft(JSON.parse(payload));
+  await click("设置", page.locator("aside"));
+  await page.locator(".attachments summary").click();
+  const original = page.waitForEvent("download");
+  await click("下载附件 测试原件.pdf", page.locator(".file-inventory"));
+  assert.ok((await readFile(await (await original).path())).equals(file));
   console.log(
     "Chromium IndexedDB 128 KiB origin quota, rollback, export and single retry passed",
   );

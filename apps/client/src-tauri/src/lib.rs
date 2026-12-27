@@ -1,7 +1,10 @@
 #[cfg(desktop)]
 mod desktop;
 mod shares;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::{fs, path::Path, time::Duration};
 use tauri::Manager;
 
@@ -88,6 +91,89 @@ fn write(db: &Connection, expected: i64, payload: &str) -> Result<i64, String> {
     Ok(expected + 1)
 }
 
+fn original_digest(data: &[u8]) -> String {
+    Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+type Originals = HashMap<String, String>;
+
+fn with_originals(
+    db: &Connection,
+    expected: i64,
+    payload: &str,
+    originals: Originals,
+    keep: Vec<String>,
+) -> Result<i64, String> {
+    let tx = db.unchecked_transaction().map_err(database_error)?;
+    let revision = write(&tx, expected, payload)?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS originals(digest TEXT PRIMARY KEY, body BLOB NOT NULL)",
+    )
+    .map_err(database_error)?;
+    let mut keep: HashSet<_> = keep.into_iter().collect();
+    for (key, encoded) in originals {
+        if !keep.contains(&key) {
+            return Err("invalid_original".into());
+        }
+        let bytes = STANDARD.decode(encoded).map_err(|_| "invalid_original")?;
+        if bytes.is_empty() || bytes.len() > 64 * 1024 * 1024 || original_digest(&bytes) != key {
+            return Err("invalid_original".into());
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO originals VALUES(?1,?2)",
+            params![key, bytes],
+        )
+        .map_err(database_error)?;
+    }
+    let keys = tx
+        .prepare("SELECT digest FROM originals")
+        .map_err(database_error)?
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(database_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(database_error)?;
+    for key in keys {
+        if !keep.remove(&key) {
+            tx.execute("DELETE FROM originals WHERE digest=?1", [key])
+                .map_err(database_error)?;
+        }
+    }
+    if !keep.is_empty() {
+        return Err("missing_original".into());
+    }
+    tx.commit().map_err(database_error)?;
+    Ok(revision)
+}
+
+#[tauri::command]
+fn load_original(
+    app: tauri::AppHandle,
+    recovered: bool,
+    key: String,
+) -> Result<tauri::ipc::Response, String> {
+    let db = active(&root(&app)?, recovered)?;
+    let exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='originals')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(database_error)?;
+    let data = if exists {
+        db.query_row("SELECT body FROM originals WHERE digest=?1", [key], |r| {
+            r.get::<_, Vec<u8>>(0)
+        })
+        .optional()
+        .map_err(database_error)?
+        .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    Ok(tauri::ipc::Response::new(data))
+}
+
 fn root(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     app.path().app_data_dir().map_err(|e| e.to_string())
 }
@@ -113,7 +199,17 @@ fn active(path: &Path, recovered: bool) -> Result<Connection, String> {
     }
 }
 
+#[cfg(test)]
 fn recover(path: &Path, expected: Option<i64>, payload: &str) -> Result<(), String> {
+    recover_files(path, expected, payload, Originals::new(), vec![])
+}
+fn recover_files(
+    path: &Path,
+    expected: Option<i64>,
+    payload: &str,
+    originals: Originals,
+    keep: Vec<String>,
+) -> Result<(), String> {
     if has_recovery(path)? || !path.join(DB_NAME).is_file() {
         return Err(STALE.into());
     }
@@ -137,7 +233,7 @@ fn recover(path: &Path, expected: Option<i64>, payload: &str) -> Result<(), Stri
     fs::create_dir(&pending).map_err(|e| e.to_string())?;
     let result = (|| {
         let db = open(&pending)?;
-        write(&db, 0, payload)?;
+        with_originals(&db, 0, payload, originals, keep)?;
         drop(db);
         let (revision, saved) = read(&open(&pending)?)?.ok_or("empty_recovery")?;
         if revision != 1 || saved != payload {
@@ -164,8 +260,10 @@ fn recover_workspace(
     app: tauri::AppHandle,
     expected: Option<i64>,
     payload: String,
+    originals: Originals,
+    keep: Vec<String>,
 ) -> Result<(), String> {
-    recover(&root(&app)?, expected, &payload)
+    recover_files(&root(&app)?, expected, &payload, originals, keep)
 }
 
 #[tauri::command]
@@ -187,11 +285,15 @@ fn save_workspace(
     expected: i64,
     payload: String,
     recovered: Option<bool>,
+    originals: Originals,
+    keep: Vec<String>,
 ) -> Result<i64, String> {
-    write(
+    with_originals(
         &active(&root(&app)?, recovered.unwrap_or(false))?,
         expected,
         &payload,
+        originals,
+        keep,
     )
 }
 
@@ -218,6 +320,7 @@ pub fn run() {
             recovered_workspace,
             recover_workspace,
             load_workspace,
+            load_original,
             save_workspace,
             desktop_shortcut,
             shares::pending_shares,

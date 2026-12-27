@@ -1,7 +1,8 @@
 import { checked, checkpoint, LIMIT, snapshot } from "./backup";
 import { fileMedia, packImages, sendImages, receiveImages } from "./imageParts";
 import { alignSamples } from "./sampleMerge";
-import { bytes, fileSize, type ItemFile } from "./files";
+import { receiveOriginals, sendOriginals } from "./originalTransfer";
+import { bytes, fileSize, groupOriginals, type ItemFile } from "./files";
 import { noteText } from "./library";
 import { competingSessions } from "./competingSessions";
 import type { Data, Log, Snapshot, SyncPoint } from "./model";
@@ -31,6 +32,7 @@ export function endpointOf(input: string) {
 export type Head = {
   schema?: number;
   tagsSupported?: boolean;
+  originalsSupported?: boolean;
   filesSupported?: boolean;
   incremental?: boolean;
   space: string;
@@ -43,6 +45,7 @@ type Write = {
   space: string;
   revision: number;
   data: Snapshot;
+  originalsSupported?: boolean;
   filesSupported?: boolean;
   incremental?: boolean;
 };
@@ -96,7 +99,14 @@ async function request(
     throw Error("附件分片无效，请重新预览");
   if (response.status === 422)
     throw Error("服务器无法识别工作区，请检查数据或升级同步服务");
-  if (response.status === 413) throw Error("工作区超出服务器大小限制");
+  if (response.status === 413) {
+    const error = await response.json().catch(() => null);
+    if (error?.detail === "archive_capacity")
+      throw Error(
+        "服务器历史版本与原件已接近备份容量上限，未写入本次修改。请先导出本机备份并检查服务器空间。",
+      );
+    throw Error("工作区超出服务器大小限制");
+  }
   if (!response.ok) throw Error("同步服务返回错误 " + response.status);
   const result = await response.json();
   if (
@@ -112,6 +122,7 @@ async function request(
   return {
     ...result,
     schema,
+    originalsSupported: response.headers.get("X-TimeIsle-Originals") === "1",
     filesSupported: response.headers.get("X-TimeIsle-Files") === "1",
     tagsSupported: response.headers.get("X-TimeIsle-Tags") === "1",
   };
@@ -153,7 +164,18 @@ async function decodeHead(
         opts.report,
       )
     : result.data;
-  return value === null ? null : checked(value);
+  if (value === null) return null;
+  const data = checked(value);
+  if (groupOriginals(data.items).size) {
+    if (!result.originalsSupported) throw Error(incompatibleMessage);
+    await receiveOriginals(
+      data,
+      opts.local,
+      partClient(endpoint, token, result, signal),
+      opts.report,
+    );
+  }
+  return data;
 }
 
 export async function exchange(
@@ -163,13 +185,15 @@ export async function exchange(
   signal?: AbortSignal,
   opts: Options = {},
 ): Promise<Head> {
-  let payload: unknown;
+  let payload: Record<string, unknown> | undefined;
   if (write) {
     if (
       !write.filesSupported &&
       write.data.items.some((i) => i.files !== undefined)
     )
       throw Error(incompatibleMessage);
+    const separate = groupOriginals(write.data.items).size > 0;
+    if (separate && !write.originalsSupported) throw Error(incompatibleMessage);
     const { space, revision } = write;
     const raw = { space, revision, data: snapshot(write.data) };
     payload = raw;
@@ -194,6 +218,14 @@ export async function exchange(
         }
       }
     }
+    if (separate) {
+      const uploads = await sendOriginals(
+        raw.data,
+        partClient(endpoint, token, write, signal),
+        opts.report,
+      );
+      if (Object.keys(uploads).length) payload.originals = uploads;
+    }
   }
   const result = await request(endpoint, token, payload, signal);
   if ((result.data === null) !== (result.revision === 0))
@@ -216,6 +248,7 @@ export async function exchange(
     schema: result.schema,
     tagsSupported: result.tagsSupported,
     filesSupported: result.filesSupported,
+    originalsSupported: result.originalsSupported,
     incremental: result.parts === "image-v1",
   };
 }
@@ -223,6 +256,7 @@ export async function exchange(
 export const incompatibleMessage =
   "服务器未声明支持新版字段，已阻止上传。请先升级服务，本机数据仍可导出。";
 export function incompatible(value: Snapshot, head: Head) {
+  if (!head.originalsSupported && groupOriginals(value.items).size) return true;
   if (!head.filesSupported && value.items.some((i) => i.files !== undefined))
     return true;
   if (!head.tagsSupported && value.items.some((i) => i.tags !== undefined))
@@ -805,6 +839,7 @@ export async function syncOnce(
           revision: head.revision,
           incremental: head.incremental,
           filesSupported: head.filesSupported,
+          originalsSupported: head.originalsSupported,
           data: { ...value, dark: head.data.dark },
         },
         signal,

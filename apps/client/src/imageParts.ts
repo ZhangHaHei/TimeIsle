@@ -3,7 +3,8 @@ import { fileCount, maxEncodedBytes } from "./files";
 import { embedded, inlineImage } from "./library";
 import type { Item, Snapshot } from "./model";
 
-export const fileMedia = "application/vnd.timeisle.file-parts-v1+json";
+export const fileMedia =
+  "application/vnd.timeisle.file-parts-v1+json, application/vnd.timeisle.originals-v1+json";
 export const partSize = 256 * 1024;
 type Parts = Map<string, string>;
 type Post = (op: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -66,7 +67,11 @@ export async function packImages(source: Snapshot) {
     if (item.files) {
       const files = [];
       for (const file of item.files)
-        files.push({ name: file.name, body: await chunks(file.body) });
+        files.push(
+          "body" in file
+            ? { name: file.name, body: await chunks(file.body) }
+            : file,
+        );
       row.files = files;
     }
     for (const field of fields) {
@@ -168,7 +173,7 @@ export async function receiveImages(
         row.files.length > fileCount
       )
         throw invalid();
-      for (const file of row.files) collect(file, "body");
+      for (const file of row.files) if (!file?.sha256) collect(file, "body");
     }
   }
   if (!needed.size && !targets.length) return data;

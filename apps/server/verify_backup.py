@@ -6,6 +6,7 @@ import tempfile
 
 from copy_workspace import copy_workspace
 from workspace import Snapshot
+from originals import verify_archive
 
 
 def verify_backup(source: Path) -> int:
@@ -31,6 +32,7 @@ def verify_backup(source: Path) -> int:
                     Snapshot.model_validate_json(raw)
                 except ValueError:
                     raise ValueError("Incompatible snapshot in restored archive") from None
+            verify_archive(restored)
         return count
 
 

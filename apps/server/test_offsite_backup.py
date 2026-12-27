@@ -1,6 +1,7 @@
 """Offline drills. No network, real databases, keys or production configuration."""
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+import hashlib
 import importlib.util
 import io
 import json
@@ -200,6 +201,26 @@ class OffsiteTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             offsite.restore(backup, self.key, dest)
         self.assertEqual(dest.read_bytes(), self.data)
+
+    def test_encrypted_backup_keeps_independent_historical_original(self):
+        import originals
+        from test_file_parts import payload
+
+        raw = b"%PDF-1.7\n" + bytes(range(256)) * 1024
+        key = hashlib.sha256(raw).hexdigest()
+        ref = dict(name="旧版原件.pdf", size=len(raw), sha256=key)
+        with closing(sqlite3.connect(self.original)) as db, db:
+            originals.init(db)
+            data = payload([ref])["data"]
+            db.execute("UPDATE versions SET payload=? WHERE revision=1", (json.dumps(data),))
+            db.execute("INSERT INTO originals VALUES('one',?,?)", (key, raw))
+            db.execute("INSERT INTO version_originals VALUES('one',1,?)", (key,))
+        backup = self.ingest(packet=self.packet(data=self.original.read_bytes()))
+        dest = self.root / "originals.sqlite"
+        self.assertEqual(offsite.restore(backup, self.key, dest), (backup.name, 2))
+        self.assertEqual(verify_backup(dest), 2)
+        with closing(sqlite3.connect(dest)) as db:
+            self.assertEqual(db.execute("SELECT digest,body FROM originals").fetchone(), (key, raw))
 
     def test_encrypted_backup_preserves_attachment_history(self):
         from test_file_parts import file, payload

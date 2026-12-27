@@ -8,6 +8,7 @@ from contextlib import closing
 from typing import Literal
 
 from fastapi import HTTPException
+import originals
 from pydantic import BaseModel, ConfigDict, Field
 
 MEDIA = "application/vnd.timeisle.image-parts-v1+json"
@@ -62,7 +63,8 @@ def pack(data):
     for item in data["items"]:
         row = dict(item)
         if "files" in row:
-            row["files"] = [{**f, "body": list(chunks(f["body"]))} for f in item["files"]]
+            row["files"] = [{**f, "body": list(chunks(f["body"]))} if "body" in f else f
+                            for f in item["files"]]
         for field in ("note", "image"):
             if field in row:
                 row[field] = split(row[field])
@@ -72,13 +74,16 @@ def pack(data):
 
 def check_client(data, accept):
     if data and any(i.get("files") for i in data["items"]):
-        if FILE_MEDIA not in [media.strip() for media in accept.split(",")]:
+        media = {m.strip() for m in accept.split(",")}
+        if originals.MEDIA in media:
+            return
+        if FILE_MEDIA not in media or any("sha256" in f for i in data["items"] for f in i.get("files", [])):
             raise HTTPException(426, "files_require_upgrade")
 
 
 def response(head, accept):
     check_client(head["data"], accept)
-    if accept not in (MEDIA, FILE_MEDIA):
+    if accept not in (MEDIA, FILE_MEDIA, originals.MEDIA, FILE_MEDIA + ", " + originals.MEDIA):
         return head
     data, parts = pack(head["data"])
     if len(parts) > 2048:
@@ -100,7 +105,9 @@ class Transfer(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     space: str
     revision: int = Field(ge=0, le=9007199254740991)
-    action: Literal["missing", "stage", "read"]
+    action: Literal["missing", "stage", "read", "checkFiles", "missingBlocks", "readFile"]
+    file: str = ""
+    offset: int = Field(default=0, ge=0, lt=originals.MAX_FILE)
     hashes: list[str] = Field(default_factory=list, max_length=2048)
     parts: dict[str, str] = Field(default_factory=dict, max_length=4)
 
@@ -112,6 +119,11 @@ def transfer(path, name, op, accept):
     if any(not HASH.fullmatch(k) for k in keys):
         raise HTTPException(422, "invalid_digest")
     with closing(sqlite3.connect(path, timeout=10)) as db, db:
+        if op.action in ("checkFiles", "missingBlocks", "readFile") and originals.MEDIA not in (
+                m.strip() for m in accept.split(",")):
+            raise HTTPException(426, "files_require_upgrade")
+        if op.action == "readFile":
+            return originals.read_block(db, name, op.revision, op.file, op.offset)
         if op.action == "read":
             if not 0 < len(keys) <= 8:
                 raise HTTPException(422, "invalid_batch")
@@ -131,6 +143,11 @@ def transfer(path, name, op, accept):
         if number != op.revision:
             raise HTTPException(409, "revision_changed")
         purge(db)
+        if op.action == "checkFiles":
+            return {"missing": originals.missing(db, name, keys)}
+        if op.action == "missingBlocks":
+            known = {k for k, in db.execute("SELECT digest FROM incoming_parts WHERE owner=?", (name,))}
+            return {"missing": sorted(keys - known)}
         if op.action == "missing":
             data = json.loads(current(db, name)[1])
             check_client(data, accept)
@@ -148,12 +165,12 @@ def transfer(path, name, op, accept):
                        (name, key, body, int(time.time())))
         count, size = db.execute("SELECT count(*),sum(length(body)) FROM incoming_parts "
                                  "WHERE owner=?", (name,)).fetchone()
-        if count > 4096 or size > 2 * LIMIT:
+        if count > originals.MAX_COUNT + 4096 or size > 224 * 1024 * 1024:
             raise HTTPException(413, "staging_full")
         return {"stored": sorted(op.parts)}
 
 
-def unpack(db, name, current_data, payload):
+def unpack(db, name, current_data, payload, used):
     # Never pass client references through to the normal workspace or backups.
     if payload.pop("parts") != "image-v1" or not isinstance(payload.get("data"), dict):
         raise HTTPException(422, "invalid_manifest")
@@ -161,7 +178,6 @@ def unpack(db, name, current_data, payload):
         raise HTTPException(422, "invalid_manifest")
     purge(db)
     known = pack(current_data)[1]
-    used = set()
     total = 0
 
     def join(tokens, *, file=False):
@@ -198,6 +214,8 @@ def unpack(db, name, current_data, payload):
         if not isinstance(files, list) or len(files) > 8:
             raise HTTPException(422, "invalid_manifest")
         for f in files:
+            if isinstance(f, dict) and "sha256" in f and "body" not in f:
+                continue
             if (not isinstance(f, dict) or not isinstance(f.get("body"), list)
                     or not 1 <= len(f["body"]) <= MAX_FILE_PARTS):
                 raise HTTPException(422, "invalid_manifest")
@@ -205,6 +223,4 @@ def unpack(db, name, current_data, payload):
         for field in ("note", "image"):
             if isinstance(item.get(field), list):
                 item[field] = join(item[field])
-    db.executemany("DELETE FROM incoming_parts WHERE owner=? AND digest=?",
-                   [(name, key) for key in used])
     return payload

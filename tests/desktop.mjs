@@ -49,6 +49,23 @@ await launch(async (p, click) => {
     }),
   );
   await p.locator("dialog input").first().fill(id);
+  if (!process.env.SMOKE_URL) {
+    await p
+      .locator("dialog")
+      .getByLabel("选择附件")
+      .setInputFiles({
+        name: "跨进程附件.pdf",
+        mimeType: "application/pdf",
+        buffer: Buffer.concat([
+          Buffer.from("%PDF-1.7\n"),
+          Buffer.alloc(5 * 1024 * 1024, 65),
+        ]),
+      });
+    await p
+      .locator("dialog")
+      .getByText("跨进程附件.pdf", { exact: true })
+      .waitFor();
+  }
   await click("保存");
   await p.locator('main[aria-busy="false"]').waitFor();
   await click("此刻");
@@ -75,6 +92,30 @@ await launch(async (p, click) => {
   await p.getByText(id, { exact: true }).waitFor();
   await p.getByText("分享 " + id, { exact: true }).waitFor();
   await assert.rejects(access(shared), { code: "ENOENT" });
+  if (!process.env.SMOKE_URL) {
+    const ok = await p.evaluate(async (title) => {
+      const { invoke } = window.__TAURI_INTERNALS__;
+      const [, payload] = await invoke("load_workspace", { recovered: false });
+      const file = JSON.parse(payload).items.find((i) => i.title === title)
+        .files[0];
+      const raw = await invoke("load_original", {
+        key: file.sha256,
+        recovered: false,
+      });
+      const bytes = new Uint8Array(raw);
+      const header = new TextEncoder().encode("%PDF-1.7\n");
+      return (
+        file.body === undefined &&
+        file.size === bytes.length &&
+        bytes.length === 5 * 1024 * 1024 + header.length &&
+        bytes.every((b, i) => b === (header[i] ?? 65))
+      );
+    }, id);
+    assert.ok(ok, "native attachment did not survive restart");
+    console.log(
+      "WebView2 + SQLite: independent 5 MiB original verified after restart",
+    );
+  }
   await click("结束");
   await p.locator("dialog textarea").fill(id + " 练习成果");
   await click("下次继续");

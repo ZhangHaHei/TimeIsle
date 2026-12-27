@@ -4,11 +4,17 @@
 
 ## 协议约定
 
-当前客户端接入 GET 和 PUT /api/v1/workspace，以及同样鉴权的 GET /api/v1/workspace/revision。后者只返回 space 和 revision，用于检查变化。Bearer 设备令牌决定所属空间。GET 取得 space、revision、data。空空间版本为 0，data 为 null。PUT 发送相同结构与拟写入的完整内容，需要匹配空间及当前版本。相同内容不产生新版本。响应 401 表示令牌失效，409 需重新预览，413 表示超过 32 MiB，422 表示结构错误。下方业务记录增量协议仍是目标设计。
+当前客户端接入 GET 和 PUT /api/v1/workspace，以及同样鉴权的 GET /api/v1/workspace/revision。后者只返回 space 和 revision，用于检查变化。Bearer 设备令牌决定所属空间。GET 取得 space、revision、data。空空间版本为 0，data 为 null。PUT 发送相同结构与拟写入的完整内容，需要匹配空间及当前版本。相同内容不产生新版本。响应 401 表示令牌失效，409 需重新预览，413 表示请求、暂存或归档容量超限，422 表示结构错误。下方业务记录增量协议仍是目标设计。
 
 客户端可发送 `Accept: application/vnd.timeisle.image-parts-v1+json`。工作区和单个历史版本的响应带 `parts: image-v1` 时，items 的 note 和 image 可以是文字与 {sha} 引用组成的数组。无标识时使用原始快照。请求和响应保留 space 与 revision。POST /api/v1/workspace/parts 以 action 指定 missing、stage 或 read，分别查询缺片、暂存分片、按已提交版本读取分片。上传后带同样的 parts 标记和清单 PUT 工作区。版本变化或分片缺失返回 409，需重新预览。
 
-0.2 开发版通过 `Accept: application/vnd.timeisle.file-parts-v1+json` 声明可读附件，服务返回 `X-TimeIsle-Files: 1`。缺少此响应头时客户端不会暂存或提交含文件的工作区。存储与单个历史快照均在条目上使用可选的 `files` 数组，每个元素含 `name` 和规范 Base64 的 `body`，无数据网址前缀。分片模式沿用 `parts: image-v1`，将每个 body 按 256 KiB 编码字符切分，替换成有序的 `{sha}` 数组。每个引用取回后校验，全部通过再应用快照。旧客户端访问含附件版本、向该版本写入或尝试提交附件时返回 426。未含附件的工作区继续接受旧请求。容量与回退见[服务端说明](../apps/server/README.md#小文件附件与图片传输)。
+0.2 首批内嵌文件通过 `Accept: application/vnd.timeisle.file-parts-v1+json` 声明可读附件，服务返回 `X-TimeIsle-Files: 1`。缺少此响应头时客户端不会暂存或提交含文件的工作区。存储与单个历史快照均在条目上使用可选的 `files` 数组，每个元素含 `name` 和规范 Base64 的 `body`，无数据网址前缀。分片模式沿用 `parts: image-v1`，将每个 body 按 256 KiB 编码字符切分，替换成有序的 `{sha}` 数组。每个引用取回后校验，全部通过再应用快照。旧客户端访问含附件版本、向该版本写入或尝试提交附件时返回 426。未含附件的工作区继续接受旧请求。
+
+0.2 第二批新增独立原件类型，客户端在同一 Accept 中追加 `application/vnd.timeisle.originals-v1+json`，服务声明 `X-TimeIsle-Originals: 1`。条目 files 中的独立引用包含 name、size 与 sha256，size 为正整数字节数，sha256 为原始字节的 64 位小写十六进制摘要。内嵌文件和新引用可以共存。
+
+- 客户端把空间和版本号随请求发到 `POST /api/v1/workspace/parts`。checkFiles 按文件摘要查缺件，missingBlocks 按暂存分片摘要查缺片，均通过 hashes 列表传入，每批最多 2048 项。单个原件以 192 KiB 原始字节为一片，最后一片可更短。每片使用规范 Base64 编码，分片摘要取编码字符的 SHA-256。stage 沿用原上传接口。
+- PUT 顶层可附 originals 对象，按缺失原件摘要列出有序分片摘要列表。服务校验引用、原件和快照，在同一事务中提交版本并清理用过的暂存。无效原件返回 422，版本变化或缺片返回 409，失败不发布任何新引用。
+- readFile 传入 file 摘要与从零开始的 offset，按 768 KiB 对齐。返回 sha256、offset、size 与 Base64 的 body。只允许下载该空间所选版本引用的文件。预览先取回本机缺少的原件，摘要校验通过后才可应用。容量与回退见[服务端说明](../apps/server/README.md#小文件附件与图片传输)。
 
 设备接口使用 POST /api/v1/devices/{action} 和 JSON 请求体，上限 2 KiB。原始令牌调用 create 生成三分钟邀请。新设备用 claim 提交 invite、label，取得待授权令牌和六位确认码。发起令牌调用 approve 提交 invite、code，或用 cancel 取消邀请。新设备以待授权令牌调用 poll，授权前无法访问工作区。原始令牌用 list 查看同空间已配对设备，revoke 按 id 撤销。403 表示无管理权限，409 表示确认码不匹配，410 表示邀请不可用。二维码只在 URL 片段携带一次性邀请。
 

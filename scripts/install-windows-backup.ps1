@@ -18,7 +18,7 @@ if ((Get-Item -LiteralPath $root).Attributes -band [IO.FileAttributes]::ReparseP
 $src = Join-Path $PSScriptRoot "..\apps\server"
 if (!(Test-Path -LiteralPath $bin)) { New-Item -ItemType Directory -Path $bin | Out-Null }
 if ((Get-Item -LiteralPath $bin).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected runner directory" }
-foreach ($file in "windows_backup.py","offsite_backup.py","workspace.py","pairing.py","image_parts.py") {
+foreach ($file in "windows_backup.py","offsite_backup.py","workspace.py","pairing.py","image_parts.py","originals.py") {
   $existing = Join-Path $bin $file
   $from = Join-Path $src $file
   if (Test-Path -LiteralPath $existing) {

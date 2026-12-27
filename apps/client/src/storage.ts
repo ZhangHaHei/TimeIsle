@@ -1,6 +1,12 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { closeToTray } from "./desktop";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  base64Of,
+  originalChanges,
+  useOriginalStore,
+  type OriginalChanges,
+} from "./files";
 import { decode } from "./validate";
 import { seed, type Data } from "./model";
 
@@ -11,30 +17,65 @@ type Snapshot = [revision: number, payload: string];
 export interface Store {
   name: string;
   load(): Promise<Snapshot | null>;
-  recover?(revision: number, payload: string): Promise<void>;
-  save(expected: number, payload: string): Promise<number>;
+  original?(key: string): Promise<Blob | undefined>;
+  recover?(
+    revision: number,
+    payload: string,
+    files: OriginalChanges,
+  ): Promise<void>;
+  save(
+    expected: number,
+    payload: string,
+    files: OriginalChanges,
+  ): Promise<number>;
 }
 
 // Recovery is only offered for a known unreadable original. Transient
 // failures and damaged recovery copies must not switch workspaces.
 export class RecoveryAvailable extends Error {
-  constructor(readonly restore: (payload: string) => Promise<void>) {
+  constructor(
+    readonly restore: (
+      payload: string,
+      files: OriginalChanges,
+    ) => Promise<void>,
+  ) {
     super("unreadable_workspace");
   }
 }
 
+async function nativeFiles(files: OriginalChanges) {
+  const originals: Record<string, string> = {};
+  for (const [key, blob] of files.writes)
+    originals[key] = base64Of(new Uint8Array(await blob.arrayBuffer()));
+  return { originals, keep: files.keep };
+}
 async function sqliteStore(): Promise<Store> {
   const recovered = await invoke<boolean>("recovered_workspace");
   return {
     name: recovered ? "SQLite · 恢复副本" : "SQLite",
+    async original(key) {
+      const raw = await invoke<ArrayBuffer | null>("load_original", {
+        key,
+        recovered,
+      });
+      if (!raw) return undefined;
+      const blob = new Blob([
+        raw instanceof ArrayBuffer ? raw : new Uint8Array(raw),
+      ]);
+      return blob.size ? blob : undefined;
+    },
     async load() {
       let row: Snapshot | null;
       try {
         row = await invoke("load_workspace", { recovered });
       } catch (e) {
         if (!recovered && (e === "empty_database" || e === "damaged_database"))
-          throw new RecoveryAvailable((payload) =>
-            invoke("recover_workspace", { expected: null, payload }),
+          throw new RecoveryAvailable(async (payload, files) =>
+            invoke("recover_workspace", {
+              expected: null,
+              payload,
+              ...(await nativeFiles(files)),
+            }),
           );
         throw e;
       }
@@ -42,10 +83,19 @@ async function sqliteStore(): Promise<Store> {
     },
     recover: recovered
       ? undefined
-      : (expected, payload) =>
-          invoke("recover_workspace", { expected, payload }),
-    save: (expected, payload) =>
-      invoke("save_workspace", { expected, payload, recovered }),
+      : async (expected, payload, files) =>
+          invoke("recover_workspace", {
+            expected,
+            payload,
+            ...(await nativeFiles(files)),
+          }),
+    save: async (expected, payload, files) =>
+      invoke("save_workspace", {
+        expected,
+        payload,
+        recovered,
+        ...(await nativeFiles(files)),
+      }),
   };
 }
 
@@ -72,7 +122,34 @@ function readable(row: unknown) {
 }
 
 const recoveryKey = "recovered";
-function recoverBrowser(db: IDBDatabase, payload: string): Promise<void> {
+// Keep binary records in the same transaction as the revision check. The
+// recovery workspace has a distinct namespace and never sweeps the original.
+function saveOriginals(
+  table: IDBObjectStore,
+  recovered: boolean,
+  files: OriginalChanges,
+) {
+  const prefix = recovered ? "restored-file/" : "file/";
+  const keep = new Set(files.keep);
+  const keys = table.getAllKeys(IDBKeyRange.bound(prefix, prefix + "~"));
+  keys.onsuccess = () => {
+    for (const key of keys.result) {
+      const sha = String(key).slice(prefix.length);
+      if (!keep.delete(sha)) table.delete(key);
+    }
+    for (const key of keep)
+      if (!files.writes.has(key)) {
+        table.transaction.abort();
+        return;
+      }
+    for (const [key, blob] of files.writes) table.put(blob, prefix + key);
+  };
+}
+function recoverBrowser(
+  db: IDBDatabase,
+  payload: string,
+  files: OriginalChanges,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction("workspace", "readwrite");
     const table = tx.objectStore("workspace");
@@ -84,6 +161,7 @@ function recoverBrowser(db: IDBDatabase, payload: string): Promise<void> {
         return;
       }
       // add is exclusive even when two failed tabs confirm at the same time.
+      saveOriginals(table, true, files);
       table.add([1, payload], recoveryKey);
     };
     tx.oncomplete = () => resolve();
@@ -121,7 +199,16 @@ async function browserStore(): Promise<Store> {
   return {
     recover: recovered
       ? undefined
-      : (_, payload) => recoverBrowser(db, payload),
+      : (_, payload, files) => recoverBrowser(db, payload, files),
+    original: (sha) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction("workspace");
+        const req = tx
+          .objectStore("workspace")
+          .get((recovered ? "restored-file/" : "file/") + sha);
+        tx.oncomplete = () => resolve(req.result);
+        tx.onabort = () => reject(tx.error);
+      }),
     name: recovered ? "IndexedDB · 恢复副本" : "IndexedDB",
     load: () =>
       new Promise((resolve, reject) => {
@@ -134,15 +221,15 @@ async function browserStore(): Promise<Store> {
             return reject(
               recovered
                 ? new Error("恢复副本格式不正确")
-                : new RecoveryAvailable((payload) =>
-                    recoverBrowser(db, payload),
+                : new RecoveryAvailable((payload, files) =>
+                    recoverBrowser(db, payload, files),
                   ),
             );
           resolve(row);
         };
         tx.onabort = () => reject(tx.error);
       }),
-    save: (expected, payload) =>
+    save: (expected, payload, files) =>
       new Promise((resolve, reject) => {
         const tx = db.transaction("workspace", "readwrite");
         const table = tx.objectStore("workspace");
@@ -158,6 +245,7 @@ async function browserStore(): Promise<Store> {
             return;
           }
           try {
+            saveOriginals(table, recovered, files);
             table.put([expected + 1, payload], key);
           } catch (error) {
             reject(error);
@@ -179,7 +267,10 @@ export async function openWorkspace(store: Store, legacy: () => string | null) {
     const initial = previous === null ? seed() : decode(previous);
     const payload = JSON.stringify(initial);
     try {
-      snapshot = [await store.save(0, payload), payload];
+      snapshot = [
+        await store.save(0, payload, originalChanges(initial)),
+        payload,
+      ];
       fresh = previous === null;
     } catch (e) {
       if (e !== stale) throw e;
@@ -194,7 +285,9 @@ export async function openWorkspace(store: Store, legacy: () => string | null) {
   } catch (error) {
     const recover = store.recover;
     if (recover)
-      throw new RecoveryAvailable((payload) => recover(revision, payload));
+      throw new RecoveryAvailable((payload, files) =>
+        recover(revision, payload, files),
+      );
     throw error;
   }
   let pending = Promise.resolve();
@@ -212,7 +305,9 @@ export async function openWorkspace(store: Store, legacy: () => string | null) {
         .catch(() => {})
         .then(async () => {
           if (payload !== saved) {
-            revision = await store.save(revision, payload);
+            const changes = originalChanges(data);
+            revision = await store.save(revision, payload, changes);
+            changes.release();
             saved = payload;
           }
           if (pending === next) dirty = false;
@@ -229,9 +324,10 @@ export type Workspace = Awaited<ReturnType<typeof openWorkspace>>;
 
 export async function connect() {
   const native = isTauri();
-  const workspace = await openWorkspace(
-    native ? await sqliteStore() : await browserStore(),
-    () => (native ? null : localStorage.getItem(legacyKey)),
+  const store = native ? await sqliteStore() : await browserStore();
+  useOriginalStore(store.original);
+  const workspace = await openWorkspace(store, () =>
+    native ? null : localStorage.getItem(legacyKey),
   );
   if (native && !/Android|iPhone|iPad/i.test(navigator.userAgent)) {
     await getCurrentWindow().onCloseRequested(async (event) => {

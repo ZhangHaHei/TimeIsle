@@ -263,7 +263,7 @@ function operation(plan: BatchPlan) {
     const restored = restore(base, entries);
     if (!fitsAttachments(base, restored.data))
       throw Error(
-        "恢复后工作区将超过 32 MiB，可先在回收站下载附件，再减少所选条目或整理工作区",
+        "恢复后将超出原件或快照的容量限制，可先在回收站下载附件，再减少所选条目或整理工作区",
       );
     return restored;
   }

@@ -3490,9 +3490,11 @@ dependencies = [
 name = "timeisle"
 version = "0.1.3"
 dependencies = [
+ "base64 0.22.1",
  "cc",
  "rusqlite",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",

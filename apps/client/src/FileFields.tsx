@@ -30,15 +30,17 @@ export function FileRow({
         <bdi>{file.name}</bdi>
         <small>{bytes(fileSize(file))}</small>
         {children}
-        {failed && <small role="alert">无法下载，请检查存储权限后重试。</small>}
+        {failed && (
+          <small role="alert">无法取回原件，请检查本机存储或从备份恢复。</small>
+        )}
       </div>
       <button
         type="button"
         aria-label={"下载附件 " + file.name}
         title="下载附件"
-        onClick={() => {
+        onClick={async () => {
           try {
-            downloadFile(file);
+            await downloadFile(file);
             fail(false);
           } catch {
             fail(true);
@@ -176,7 +178,7 @@ export function FileFields({
         </button>
         <small>
           {drag ? "松开添加 · " : <span>可拖入文件 · </span>}
-          {files.length} / {fileCount} · 单个最多 4 MiB
+          {files.length} / {fileCount} · 单个最多 64 MiB
         </small>
       </div>
       <small>PDF、DOCX、XLSX、PPTX、TXT、MD、PNG、JPEG、WebP</small>

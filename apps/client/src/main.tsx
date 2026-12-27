@@ -103,6 +103,7 @@ import { useAndroidAlerts } from "./useAndroidAlerts";
 import { useAutoSync } from "./useAutoSync";
 import { takeInvitation } from "./pairing";
 import { Attachments } from "./Attachments";
+import { originalSize, workspaceLimit } from "./files";
 import { FileFields, FileList } from "./FileFields";
 import { WebDevices, hosted } from "./WebDevices";
 import { SearchView, TagField } from "./SearchView";
@@ -322,6 +323,10 @@ function App({ workspace }: { workspace: Workspace }) {
   function allowFiles(items: Item[]) {
     if (filesBusy) {
       toast("正在读取附件，请稍候");
+      return false;
+    }
+    if (originalSize(items) > workspaceLimit) {
+      toast("原件总量将超过 128 MiB，请减少附件后再保存");
       return false;
     }
     if (!fitsAttachments(d, { ...d, items })) {
@@ -1247,7 +1252,16 @@ function App({ workspace }: { workspace: Workspace }) {
             <Trash2 />
             回收站与批量管理 · {d.trash?.length ?? 0}
           </button>
-          <Attachments data={d} open={editor} />
+          <Attachments
+            data={d}
+            open={editor}
+            saved={d === persisted}
+            automatic={auto.enabled}
+            migrate={(items) => {
+              rememberUndo(null);
+              set(checkpoint(d, { ...d, items }, d.local?.sync));
+            }}
+          />
           <Transfer
             manageSync={manageSync}
             fresh={workspace.fresh && d === workspace.initial}

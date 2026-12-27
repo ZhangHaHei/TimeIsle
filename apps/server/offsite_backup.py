@@ -15,6 +15,7 @@ import time
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from workspace import Snapshot
+from originals import verify_archive
 
 MAGIC = b"TimeIsle-Backup-1\n"
 NAME = re.compile(r"daily-[0-9]{8}T[0-9]{12}Z\.tib")
@@ -56,6 +57,7 @@ def inspect(raw: bytes) -> int:
             count += 1
         if not count:
             raise ValueError("Empty workspace archive")
+        verify_archive(db)
         return count
 
 
