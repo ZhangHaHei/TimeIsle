@@ -340,3 +340,35 @@ fn native_queue_rollback_retry_and_restart() {
         b"shared file"
     );
 }
+
+#[test]
+fn storage_inventory_supports_legacy_databases_and_isolates_recovery() {
+    let dir = TempWorkspace::new();
+    let db = dir.db();
+    assert!(stored_sizes(&db).unwrap().is_empty());
+    let key = original_digest(b"local");
+    let recovery_key = original_digest(b"from backup");
+    with_originals(
+        &db,
+        0,
+        SNAPSHOT,
+        Originals::from([(key.clone(), STANDARD.encode(b"local"))]),
+        vec![key.clone()],
+    )
+    .unwrap();
+    assert_eq!(stored_sizes(&db).unwrap(), vec![(key.clone(), 5)]);
+    drop(db);
+    recover_files(
+        &dir.0,
+        Some(1),
+        SNAPSHOT,
+        Originals::from([(recovery_key.clone(), STANDARD.encode(b"from backup"))]),
+        vec![recovery_key.clone()],
+    )
+    .unwrap();
+    assert_eq!(
+        stored_sizes(&active(&dir.0, true).unwrap()).unwrap(),
+        vec![(recovery_key, 11)]
+    );
+    assert_eq!(stored_sizes(&dir.db()).unwrap(), vec![(key, 5)]);
+}

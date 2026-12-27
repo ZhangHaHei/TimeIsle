@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Images, Download, ChevronDown } from "lucide-react";
-import type { Item, Snapshot } from "./model";
+import type { Data, Item, Snapshot } from "./model";
 import { inventory } from "./imageParts";
 import { fitsAttachments, snapshot, LIMIT } from "./backup";
 import {
@@ -10,69 +10,20 @@ import {
   originalSize,
   workspaceLimit,
 } from "./files";
-import { FileRow } from "./FileFields";
-import { fold } from "./tags";
-
-function FileInventory({
-  rows,
-  open,
-}: {
-  rows: ReturnType<typeof fileInventory>["rows"];
-  open: (item: Item) => void;
-}) {
-  const [query, search] = useState("");
-  const [limit, show] = useState(8);
-  const term = fold(query.trim());
-  const visible = rows.filter(
-    ({ file, owner }) =>
-      !term ||
-      fold(file.name).includes(term) ||
-      fold(owner.title).includes(term),
-  );
-  return (
-    <div className="file-inventory">
-      <b>资料附件</b>
-      <small className="file-compatibility">
-        同步附件需先升级服务和其他设备，旧版无法同步含附件的工作区。
-      </small>
-      <input
-        type="search"
-        aria-label="按文件名或来源查找附件"
-        placeholder="搜索文件名或来源标题"
-        value={query}
-        onChange={(e) => {
-          search(e.target.value);
-          show(8);
-        }}
-      />
-      <small>按文件大小排列 · 每次引用保留原文件名</small>
-      {visible.length === 0 && <p>没有匹配的附件。</p>}
-      <ul className="file-list">
-        {visible.slice(0, limit).map(({ owner, file }, n) => (
-          <FileRow key={n + "/" + owner.id} file={file}>
-            <button type="button" className="title" onClick={() => open(owner)}>
-              {owner.kind} · {owner.title}
-            </button>
-          </FileRow>
-        ))}
-      </ul>
-      {limit < visible.length && (
-        <button type="button" className="soft" onClick={() => show(limit + 8)}>
-          查看更多附件
-        </button>
-      )}
-    </div>
-  );
-}
+import { FileCenter, type ReadSizes } from "./FileCenter";
 
 export function Attachments({
   data,
   open,
   saved,
   automatic,
+  readSizes,
+  save,
   migrate,
 }: {
-  data: Snapshot;
+  data: Data;
+  readSizes: ReadSizes;
+  save: (item: Item) => boolean | undefined;
   saved: boolean;
   automatic: boolean;
   migrate: (items: Item[]) => void;
@@ -110,16 +61,20 @@ export function Attachments({
     >
       <summary>
         <Images size={18} />
-        图片与存储
+        附件、图片与存储
         <ChevronDown size={17} />
       </summary>
       {stats && (
         <>
           <div className="media-total">
-            <b>
-              {stats.images.length} 张图片 · 引用 {stats.count} 次
-            </b>
-            <span>去重后约 {bytes(stats.size)}</span>
+            {(stats.images.length > 0 || !stats.files.count) && (
+              <>
+                <b>
+                  {stats.images.length} 张图片 · 引用 {stats.count} 次
+                </b>
+                <span>去重后约 {bytes(stats.size)}</span>
+              </>
+            )}
             {stats.files.count > 0 && (
               <>
                 <b>
@@ -151,8 +106,7 @@ export function Attachments({
               max={LIMIT}
             />
             <small>
-              新附件单独存储，内容相同的原件只计一次。旧附件仍计入快照。JSON
-              备份包含所有原件。
+              同一原件只计一次。旧附件和内嵌图片计入快照。
               {stats.bytes > LIMIT * 0.9
                 ? "接近或超出传输上限，请先下载原图和附件，再从来源条目中整理。"
                 : ""}
@@ -168,7 +122,14 @@ export function Attachments({
             />
           )}
           {stats.files.count > 0 && (
-            <FileInventory rows={stats.files.rows} open={open} />
+            <FileCenter
+              rows={stats.files.rows}
+              data={data}
+              open={open}
+              save={save}
+              saved={saved}
+              readSizes={readSizes}
+            />
           )}
           {stats.images.length > 0 ? (
             <>

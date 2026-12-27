@@ -79,3 +79,213 @@
     display: none;
   }
 }
+
+.file-inventory {
+  container-type: inline-size;
+}
+.file-inventory:focus {
+  outline: none;
+}
+.file-inventory button:disabled,
+.file-position button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.file-head,
+.file-results {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.file-head .soft,
+.file-inventory .actions button {
+  min-height: 44px;
+}
+.file-audit {
+  display: block;
+  margin: 6px 0 12px;
+}
+.file-tools {
+  display: grid;
+  grid-template-columns: minmax(210px, 2fr) repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.file-tools select,
+.file-tools .file-search input {
+  width: 100%;
+  margin: 0;
+  min-height: 44px;
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+.file-tools .file-search {
+  position: relative;
+  display: block;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.file-search svg {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.file-tools .file-search input {
+  padding-left: 40px;
+}
+.file-results {
+  margin-top: 6px;
+  min-height: 40px;
+}
+.file-results button {
+  font-size: 14px;
+  color: var(--accent);
+  min-height: 44px;
+}
+.file-inventory .file-list {
+  margin-top: 0;
+}
+.file-inventory .file-list li {
+  gap: 2px;
+  padding: 12px 0 6px;
+}
+.file-inventory bdi {
+  font-size: 15px;
+  font-weight: 600;
+}
+.file-icon {
+  border-radius: 11px;
+  background: var(--soft);
+  color: var(--accent);
+  width: 40px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  margin-right: 10px;
+  align-self: flex-start;
+}
+.file-icon[data-type="PDF"],
+.file-icon[data-type="PowerPoint"] {
+  color: var(--gold);
+  background: var(--wash);
+}
+.file-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  gap: 4px 8px;
+}
+.file-meta span {
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--muted);
+}
+.file-meta [data-tone="synced"] {
+  background: var(--soft);
+  color: var(--accent);
+}
+.file-meta [data-tone="error"] {
+  background: var(--wash);
+  color: var(--gold);
+  font-weight: 600;
+}
+.file-inventory .title {
+  justify-content: flex-start;
+  text-align: left;
+  font-size: 13px;
+}
+.file-sorter p {
+  margin: 8px 0;
+}
+.file-sorter .actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.file-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@container (min-width:650px) {
+  .file-inventory > .file-list .file-details {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr);
+    gap: 0 16px;
+    align-items: center;
+  }
+  .file-inventory .file-meta {
+    grid-column: 1;
+  }
+  .file-inventory .title {
+    grid-area: 1 / 2 / 3 / 3;
+    justify-self: start;
+    font-size: 14px;
+  }
+  .file-inventory [role="alert"] {
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width:810px) {
+  .file-tools {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .file-tools .file-search {
+    grid-column: 1/-1;
+  }
+}
+@container (max-width:510px) {
+  .file-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .file-tools select {
+    padding-inline: 7px;
+  }
+  .file-icon {
+    width: 32px;
+    height: 38px;
+    margin-right: 5px;
+  }
+  .file-head .soft {
+    padding-inline: 10px;
+  }
+}
+@container (max-width:285px) {
+  .file-sorter .file-position {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .file-sorter .file-position .file-details {
+    flex: 1 1 100%;
+  }
+}
+@container (max-width:345px) {
+  .file-icon {
+    display: none;
+  }
+  .file-inventory .file-list li {
+    gap: 0;
+  }
+}
+@media (max-width: 520px) {
+  .file-fields .file-position {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .file-fields .file-position .file-details {
+    flex: 1 1 100%;
+  }
+}

@@ -18,6 +18,7 @@ export interface Store {
   name: string;
   load(): Promise<Snapshot | null>;
   original?(key: string, share?: string): Promise<Blob | undefined>;
+  originalSizes?(keys: string[]): Promise<Map<string, number>>;
   recover?(
     revision: number,
     payload: string,
@@ -53,6 +54,11 @@ async function sqliteStore(): Promise<Store> {
   const recovered = await invoke<boolean>("recovered_workspace");
   return {
     name: recovered ? "SQLite · 恢复副本" : "SQLite",
+    async originalSizes() {
+      return new Map(
+        await invoke<[string, number][]>("original_sizes", { recovered }),
+      );
+    },
     async original(key, share) {
       const raw = await invoke<ArrayBuffer | null>("load_original", {
         key,
@@ -201,6 +207,26 @@ async function browserStore(): Promise<Store> {
     recover: recovered
       ? undefined
       : (_, payload, files) => recoverBrowser(db, payload, files),
+    // Read Blob metadata in one transaction. No file text or binary is decoded.
+    originalSizes: (keys) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction("workspace");
+        const table = tx.objectStore("workspace");
+        const result = new Map<string, number>();
+        const prefix = recovered ? "restored-file/" : "file/";
+        for (const sha of keys) {
+          const req = table.get(prefix + sha);
+          req.onsuccess = () => {
+            if (req.result !== undefined)
+              result.set(
+                sha,
+                req.result instanceof Blob ? req.result.size : -1,
+              );
+          };
+        }
+        tx.oncomplete = () => resolve(result);
+        tx.onabort = () => reject(tx.error);
+      }),
     original: (sha) =>
       new Promise((resolve, reject) => {
         const tx = db.transaction("workspace");
@@ -295,6 +321,10 @@ export async function openWorkspace(store: Store, legacy: () => string | null) {
   let dirty = false;
   return {
     name: store.name,
+    async originalSizes(keys: string[]) {
+      if (!store.originalSizes) throw Error("本机存储不支持检查附件");
+      return store.originalSizes(keys);
+    },
     fresh,
     initial,
     save(data: Data) {

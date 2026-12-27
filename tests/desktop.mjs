@@ -101,7 +101,8 @@ await launch(async (p, click) => {
     await cleared();
     await click("设置");
   }
-  await p.locator("#global-key").selectOption("i");
+  const shortcut = p.locator("#global-key");
+  if ((await shortcut.inputValue()) !== "i") await shortcut.selectOption("i");
   await p.getByText(/已注册 · 托盘已启用/).waitFor();
   await p.evaluate(() =>
     window.__TAURI_INTERNALS__.invoke("plugin:event|emit", {
@@ -145,6 +146,39 @@ await launch(async (p, click) => {
     await click("停止同步并忘记此设备");
     await p.getByLabel("设备令牌").waitFor();
     console.log("WebView2 login restored after process restart and forgotten");
+  }
+  if (!process.env.SMOKE_URL) {
+    await p.locator(".attachments summary").click();
+    const center = p.locator(".file-inventory");
+    await center.getByLabel("按文件名或来源查找附件").fill("多文件 " + id);
+    await center.getByLabel("附件类型").selectOption({ label: "PDF" });
+    const meta = center.locator(".file-meta [data-tone]");
+    await meta.waitFor();
+    const expected = await p.evaluate(async (key) => {
+      const [, payload] = await window.__TAURI_INTERNALS__.invoke(
+        "load_workspace",
+        { recovered: false },
+      );
+      const sync = JSON.parse(payload).local?.sync;
+      if (!sync) return "仅本机";
+      return sync.base.items.some((i) => i.files?.some((f) => f.sha256 === key))
+        ? "已同步"
+        : "待上传";
+    }, descriptions[1].sha256);
+    await center
+      .locator(".file-meta")
+      .getByText(expected, { exact: true })
+      .waitFor({ timeout: 5000 })
+      .catch(async (e) => {
+        throw Error(
+          "Expected " + expected + " but saw " + (await meta.textContent()),
+          { cause: e },
+        );
+      });
+    assert.equal(await center.locator(".file-list li").count(), 1);
+    await click("核验原件");
+    await center.getByText(/已核验 .*份独立原件/).waitFor({ timeout: 30000 });
+    console.log("PASS: SQLite attachment metadata, filter and original checks");
   }
   assert.equal(await p.locator("#global-key").inputValue(), "i");
   await p.locator("#global-key").selectOption("off");

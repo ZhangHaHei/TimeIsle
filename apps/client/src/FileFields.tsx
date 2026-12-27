@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Download, Paperclip, X } from "lucide-react";
+import { ArrowUp, ArrowDown, Download, Paperclip, X } from "lucide-react";
 import {
   addFiles,
   bytes,
@@ -10,30 +10,39 @@ import {
   type ItemFile,
 } from "./files";
 import type { Item } from "./model";
+import { moveFile } from "./attachmentCenter";
 import "./files.css";
 
 export function FileRow({
   file,
   children,
+  metadata,
+  leading,
+  controls,
   remove,
   busy,
 }: {
   file: ItemFile;
   children?: ReactNode;
+  metadata?: ReactNode;
+  leading?: ReactNode;
+  controls?: ReactNode;
   remove?: () => void;
   busy?: boolean;
 }) {
   const [failed, fail] = useState(false);
   return (
-    <li>
-      <div>
+    <li className={controls ? "file-position" : undefined}>
+      {leading}
+      <div className="file-details">
         <bdi>{file.name}</bdi>
-        <small>{bytes(fileSize(file))}</small>
+        {metadata ?? <small>{bytes(fileSize(file))}</small>}
         {children}
         {failed && (
           <small role="alert">无法取回原件，请检查本机存储或从备份恢复。</small>
         )}
       </div>
+      {controls}
       <button
         type="button"
         aria-label={"下载附件 " + file.name}
@@ -67,23 +76,82 @@ export function FileRow({
 export function FileList({
   files,
   remove,
+  reorder,
   busy,
 }: {
   files: ItemFile[];
+  reorder?: (files: ItemFile[]) => void;
   remove?: (index: number) => void;
   busy?: boolean;
 }) {
+  const list = useRef<HTMLUListElement>(null);
+  const [position, announce] = useState("");
+  function move(index: number, offset: number) {
+    const to = index + offset;
+    const next = moveFile(files, index, to);
+    if (!reorder || next === files || busy) return;
+    reorder(next);
+    announce(
+      next[to].name +
+        " 已移到第 " +
+        (to + 1) +
+        " 位，共 " +
+        files.length +
+        " 个附件",
+    );
+    requestAnimationFrame(() => {
+      const row = list.current?.children[to];
+      const direction =
+        to + offset < 0 || to + offset >= files.length ? -offset : offset;
+      row
+        ?.querySelector<HTMLButtonElement>('[data-offset="' + direction + '"]')
+        ?.focus();
+    });
+  }
   return (
-    <ul className="file-list">
-      {files.map((file, index) => (
-        <FileRow
-          key={index + file.name}
-          file={file}
-          busy={busy}
-          remove={remove && (() => remove(index))}
-        />
-      ))}
-    </ul>
+    <>
+      <ul className="file-list" ref={list}>
+        {files.map((file, index) => (
+          <FileRow
+            key={"sha256" in file ? file.sha256 : index + file.name}
+            file={file}
+            controls={
+              reorder && files.length > 1 ? (
+                <>
+                  <button
+                    type="button"
+                    data-offset="-1"
+                    aria-label={"上移附件 " + file.name}
+                    title="上移附件"
+                    disabled={busy || index === 0}
+                    onClick={() => move(index, -1)}
+                  >
+                    <ArrowUp />
+                  </button>
+                  <button
+                    type="button"
+                    data-offset="1"
+                    aria-label={"下移附件 " + file.name}
+                    title="下移附件"
+                    disabled={busy || index === files.length - 1}
+                    onClick={() => move(index, 1)}
+                  >
+                    <ArrowDown />
+                  </button>
+                </>
+              ) : undefined
+            }
+            busy={busy}
+            remove={remove && (() => remove(index))}
+          />
+        ))}
+      </ul>
+      {reorder && (
+        <span role="status" className="file-sr">
+          {position}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -187,6 +255,10 @@ export function FileFields({
           <FileList
             files={files}
             busy={busy}
+            reorder={(next) => {
+              update({ files: next });
+              report("");
+            }}
             remove={(index) => {
               const remaining = files.filter((_, i) => i !== index);
               update({ files: remaining.length ? remaining : undefined });

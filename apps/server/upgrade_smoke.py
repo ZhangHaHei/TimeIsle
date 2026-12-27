@@ -13,6 +13,7 @@ if __name__ == "__main__":
     parser.add_argument("--images", action="store_true")
     parser.add_argument("--files", action="store_true")
     parser.add_argument("--originals", action="store_true")
+    parser.add_argument("--center", action="store_true")
     parser.add_argument("--manager", action="store_true")
     parser.add_argument("--trash", action="store_true")
     parser.add_argument("--search", action="store_true")
@@ -32,6 +33,8 @@ if __name__ == "__main__":
         script = "tests/files.mjs"
     if options.originals:
         script = "tests/originals.mjs"
+    if options.center:
+        script = "tests/fileCenter.mjs"
     if options.collection:
         script = "tests/collection.mjs"
     if options.search:

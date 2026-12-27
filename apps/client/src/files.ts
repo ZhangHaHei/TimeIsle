@@ -328,16 +328,22 @@ export function fileSize(file: ItemFile) {
   );
 }
 
+export function fileIdentity(file: ItemFile) {
+  return "body" in file ? file.body : "sha256:" + file.sha256;
+}
+
 export function fileInventory(items: Item[]) {
   const rows = items.flatMap((owner) =>
-    (owner.files ?? []).map((file) => ({ owner, file, size: fileSize(file) })),
+    (owner.files ?? []).map((file, index) => ({
+      owner,
+      index,
+      file,
+      size: fileSize(file),
+    })),
   );
   rows.sort((a, b) => b.size - a.size);
   const unique = new Map(
-    rows.map(({ file, size }) => [
-      "body" in file ? file.body : "sha256:" + file.sha256,
-      size,
-    ]),
+    rows.map(({ file, size }) => [fileIdentity(file), size]),
   );
   return {
     rows,

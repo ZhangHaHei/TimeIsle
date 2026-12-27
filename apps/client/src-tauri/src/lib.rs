@@ -171,6 +171,40 @@ fn with_queue(
     Ok(revision)
 }
 
+fn has_originals(db: &Connection) -> Result<bool, String> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='originals')",
+        [],
+        |r| r.get(0),
+    )
+    .map_err(database_error)
+}
+
+// Only digest and length cross the webview bridge when opening the file center.
+fn stored_sizes(db: &Connection) -> Result<Vec<(String, u64)>, String> {
+    if !has_originals(db)? {
+        return Ok(vec![]);
+    }
+    let mut query = db
+        .prepare("SELECT digest, length(body) FROM originals")
+        .map_err(database_error)?;
+    let rows = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(database_error)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(database_error)
+}
+
+#[tauri::command]
+async fn original_sizes(
+    app: tauri::AppHandle,
+    recovered: bool,
+) -> Result<Vec<(String, u64)>, String> {
+    let path = root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || stored_sizes(&active(&path, recovered)?))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn load_original(
     app: tauri::AppHandle,
@@ -183,14 +217,7 @@ fn load_original(
         return Ok(tauri::ipc::Response::new(bytes));
     }
     let db = active(&root(&app)?, recovered)?;
-    let exists: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='originals')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(database_error)?;
-    let data = if exists {
+    let data = if has_originals(&db)? {
         db.query_row("SELECT body FROM originals WHERE digest=?1", [key], |r| {
             r.get::<_, Vec<u8>>(0)
         })
@@ -365,6 +392,7 @@ pub fn run() {
             recover_workspace,
             load_workspace,
             load_original,
+            original_sizes,
             save_workspace,
             desktop_shortcut,
             shares::pending_shares,

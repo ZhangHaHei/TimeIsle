@@ -1259,6 +1259,8 @@ function App({ workspace }: { workspace: Workspace }) {
           </button>
           <Attachments
             data={d}
+            readSizes={workspace.originalSizes}
+            save={save}
             open={editor}
             saved={d === persisted}
             automatic={auto.enabled}
