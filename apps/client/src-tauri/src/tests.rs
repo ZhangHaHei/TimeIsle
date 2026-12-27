@@ -193,3 +193,49 @@ fn recovery_rechecks_invalid_model_revision() {
     recover(&dir.0, Some(1), SNAPSHOT).unwrap();
     assert_eq!(read(&dir.db()).unwrap(), Some((1, "{}".into())));
 }
+
+#[test]
+fn damaged_recovery_never_seeds_or_reverts_to_the_original() {
+    let dir = TempWorkspace::new();
+    let original = dir.0.join(DB_NAME);
+    let copy = dir.0.join(RECOVERY).join(DB_NAME);
+    let source = b"unreadable primary sqlite";
+    fs::write(&original, source).unwrap();
+    recover(&dir.0, None, SNAPSHOT).unwrap();
+    for damaged in [b"truncated recovery".to_vec(), vec![]] {
+        fs::write(&copy, &damaged).unwrap();
+        assert!(has_recovery(&dir.0).unwrap());
+        assert!(active(&dir.0, true).and_then(|db| read(&db)).is_err());
+        assert_eq!(active(&dir.0, false).unwrap_err(), STALE);
+        assert_eq!(recover(&dir.0, None, SNAPSHOT).unwrap_err(), STALE);
+        assert_eq!(fs::read(&original).unwrap(), source);
+        assert_eq!(fs::read(&copy).unwrap(), damaged);
+    }
+}
+
+#[test]
+fn failed_recovery_write_preserves_both_original_and_last_commit() {
+    let dir = TempWorkspace::new();
+    let original = dir.0.join(DB_NAME);
+    let source = b"unreadable original";
+    fs::write(&original, source).unwrap();
+    recover(&dir.0, None, SNAPSHOT).unwrap();
+    let db = active(&dir.0, true).unwrap();
+    let pages: i64 = db
+        .query_row("PRAGMA page_count", [], |row| row.get(0))
+        .unwrap();
+    db.pragma_update(None, "max_page_count", pages).unwrap();
+    let edit = serde_json::json!({"draft":"x".repeat(256*1024)}).to_string();
+    assert_eq!(write(&db, 1, &edit).unwrap_err(), "storage_full");
+    drop(db);
+    let reopened = active(&dir.0, true).unwrap();
+    assert_eq!(read(&reopened).unwrap(), Some((1, SNAPSHOT.into())));
+    assert_eq!(write(&reopened, 1, &edit).unwrap(), 2);
+    assert_eq!(write(&reopened, 1, &edit).unwrap_err(), STALE);
+    drop(reopened);
+    assert_eq!(
+        read(&active(&dir.0, true).unwrap()).unwrap(),
+        Some((2, edit))
+    );
+    assert_eq!(fs::read(&original).unwrap(), source);
+}

@@ -17,12 +17,15 @@ if __name__ == "__main__":
     parser.add_argument("--collection", action="store_true")
     parser.add_argument("--timers", action="store_true")
     parser.add_argument("--windows-timers", action="store_true")
+    parser.add_argument("--background-timers", action="store_true")
     options = parser.parse_args()
     script = "tests/manager.mjs" if options.manager else (
         "tests/images.mjs" if options.images else "tests/upgrade.mjs"
     )
     if options.timers or options.windows_timers:
         script = "tests/timerConflict.mjs"
+    if options.background_timers:
+        script = "tests/backgroundTimers.mjs"
     if options.collection:
         script = "tests/collection.mjs"
     if options.search:
@@ -41,4 +44,5 @@ if __name__ == "__main__":
                 if script != "tests/timerConflict.mjs":
                     parser.error("--windows-timers requires the dedicated timer scenario")
                 command.append("--windows")
-            subprocess.run(command, env=env, check=True, timeout=100)
+            timeout = 240 if options.background_timers else 100
+            subprocess.run(command, env=env, check=True, timeout=timeout)
