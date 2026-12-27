@@ -73,7 +73,7 @@ test("Android generation adds optional exact alarm permission once, including ex
   const manifest = join(main, "AndroidManifest.xml");
   mkdirSync(java, { recursive: true });
   mkdirSync(join(root, "mobile/android"), { recursive: true });
-  for (const file of ["ShareActivity", "TimeIsleAlerts"])
+  for (const file of ["ShareActivity", "ShareBatch", "TimeIsleAlerts"])
     writeFileSync(join(root, "mobile/android", file + ".kt"), "");
   writeFileSync(join(tauri, "tauri.conf.json"), '{"identifier":"test.app"}');
   writeFileSync(
@@ -97,6 +97,28 @@ test("Android generation adds optional exact alarm permission once, including ex
       "<manifest><application>" + previous + "</application></manifest>",
     );
     const result = generate();
+    assert.equal(generate(), result);
+    assert.equal(result.match(/ShareActivity"/g)?.length, 1);
+    assert.equal(
+      result.match(/android.intent.action.SEND_MULTIPLE"/g)?.length,
+      1,
+    );
+    assert.match(result, /application\/pdf/);
+    assert.match(
+      result,
+      /application\/vnd.openxmlformats-officedocument.wordprocessingml.document/,
+    );
+    assert.doesNotMatch(
+      result,
+      /READ_EXTERNAL_STORAGE|READ_MEDIA_|MANAGE_EXTERNAL_STORAGE/,
+    );
+    writeFileSync(
+      manifest,
+      result.replace(
+        /<activity [\s\S]*?<\/activity>/,
+        '<activity android:name="com.zhanghahei.timeisle.ShareActivity"><intent-filter/></activity>',
+      ),
+    );
     assert.equal(generate(), result);
     assert.equal(
       result.match(/android\.permission\.SCHEDULE_EXACT_ALARM"/g)?.length,

@@ -599,7 +599,12 @@ function App({ workspace }: { workspace: Workspace }) {
   }, [modal, page]);
   const androidAlerts = useAndroidAlerts(persisted);
   const auto = useAutoSync(d, d === persisted && !modal && !error, set);
-  useShares(persisted, set, toast);
+  const shares = useShares(
+    persisted,
+    d === persisted && !modal && !error,
+    set,
+    toast,
+  );
   const controls = useDesktop(workspace, modal, persisted === d, (command) => {
     if (command === "capture") create("收件箱");
     if (command === "task") create("待办", { date: today });
@@ -2529,6 +2534,25 @@ function App({ workspace }: { workspace: Workspace }) {
           </button>
         </div>
         <article>
+          {shares.notice && (
+            <div role="alert" className="feedback">
+              <span>{shares.notice}</span>
+              {shares.confirming && shares.discard ? (
+                <>
+                  <span>将移除这一批暂存文件，原应用中的文件会保留。</span>
+                  <button onClick={shares.cancel}>取消</button>
+                  <button onClick={shares.discard}>确认放弃分享</button>
+                </>
+              ) : (
+                <>
+                  <button onClick={shares.retry}>重试收件</button>
+                  {shares.discard && (
+                    <button onClick={shares.discard}>放弃这次分享</button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
           {auto.warning && (
             <div role="alert" className="feedback">
               {auto.warning}{" "}

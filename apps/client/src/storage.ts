@@ -17,7 +17,7 @@ type Snapshot = [revision: number, payload: string];
 export interface Store {
   name: string;
   load(): Promise<Snapshot | null>;
-  original?(key: string): Promise<Blob | undefined>;
+  original?(key: string, share?: string): Promise<Blob | undefined>;
   recover?(
     revision: number,
     payload: string,
@@ -47,15 +47,16 @@ async function nativeFiles(files: OriginalChanges) {
   const originals: Record<string, string> = {};
   for (const [key, blob] of files.writes)
     originals[key] = base64Of(new Uint8Array(await blob.arrayBuffer()));
-  return { originals, keep: files.keep };
+  return { originals, keep: files.keep, queued: files.queued };
 }
 async function sqliteStore(): Promise<Store> {
   const recovered = await invoke<boolean>("recovered_workspace");
   return {
     name: recovered ? "SQLite · 恢复副本" : "SQLite",
-    async original(key) {
+    async original(key, share) {
       const raw = await invoke<ArrayBuffer | null>("load_original", {
         key,
+        share,
         recovered,
       });
       if (!raw) return undefined;

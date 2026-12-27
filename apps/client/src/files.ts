@@ -138,7 +138,14 @@ export async function hashBytes(buffer: ArrayBuffer) {
 
 // A draft or sync preview keeps its own bytes. Cancelling it never writes to disk.
 const pending = new WeakMap<Original, Blob>();
-let load: ((key: string) => Promise<Blob | undefined>) | undefined;
+// A native share already has durable bytes. Keep the private queue id out of
+// items, sync payloads and backups. SQLite imports directly from the queue.
+const queued = new WeakMap<Original, string>();
+export function markQueued(refs: Original[], id: string) {
+  for (const ref of refs) queued.set(ref, id);
+}
+let load:
+  ((key: string, share?: string) => Promise<Blob | undefined>) | undefined;
 export function useOriginalStore(reader: typeof load) {
   load = reader;
 }
@@ -213,7 +220,8 @@ export async function bindOriginal(refs: Original[], blob: Blob) {
 }
 export async function localOriginal(refs: Original[]) {
   for (const f of refs) if (pending.has(f)) return pending.get(f)!;
-  return load?.(refs[0].sha256);
+  const source = refs.find((f) => queued.has(f));
+  return load?.(refs[0].sha256, source && queued.get(source));
 }
 export async function originalBlob(refs: Original[]) {
   const blob = await localOriginal(refs);
@@ -228,6 +236,8 @@ export function carryOriginals(source: Snapshot, target: Snapshot) {
   for (const [key, refs] of groupOriginals(target.items)) {
     const old = groups.get(key)?.find((f) => pending.has(f));
     if (old) for (const f of refs) pending.set(f, pending.get(old)!);
+    const staged = groups.get(key)?.find((f) => queued.has(f));
+    if (staged) markQueued(refs, queued.get(staged)!);
   }
 }
 export function originalChanges(data: Data) {
@@ -238,16 +248,25 @@ export function originalChanges(data: Data) {
     ...(data.trash ?? []).flatMap((e) => ("item" in e ? [e.item] : [])),
   ]);
   const writes = new Map<string, Blob>();
+  const batches: Record<string, string> = {};
   for (const [key, refs] of groups) {
     const draft = refs.find((f) => pending.has(f));
     if (draft) writes.set(key, pending.get(draft)!);
+    else {
+      const source = refs.find((f) => queued.has(f));
+      if (source) batches[key] = queued.get(source)!;
+    }
   }
   return {
     keep: [...groups.keys()],
     writes,
+    queued: batches,
     release() {
       for (const refs of groups.values())
-        for (const f of refs) pending.delete(f);
+        for (const f of refs) {
+          pending.delete(f);
+          queued.delete(f);
+        }
     },
   };
 }

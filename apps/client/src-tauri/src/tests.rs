@@ -290,3 +290,53 @@ fn originals_are_atomic_deduplicated_and_collected_after_last_reference() {
         b"offline"
     );
 }
+
+#[test]
+fn native_queue_rollback_retry_and_restart() {
+    let dir = TempWorkspace::new();
+    let db = dir.db();
+    let queue = dir.0.join("incoming");
+    let id = "1d13c831-074b-4153-a0d4-b9a57e8b0afe";
+    let bundle = queue.join(format!("{id}.share"));
+    fs::create_dir_all(&bundle).unwrap();
+    let a = original_digest(b"shared file");
+    let b = original_digest(b"other");
+    fs::write(bundle.join(format!("{a}.bin")), b"shared file").unwrap();
+    fs::write(bundle.join(format!("{b}.bin")), b"damaged").unwrap();
+    let source = HashMap::from([(a.clone(), id.to_string()), (b.clone(), id.to_string())]);
+    let keep = vec![a.clone(), b.clone()];
+    let save = || {
+        with_queue(
+            &db,
+            0,
+            SNAPSHOT,
+            Originals::new(),
+            keep.clone(),
+            Some((&queue, source.clone())),
+        )
+    };
+    assert_eq!(save().unwrap_err(), "invalid_original");
+    assert_eq!(read(&db).unwrap(), None);
+    assert!(bundle.join(format!("{a}.bin")).is_file());
+    fs::write(bundle.join(format!("{b}.bin")), b"other").unwrap();
+    assert_eq!(save().unwrap(), 1);
+    assert_eq!(save().unwrap_err(), STALE);
+    assert_eq!(read(&db).unwrap().unwrap().0, 1);
+    drop(db);
+    fs::remove_dir_all(bundle).unwrap();
+    let reopened = dir.db();
+    assert_eq!(
+        reopened
+            .query_row("SELECT count(*) FROM originals", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        reopened
+            .query_row("SELECT body FROM originals WHERE digest=?1", [a], |row| row
+                .get::<_, Vec<u8>>(0))
+            .unwrap(),
+        b"shared file"
+    );
+}

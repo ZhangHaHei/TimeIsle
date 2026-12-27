@@ -6,31 +6,50 @@ const manifest = readFileSync(path, "utf8");
 const activity = "com.zhanghahei.timeisle.ShareActivity";
 if (!manifest.includes("</application>"))
   throw Error("未找到 Android application");
-if (!manifest.includes(activity))
-  writeFileSync(
-    path,
-    manifest.replace(
+const supported = [
+  "text/plain",
+  "text/markdown",
+  "image/*",
+  "application/pdf",
+  "application/octet-stream",
+  ...[
+    "wordprocessingml.document",
+    "spreadsheetml.sheet",
+    "presentationml.presentation",
+  ].map((suffix) => "application/vnd.openxmlformats-officedocument." + suffix),
+];
+function filter(action, types) {
+  return [
+    "      <intent-filter>",
+    '        <action android:name="android.intent.action.' + action + '"/>',
+    '        <category android:name="android.intent.category.DEFAULT"/>',
+    ...types.map((type) => '        <data android:mimeType="' + type + '"/>'),
+    "      </intent-filter>",
+  ].join("\n");
+}
+// Mixed selections are commonly sent as */*. Validate every selected stream before accepting it.
+const declarationShare = [
+  '<activity android:name="' + activity + '" android:exported="true"',
+  '              android:excludeFromRecents="true" android:taskAffinity=""',
+  '              android:configChanges="orientation|screenSize|keyboardHidden"',
+  '              android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">',
+  filter("SEND", supported),
+  filter("SEND_MULTIPLE", ["*/*"]),
+  "    </activity>",
+].join("\n");
+const prior =
+  /<activity\s+android:name="com\.zhanghahei\.timeisle\.ShareActivity"[^>]*>[\s\S]*?<\/activity>/;
+if (manifest.includes(activity) && !prior.test(manifest))
+  throw Error("无法更新已有 Android 分享入口");
+let current = prior.test(manifest)
+  ? manifest.replace(prior, declarationShare)
+  : manifest.replace(
       "</application>",
-      `
-    <activity android:name="${activity}" android:exported="true"
-              android:excludeFromRecents="true" android:taskAffinity=""
-              android:configChanges="orientation|screenSize|keyboardHidden"
-              android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
-      <intent-filter>
-        <action android:name="android.intent.action.SEND"/>
-        <category android:name="android.intent.category.DEFAULT"/>
-        <data android:mimeType="text/plain"/>
-        <data android:mimeType="image/*"/>
-      </intent-filter>
-    </activity>
-  </application>`,
-    ),
-  );
+      "    " + declarationShare + "\n  </application>",
+    );
 mkdirSync(dir, { recursive: true });
-copyFileSync("mobile/android/ShareActivity.kt", dir + "/ShareActivity.kt");
-
-copyFileSync("mobile/android/TimeIsleAlerts.kt", dir + "/TimeIsleAlerts.kt");
-let current = readFileSync(path, "utf8");
+for (const file of ["ShareActivity", "ShareBatch", "TimeIsleAlerts"])
+  copyFileSync("mobile/android/" + file + ".kt", dir + "/" + file + ".kt");
 for (const permission of [
   "ACCESS_NETWORK_STATE",
   "POST_NOTIFICATIONS",

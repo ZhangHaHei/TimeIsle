@@ -106,6 +106,17 @@ fn with_originals(
     originals: Originals,
     keep: Vec<String>,
 ) -> Result<i64, String> {
+    with_queue(db, expected, payload, originals, keep, None)
+}
+
+fn with_queue(
+    db: &Connection,
+    expected: i64,
+    payload: &str,
+    originals: Originals,
+    keep: Vec<String>,
+    queue: Option<(&Path, HashMap<String, String>)>,
+) -> Result<i64, String> {
     let tx = db.unchecked_transaction().map_err(database_error)?;
     let revision = write(&tx, expected, payload)?;
     tx.execute_batch(
@@ -113,6 +124,19 @@ fn with_originals(
     )
     .map_err(database_error)?;
     let mut keep: HashSet<_> = keep.into_iter().collect();
+    if let Some((path, batches)) = queue {
+        for (key, id) in batches {
+            if !keep.contains(&key) || originals.contains_key(&key) {
+                return Err("invalid_original".into());
+            }
+            let bytes = shares::original(path, &id, &key)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO originals VALUES(?1,?2)",
+                params![key, bytes],
+            )
+            .map_err(database_error)?;
+        }
+    }
     for (key, encoded) in originals {
         if !keep.contains(&key) {
             return Err("invalid_original".into());
@@ -152,7 +176,12 @@ fn load_original(
     app: tauri::AppHandle,
     recovered: bool,
     key: String,
+    share: Option<String>,
 ) -> Result<tauri::ipc::Response, String> {
+    if let Some(id) = share {
+        let bytes = shares::original(&shares::directory(&app)?, &id, &key)?;
+        return Ok(tauri::ipc::Response::new(bytes));
+    }
     let db = active(&root(&app)?, recovered)?;
     let exists: bool = db
         .query_row(
@@ -280,21 +309,36 @@ fn load_workspace(
 }
 
 #[tauri::command]
-fn save_workspace(
+async fn save_workspace(
     app: tauri::AppHandle,
     expected: i64,
     payload: String,
     recovered: Option<bool>,
     originals: Originals,
     keep: Vec<String>,
+    queued: Option<HashMap<String, String>>,
 ) -> Result<i64, String> {
-    with_originals(
-        &active(&root(&app)?, recovered.unwrap_or(false))?,
-        expected,
-        &payload,
-        originals,
-        keep,
-    )
+    let path = root(&app)?;
+    let source = match queued.filter(|v| !v.is_empty()) {
+        Some(batch) => Some((shares::directory(&app)?, batch)),
+        None => None,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = active(&path, recovered.unwrap_or(false))?;
+        match source {
+            Some((queue, batch)) => with_queue(
+                &db,
+                expected,
+                &payload,
+                originals,
+                keep,
+                Some((&queue, batch)),
+            ),
+            None => with_originals(&db, expected, &payload, originals, keep),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

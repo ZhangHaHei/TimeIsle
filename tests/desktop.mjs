@@ -1,4 +1,5 @@
 import { mkdir, writeFile, access } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import assert from "node:assert/strict";
@@ -24,6 +25,49 @@ await writeFile(
   JSON.stringify({ title: "分享 " + id, note: "https://example.org" }),
   { flag: "wx" },
 );
+const batchId = crypto.randomUUID();
+const shareDir = resolve(queue, batchId + ".share");
+const fixtureFiles = [
+  ["说明.md", Buffer.from("共享笔记")],
+  ["资料.pdf", Buffer.from("%PDF-1.7\n示例")],
+];
+const descriptions = fixtureFiles.map(([name, bytes]) => ({
+  name,
+  size: bytes.length,
+  sha256: createHash("sha256").update(bytes).digest("hex"),
+}));
+async function enqueue(missing = false) {
+  await mkdir(shareDir);
+  await writeFile(
+    resolve(shareDir, "share.json"),
+    JSON.stringify({
+      title: "多文件 " + id,
+      note: "补充说明",
+      files: descriptions,
+    }),
+  );
+  for (let i = 0; i < fixtureFiles.length; i++) {
+    if (i === 1 && missing) continue;
+    await writeFile(
+      resolve(shareDir, descriptions[i].sha256 + ".bin"),
+      fixtureFiles[i][1],
+    );
+  }
+}
+async function cleared() {
+  for (let n = 0; n < 100; n++) {
+    if (
+      !(await access(shareDir).then(
+        () => true,
+        () => false,
+      ))
+    )
+      return;
+    await wait(50);
+  }
+  assert.fail("share was not acknowledged");
+}
+if (!process.env.SMOKE_URL) await enqueue(true);
 await launch(async (p, click) => {
   if (process.env.SMOKE_URL) {
     await p.locator(".syncbox summary").click();
@@ -38,6 +82,23 @@ await launch(async (p, click) => {
     await p.getByText("停止同步并忘记此设备", { exact: true }).waitFor();
     await click("收件箱");
     await p.getByText("手机离线记录", { exact: true }).first().waitFor();
+    await click("设置");
+  }
+  if (!process.env.SMOKE_URL) {
+    await p.getByText(/分享内容不完整/).waitFor();
+    await access(shareDir);
+    await click("收件箱");
+    await p.getByText("分享 " + id, { exact: true }).waitFor();
+    await click("放弃这次分享");
+    await click("取消");
+    await access(shareDir);
+    await writeFile(
+      resolve(shareDir, descriptions[1].sha256 + ".bin"),
+      fixtureFiles[1][1],
+    );
+    await click("重试收件");
+    await p.getByText("多文件 " + id, { exact: true }).waitFor();
+    await cleared();
     await click("设置");
   }
   await p.locator("#global-key").selectOption("i");
@@ -75,6 +136,8 @@ await launch(async (p, click) => {
   await click("暂停");
   await p.getByText(/已暂停/).waitFor();
 });
+// Replay the same delivery after the workspace has committed, as if acknowledgement was interrupted.
+if (!process.env.SMOKE_URL) await enqueue();
 await launch(async (p, click) => {
   if (process.env.SMOKE_URL) {
     await p.locator(".syncbox summary").click();
@@ -92,6 +155,47 @@ await launch(async (p, click) => {
   await p.getByText(id, { exact: true }).waitFor();
   await p.getByText("分享 " + id, { exact: true }).waitFor();
   await assert.rejects(access(shared), { code: "ENOENT" });
+  if (!process.env.SMOKE_URL) {
+    await cleared();
+    assert.equal(await p.getByText("多文件 " + id, { exact: true }).count(), 1);
+    const verified = await p.evaluate(
+      async ({ title, files }) => {
+        const { invoke } = window.__TAURI_INTERNALS__;
+        const [, payload] = await invoke("load_workspace", {
+          recovered: false,
+        });
+        const rows = JSON.parse(payload).items.filter((i) => i.title === title);
+        if (
+          rows.length !== 1 ||
+          rows[0].note !== "补充说明" ||
+          rows[0].files.length !== files.length
+        )
+          return false;
+        for (const { name, sha256 } of files) {
+          if (
+            !rows[0].files.some((f) => f.name === name && f.sha256 === sha256)
+          )
+            return false;
+          const raw = await invoke("load_original", {
+            key: sha256,
+            recovered: false,
+          });
+          const hash = await crypto.subtle.digest("SHA-256", raw);
+          const hex = Array.from(new Uint8Array(hash), (b) =>
+            b.toString(16).padStart(2, "0"),
+          ).join("");
+          if (hex !== sha256) return false;
+        }
+        return true;
+      },
+      { title: "多文件 " + id, files: descriptions },
+    );
+    assert.ok(verified);
+    console.log(
+      "PASS: pending batch skipped, retry after missing file, duplicate delivery after restart, both originals verified",
+    );
+  }
+
   if (!process.env.SMOKE_URL) {
     const ok = await p.evaluate(async (title) => {
       const { invoke } = window.__TAURI_INTERNALS__;
