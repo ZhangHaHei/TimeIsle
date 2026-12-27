@@ -48,7 +48,12 @@ let current = prior.test(manifest)
       "    " + declarationShare + "\n  </application>",
     );
 mkdirSync(dir, { recursive: true });
-for (const file of ["ShareActivity", "ShareBatch", "TimeIsleAlerts"])
+for (const file of [
+  "ShareActivity",
+  "ShareBatch",
+  "TimeIsleAlerts",
+  "TimeIsleFiles",
+])
   copyFileSync("mobile/android/" + file + ".kt", dir + "/" + file + ".kt");
 for (const permission of [
   "ACCESS_NETWORK_STATE",

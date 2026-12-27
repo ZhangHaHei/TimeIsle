@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { saveAndroid, SaveError } from "../apps/client/src/downloadFile.ts";
 import { readReport } from "../apps/client/src/reminderReport.ts";
 import { observeConnectivity } from "../apps/client/src/connectivity.ts";
 
@@ -73,7 +74,12 @@ test("Android generation adds optional exact alarm permission once, including ex
   const manifest = join(main, "AndroidManifest.xml");
   mkdirSync(java, { recursive: true });
   mkdirSync(join(root, "mobile/android"), { recursive: true });
-  for (const file of ["ShareActivity", "ShareBatch", "TimeIsleAlerts"])
+  for (const file of [
+    "ShareActivity",
+    "ShareBatch",
+    "TimeIsleAlerts",
+    "TimeIsleFiles",
+  ])
     writeFileSync(join(root, "mobile/android", file + ".kt"), "");
   writeFileSync(join(tauri, "tauri.conf.json"), '{"identifier":"test.app"}');
   writeFileSync(
@@ -175,5 +181,87 @@ test("Android 时间报告只接受完整时间对与通知类别状态，不接
     { submitted: 8.65e15 },
   ]) {
     assert.equal(readReport(JSON.stringify({ ...r, ...fields })), null);
+  }
+});
+
+test("Android 另存附件等用户选址，再依次写入并等待最终确认", async () => {
+  const bytes = Buffer.alloc(455001);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+  const parts = [];
+  let position = 0;
+  let opened;
+  const bridge = {
+    onmessage: null,
+    postMessage(raw) {
+      const cmd = JSON.parse(raw);
+      const ok = () =>
+        bridge.onmessage({
+          data: JSON.stringify({ status: "ok", id: cmd.id, offset: position }),
+        });
+      if (cmd.action === "choose") {
+        assert.equal(cmd.name, "附件.pdf");
+        assert.equal(cmd.size, bytes.length);
+        assert.ok(!cmd.bytes);
+        bridge.onmessage({
+          data: JSON.stringify({ id: "old", status: "cancel" }),
+        });
+        opened = ok;
+      } else {
+        assert.equal(cmd.action, "write");
+        assert.equal(cmd.offset, position);
+        const part = Buffer.from(cmd.bytes, "base64");
+        assert.ok(part.length <= 192 * 1024);
+        position += part.length;
+        parts.push(part);
+        queueMicrotask(ok);
+      }
+    },
+  };
+  const blob = new Blob([bytes]);
+  const writing = saveAndroid(bridge, "附件.pdf", blob);
+  await assert.rejects(saveAndroid(bridge, "附件.pdf", blob), /上一份/);
+  assert.equal(position, 0);
+  opened();
+  assert.equal(await writing, "saved");
+  assert.equal(parts.length, 3);
+  assert.deepEqual(Buffer.concat(parts), bytes);
+  assert.equal(bridge.onmessage, null);
+});
+
+test("Android 取消选址不发文件内容，写入失败或返回错误偏移可重新另存", async () => {
+  for (const mode of ["cancel", "error", "wrong", "throw"]) {
+    const actions = [];
+    const bridge = {
+      onmessage: null,
+      postMessage(raw) {
+        const cmd = JSON.parse(raw);
+        actions.push(cmd.action);
+        if (cmd.action === "abort") return;
+        const choosing = cmd.action === "choose";
+        if (mode === "throw" && !choosing) throw Error("disconnected");
+        const status =
+          choosing && mode === "cancel"
+            ? "cancel"
+            : !choosing && mode === "error"
+              ? "error"
+              : "ok";
+        bridge.onmessage({
+          data: JSON.stringify({
+            id: cmd.id,
+            status,
+            offset: choosing ? 0 : 100,
+          }),
+        });
+      },
+    };
+    const result = saveAndroid(bridge, "图纸.txt", new Blob(["test"]));
+    if (mode === "cancel") {
+      assert.equal(await result, "cancel");
+      assert.deepEqual(actions, ["choose"]);
+    } else {
+      await assert.rejects(result, SaveError);
+      assert.deepEqual(actions, ["choose", "write", "abort"]);
+    }
+    assert.equal(bridge.onmessage, null);
   }
 });

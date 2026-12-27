@@ -46,6 +46,7 @@ object TimeIsleAlerts {
     fun attach(activity: ComponentActivity, web: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         val origins = setOf("http://tauri.localhost", "https://tauri.localhost")
+        TimeIsleFiles.attach(activity, web, origins)
         // WebView may keep reporting navigator.onLine=true without a default route.
         // Keep the reply channel scoped to the trusted main frame that subscribed.
         val connectivity = activity.getSystemService(ConnectivityManager::class.java)

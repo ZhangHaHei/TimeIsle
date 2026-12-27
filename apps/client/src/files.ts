@@ -360,20 +360,6 @@ export function bytes(size: number) {
       : (size / 1048576).toFixed(2) + " MiB";
 }
 
-export async function downloadFile(file: ItemFile) {
-  const original =
-    "body" in file ? bytesOf(atob(file.body)) : await originalBlob([file]);
-  const blob = new Blob([original], { type: "application/octet-stream" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = file.name;
-  try {
-    link.click();
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-  }
-}
-
 // Only migrate active entries after an explicit preview. The checkpoint
 // retains the old snapshot, including the inline bytes, for local rollback.
 export async function separateFiles(items: Item[]) {

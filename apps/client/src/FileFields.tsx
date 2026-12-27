@@ -3,13 +3,13 @@ import { ArrowUp, ArrowDown, Download, Paperclip, X } from "lucide-react";
 import {
   addFiles,
   bytes,
-  downloadFile,
   fileAccept,
   fileCount,
   fileSize,
   type ItemFile,
 } from "./files";
 import type { Item } from "./model";
+import { downloadFile, SaveError } from "./downloadFile";
 import { moveFile } from "./attachmentCenter";
 import "./files.css";
 
@@ -30,7 +30,9 @@ export function FileRow({
   remove?: () => void;
   busy?: boolean;
 }) {
-  const [failed, fail] = useState(false);
+  const [failed, fail] = useState("");
+  const [status, report] = useState("");
+  const downloading = status === "正在保存…";
   return (
     <li className={controls ? "file-position" : undefined}>
       {leading}
@@ -38,21 +40,28 @@ export function FileRow({
         <bdi>{file.name}</bdi>
         {metadata ?? <small>{bytes(fileSize(file))}</small>}
         {children}
-        {failed && (
-          <small role="alert">无法取回原件，请检查本机存储或从备份恢复。</small>
-        )}
+        {failed && <small role="alert">{failed}</small>}
+        {status && <small role="status">{status}</small>}
       </div>
       {controls}
       <button
         type="button"
         aria-label={"下载附件 " + file.name}
         title="下载附件"
+        disabled={downloading}
         onClick={async () => {
+          fail("");
+          report("正在保存…");
           try {
-            await downloadFile(file);
-            fail(false);
-          } catch {
-            fail(true);
+            const result = await downloadFile(file);
+            report(result === "saved" ? "已另存附件" : "");
+          } catch (e) {
+            report("");
+            fail(
+              e instanceof SaveError
+                ? e.message
+                : "无法取回原件，请检查本机存储或从备份恢复。",
+            );
           }
         }}
       >
