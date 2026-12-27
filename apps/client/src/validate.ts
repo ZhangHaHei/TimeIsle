@@ -1,3 +1,4 @@
+import { validFiles } from "./files";
 import { validTags } from "./tags";
 import { validLinks } from "./library";
 import { validGrowth } from "./growth";
@@ -23,6 +24,7 @@ function validate(d: Data): Data {
         i &&
         kinds.includes(i.kind) &&
         validLinks(i) &&
+        (i.files === undefined || validFiles(i.files)) &&
         (i.tags === undefined || validTags(i.tags)) &&
         (i.demo === undefined || typeof i.demo === "boolean") &&
         (i.completedAt === undefined ||

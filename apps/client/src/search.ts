@@ -55,13 +55,17 @@ export function buildIndex(items: Item[], logs: Log[]): Hit[] {
       details: [
         i.dir,
         i.category,
+        i.files?.map((file) => file.name).join("、"),
         names.get(i.project),
         i.date && "计划 " + i.date,
         i.due && "截止 " + i.due,
       ]
         .filter(Boolean)
         .join(" · "),
-      image: !!i.image || i.note !== body,
+      image:
+        !!i.image ||
+        i.note !== body ||
+        !!i.files?.some((file) => /\.(png|jpe?g|webp)$/i.test(file.name)),
     };
   });
   for (const l of logs) {
@@ -108,6 +112,7 @@ export const shortcuts = [
   "待续记录",
   "未读资料",
   "含图片",
+  "含附件",
   "未加标签",
 ] as const;
 export type Filters = {
@@ -140,6 +145,8 @@ function quick(hit: Hit, choice: string, today: string) {
       return hit.kind === "时间记录" && hit.state === "待续";
     case "未读资料":
       return hit.kind === "资料库" && hit.state === "未读";
+    case "含附件":
+      return "files" in hit.record && !!hit.record.files?.length;
     case "含图片":
       return hit.image;
     case "未加标签":

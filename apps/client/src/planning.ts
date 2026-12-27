@@ -40,6 +40,8 @@ export function complete(
       ...task,
       id,
       series,
+      // Direct attachments belong to this occurrence. Shared source links persist.
+      files: undefined,
       monthDay,
       created: today,
       date: next,

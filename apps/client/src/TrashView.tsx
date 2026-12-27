@@ -1,5 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { fitsAttachments } from "./backup";
+import { FileList } from "./FileFields";
 import { ArchiveRestore, Trash2, ListChecks, Search } from "lucide-react";
+import { noteText } from "./library";
+import { fold } from "./tags";
 import {
   kinds,
   duration,
@@ -34,6 +38,7 @@ const detail = (i: Item | Log) =>
     ? [
         i.kind,
         i.dir,
+        i.files?.length ? i.files.length + " 个附件" : null,
         i.done ? "已完成" : null,
         i.archived ? "已归档" : null,
         i.demo ? "示例" : null,
@@ -73,14 +78,16 @@ export function TrashView({
         content: "item" in entry ? entry.item : entry.log,
         entry,
       }));
-  const needle = query.toLowerCase().trim();
+  const needle = fold(query.trim());
   const result = rows.filter(
     ({ content: i, entry }) =>
       (!filter || kind(i) === filter) &&
       (!older || (entry && now - entry.at >= retention)) &&
       (!needle ||
-        i.title.toLowerCase().includes(needle) ||
-        i.note.toLowerCase().includes(needle)),
+        fold(i.title).includes(needle) ||
+        ("kind" in i &&
+          i.files?.some((file) => fold(file.name).includes(needle))) ||
+        fold(noteText(i.note)).includes(needle)),
   );
   const eligible = result.filter((r) => !r.locked);
   const picked = eligible.filter((r) => selection.has(r.content));
@@ -121,8 +128,8 @@ export function TrashView({
           <Search />
           <input
             type="search"
-            aria-label="搜索标题或备注"
-            placeholder="搜索标题或备注"
+            aria-label="搜索标题、备注或文件名"
+            placeholder="搜索标题、备注或文件名"
             value={query}
             onChange={(e) => {
               search(e.target.value);
@@ -195,37 +202,40 @@ export function TrashView({
             </div>
           </div>
           {result.slice(0, limit).map(({ content: i, key, entry, locked }) => (
-            <label className="trash-row" key={key}>
-              <input
-                type="checkbox"
-                aria-label={"选择 " + i.title}
-                disabled={locked}
-                checked={!locked && selection.has(i)}
-                onChange={() => {
-                  const next = new Set(selection);
-                  if (next.has(i)) next.delete(i);
-                  else next.add(i);
-                  select(next);
-                }}
-              />
-              <span>
-                <b>{i.title}</b>
-                <small>
-                  {detail(i)}
-                  {locked && " · 专注中，暂不可移除"}
-                </small>
-                {i.note && (
-                  <small className="trash-note">
-                    {i.note.slice(0, 140).replace(/data:image.*/, "[图片]")}
+            <div className="trash-entry" key={key}>
+              <label className="trash-row">
+                <input
+                  type="checkbox"
+                  aria-label={"选择 " + i.title}
+                  disabled={locked}
+                  checked={!locked && selection.has(i)}
+                  onChange={() => {
+                    const next = new Set(selection);
+                    if (next.has(i)) next.delete(i);
+                    else next.add(i);
+                    select(next);
+                  }}
+                />
+                <span>
+                  <b>{i.title}</b>
+                  <small>
+                    {detail(i)}
+                    {locked && " · 专注中，暂不可移除"}
+                  </small>
+                  {i.note && (
+                    <small className="trash-note">
+                      {i.note.slice(0, 140).replace(/data:image.*/, "[图片]")}
+                    </small>
+                  )}
+                </span>
+                {entry && (
+                  <small>
+                    {entry.remote ? "同步移除" : "本机删除"} · {stamp(entry.at)}
                   </small>
                 )}
-              </span>
-              {entry && (
-                <small>
-                  {entry.remote ? "同步移除" : "本机删除"} · {stamp(entry.at)}
-                </small>
-              )}
-            </label>
+              </label>
+              {"kind" in i && i.files && <FileList files={i.files} />}
+            </div>
           ))}
           {result.length > limit && (
             <button className="soft" onClick={() => more(limit + 50)}>
@@ -249,7 +259,14 @@ export function TrashView({
 function operation(plan: BatchPlan) {
   const { base, rows, action } = plan;
   const entries = rows.flatMap((r) => (r.entry ? [r.entry] : []));
-  if (action === "恢复所选") return restore(base, entries);
+  if (action === "恢复所选") {
+    const restored = restore(base, entries);
+    if (!fitsAttachments(base, restored.data))
+      throw Error(
+        "恢复后工作区将超过 32 MiB，可先在回收站下载附件，再减少所选条目或整理工作区",
+      );
+    return restored;
+  }
   if (action === "彻底删除")
     return { data: discard(base, entries), warnings: [] };
   const items = rows.flatMap((r) => ("kind" in r.content ? [r.content] : []));
@@ -276,21 +293,28 @@ export function TrashPreview({
 }) {
   const { rows, action } = plan;
   const logs = rows.flatMap((r) => ("sec" in r.content ? [r.content] : []));
+  const files = rows.reduce(
+    (count, { content }) =>
+      count + ("kind" in content ? (content.files?.length ?? 0) : 0),
+    0,
+  );
   const [reviewed, review] = useState(false);
   const purge = action === "彻底删除";
   const [failure, fail] = useState("");
-  let problem = failure;
-  let warnings: string[] = [];
-  try {
-    if (current !== plan.base) throw Error("工作区已变化，请重新选择");
-    warnings = operation(plan).warnings;
-  } catch (e) {
-    problem = (e as Error).message;
-  }
+  const { warnings, error } = useMemo(() => {
+    try {
+      if (current !== plan.base) throw Error("工作区已变化，请重新选择");
+      return { warnings: operation(plan).warnings, error: "" };
+    } catch (e) {
+      return { warnings: [], error: (e as Error).message };
+    }
+  }, [current, plan]);
+  const problem = failure || error;
   return (
     <div className="trash-preview">
       <b>
         {rows.length - logs.length} 个条目 · {logs.length} 条时间记录
+        {files > 0 && " · " + files + " 个附件"}
         {logs.length > 0 &&
           " · " + duration(logs.reduce((n, l) => n + l.sec, 0))}
       </b>
@@ -303,6 +327,9 @@ export function TrashPreview({
         ))}
       </ul>
       <p>
+        {purge &&
+          files > 0 &&
+          "所选条目的附件也将被彻底删除。如需保留，请先取消并下载原件。"}
         {purge
           ? "仅清除本机回收站副本，已有的备份和历史版本不受影响。"
           : "工作区变更会在下次同步时传到其他设备。时间记录独立于任务，增减记录会更新统计。"}
@@ -330,6 +357,7 @@ export function TrashPreview({
             try {
               if (current !== plan.base)
                 throw Error("工作区已变化，请重新选择");
+              // An active timer may now overlap a record that was safe at preview time.
               apply(operation(plan).data);
             } catch (e) {
               fail((e as Error).message);

@@ -18,13 +18,19 @@
 
 使用路径白名单时，除已有的设备接口、工作区和 revision，还需允许 `GET /api/v1/workspace/history`、`GET /api/v1/workspace/history/{number}` 和 `POST /api/v1/workspace/parts`。保留 Authorization、Accept 和 OPTIONS 预检，首页每次重新验证。上线前备份程序、工作区、设备授权库和代理配置。升级后以隔离工作区验收，确认匿名工作区请求返回 401。
 
-## 图片传输
+## 小文件附件与图片传输
+
+开发分支在原工作区协议上增加可选的 `files` 字段。每个条目可附 1–8 个文件，每个文件最多 4 MiB，按原始字节去重。无附件时省略此字段。服务检查文件名、Base64 编码及文件头，文本须为不含空字符的 UTF-8。文件头校验不能确认文档安全，请仅打开可信来源的附件。
+
+- 部署时同步更新服务器、备份校验程序和 Windows 定时拉取目录中的 `workspace.py` 和 `image_parts.py`。确认新版客户端和备份都可用后再写入附件。代理需保留请求头 `Accept` 与响应头 `X-TimeIsle-Files: 1`。
+- 新客户端请求使用 `Accept: application/vnd.timeisle.file-parts-v1+json`，复用图片分片请求和校验。整包写入仍可用。需要核对完整原文时，请求头可写 `Accept: application/json, application/vnd.timeisle.file-parts-v1+json`。未声明文件支持的客户端读取含附件的快照、覆盖当前含附件的工作区或提交新附件时返回 426。旧客户端仍可使用没有附件的空间。
+- 快照、历史和备份保存完整文件。传输时复用同一空间里的分片，快照仍需为每一处引用分配容量。Base64 编码约增加三分之一体积。回退前用新版客户端导出文件和 JSON，移除附件并确认新版已同步。只要历史或备份中还有附件，恢复就需要兼容附件的服务和备份校验程序。
 
 升级前先备份数据库。服务启动时添加 incoming_parts 表。部署需包含 image_parts.py，反向代理需转发 Accept 并允许 POST /api/v1/workspace/parts。旧模式继续使用原 GET 和 PUT。不要记录请求体或令牌。
 
 - 服务按空间与版本查询和暂存，单个分片最多 256 KiB，客户端每批上传最多三个、下载最多四个。暂存每空间最多 4096 片和 64 MiB。启动以及后续查询缺片、写入或重组时清理满 24 小时的暂存。已提交的图片仍可直接复用。
 - 当前快照与历史都保存完整图片。应用内快照仍受 32 MiB 限制，超过 2048 个不同分片时回退到原格式。服务器备份脚本只在副本中移除暂存，另需预留一次 SQLite 重建的磁盘空间。历史和备份仍包含个人原图。
-- 本机验收执行 `python -B apps/server/upgrade_smoke.py --images`。此命令以项目自带的 PNG 测试两端中断、复用及来源查看。
+- 本机验收执行 `python -B apps/server/upgrade_smoke.py --images`，用项目自带的 PNG 测试两端中断、复用及来源查看。另用 `python -B apps/server/upgrade_smoke.py --files` 测试文件附件。
 
 ## 在本机启动
 

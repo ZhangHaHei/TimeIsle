@@ -29,6 +29,15 @@ export function snapshot({
     ...(growth !== undefined ? { growth } : {}),
   };
 }
+// Leave room for the JSON backup or sync envelope when adding local files.
+// Users must still be able to remove files from a workspace above the limit.
+export function fitsAttachments(current: Snapshot, next: Snapshot) {
+  if (!next.items.some((i) => i.files)) return true;
+  const bytes = (value: Snapshot) =>
+    new Blob([JSON.stringify(snapshot(value))]).size;
+  const size = bytes(next);
+  return size <= LIMIT - 1024 || size <= bytes(current);
+}
 export function paused(d: Snapshot, now = Date.now()): Snapshot {
   return { ...snapshot(d), timer: d.timer ? pause(d.timer, now) : null };
 }

@@ -51,7 +51,7 @@ try {
   await nav(a, "回收站");
   await a.getByText(names[0], { exact: true }).waitFor();
   await click(a, "批量管理");
-  await a.getByLabel("搜索标题或备注").fill("周末整理");
+  await a.getByLabel("搜索标题、备注或文件名").fill("周末整理");
   await a.getByLabel("全选筛选结果").check();
   await click(a, "移入回收站");
   await click(dialog, "取消");

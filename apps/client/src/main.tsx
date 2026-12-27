@@ -103,13 +103,14 @@ import { useAndroidAlerts } from "./useAndroidAlerts";
 import { useAutoSync } from "./useAutoSync";
 import { takeInvitation } from "./pairing";
 import { Attachments } from "./Attachments";
+import { FileFields, FileList } from "./FileFields";
 import { WebDevices, hosted } from "./WebDevices";
 import { SearchView, TagField } from "./SearchView";
 import { validTags, parseTags } from "./tags";
 import { TrashView, TrashPreview, type BatchPlan } from "./TrashView";
 import { recycle } from "./trash";
 import { Transfer } from "./Transfer";
-import { checkpoint, downloadBackup } from "./backup";
+import { checkpoint, downloadBackup, fitsAttachments } from "./backup";
 import { InboxReview } from "./InboxReview";
 import {
   actionFor,
@@ -249,6 +250,7 @@ function App({ workspace }: { workspace: Workspace }) {
     ),
     [modal, show] = useState(""),
     [draft, edit] = useState<Item>(make("收件箱")),
+    [filesBusy, setFilesBusy] = useState(false),
     [initialQuery, setInitialQuery] = useState(""),
     [recent, setRecent] = useState<string[]>([]),
     [mini, toggle] = useState(false),
@@ -317,6 +319,17 @@ function App({ workspace }: { workspace: Workspace }) {
     ),
     selected = options.find((t) => t.id === choice);
   const patch = (a: Partial<Data>) => set((old) => ({ ...old, ...a }));
+  function allowFiles(items: Item[]) {
+    if (filesBusy) {
+      toast("正在读取附件，请稍候");
+      return false;
+    }
+    if (!fitsAttachments(d, { ...d, items })) {
+      toast("工作区将超过 32 MiB，请减少附件后再保存");
+      return false;
+    }
+    return true;
+  }
   function save(item: Item) {
     if (item.demo) item = { ...item, demo: undefined };
     if (item.kind === "待办" && item.done !== byId(item.id)?.done)
@@ -329,13 +342,14 @@ function App({ workspace }: { workspace: Workspace }) {
       toast("请先结束当前专注，再调整项目");
       return;
     }
-    patch({
-      items: byId(item.id)
-        ? d.items.map((t) => (t.id === item.id ? item : t))
-        : [item, ...d.items],
-    });
+    const items = byId(item.id)
+      ? d.items.map((t) => (t.id === item.id ? item : t))
+      : [item, ...d.items];
+    if (!allowFiles(items)) return false;
+    patch({ items });
     show("");
     toast("已保存到" + item.kind);
+    return true;
   }
   function browse(item: Item) {
     focusOrigin(item);
@@ -355,6 +369,7 @@ function App({ workspace }: { workspace: Workspace }) {
     setRecent((old) => [key, ...old.filter((x) => x !== key)].slice(0, 8));
   }
   function editor(item: Item) {
+    setFilesBusy(false);
     if (byId(item.id)) visitRecord("i/" + item.id);
     showPreview(false);
     edit(editableItem(item));
@@ -364,6 +379,7 @@ function App({ workspace }: { workspace: Workspace }) {
     editor(make(kind, "", attrs));
   }
   function close() {
+    setFilesBusy(false);
     reviewTrash(null);
     focusOrigin(null);
     setPastedLinks("");
@@ -404,7 +420,7 @@ function App({ workspace }: { workspace: Workspace }) {
     if (
       modal === "edit" &&
       item.id === draft.id &&
-      !same(editableItem(item), draft)
+      (filesBusy || !same(editableItem(item), draft))
     ) {
       toast("请先保存原文修改");
       return;
@@ -417,6 +433,7 @@ function App({ workspace }: { workspace: Workspace }) {
       toast("内容已变化，请重新选择");
       return false;
     }
+    if (!allowFiles(result.items)) return false;
     patch({ items: result.items });
     mark([]);
     rememberUndo(result.undo);
@@ -723,6 +740,7 @@ function App({ workspace }: { workspace: Workspace }) {
               <small>
                 {[
                   t.dir,
+                  t.files && t.files.length + " 个附件",
                   t.tags?.map((tag) => "#" + tag).join(" "),
                   t.project && byId(t.project)?.title,
                   blocked.has(t.project) &&
@@ -1587,7 +1605,12 @@ function App({ workspace }: { workspace: Workspace }) {
                   </header>
                   <button className="title" onClick={() => editor(item)}>
                     <b>{item.title}</b>
-                    <span>{item.note || "添加备注…"}</span>
+                    <span>
+                      {item.note ||
+                        (item.files
+                          ? item.files.length + " 个附件"
+                          : "添加备注…")}
+                    </span>
                   </button>
                   {!!item.tags?.length && (
                     <div className="inline">
@@ -1637,12 +1660,26 @@ function App({ workspace }: { workspace: Workspace }) {
     );
   }
   const update = (a: Partial<Item>) => edit((old) => ({ ...old, ...a }));
+  const savedDraft = byId(draft.id);
+  const dirty = React.useMemo(
+    () =>
+      filesBusy ||
+      !savedDraft ||
+      !same(draft.files, savedDraft.files) ||
+      !same(
+        { ...draft, files: undefined },
+        { ...editableItem(savedDraft), files: undefined },
+      ),
+    [draft, savedDraft, filesBusy],
+  );
   function form() {
     const source = draft.source ? byId(draft.source) : undefined;
     const linked = relatedItems(draft, d.items);
     const knowledge = draft.kind === "资料库" || draft.kind === "笔记";
-    const saved = byId(draft.id);
-    const dirty = !saved || !same(draft, editableItem(saved));
+    const first =
+      draft.series && draft.series !== source?.id
+        ? byId(draft.series)
+        : undefined;
     function follow(i: Item) {
       if (dirty) {
         toast("请先保存修改");
@@ -1650,7 +1687,7 @@ function App({ workspace }: { workspace: Workspace }) {
       }
       editor(i);
     }
-    const existing = byId(draft.id),
+    const existing = savedDraft,
       isTask = draft.kind === "待办";
     const link = !existing && !source ? quickLink(draft) : undefined;
     const duplicate = link && duplicateOf(link, d.items);
@@ -1667,6 +1704,7 @@ function App({ workspace }: { workspace: Workspace }) {
         key={draft.id}
         onSubmit={(e) => {
           e.preventDefault();
+          if (filesBusy) return;
           if (draft.tags && !validTags(draft.tags)) {
             toast("请检查标签数量和长度");
             return;
@@ -1677,7 +1715,8 @@ function App({ workspace }: { workspace: Workspace }) {
           }
           const title =
             draft.title.trim() ||
-            (draft.kind === "资料库" ? webUrl(draft.url) : "");
+            (draft.kind === "资料库" ? webUrl(draft.url) : "") ||
+            draft.files?.[0]?.name;
           if (!title) {
             toast("请填写内容");
             return;
@@ -1722,7 +1761,7 @@ function App({ workspace }: { workspace: Workspace }) {
             (item.kind === "待办" || item.kind === "项目")
           ) {
             if (!fileInbox([{ original, to: item.kind }], item)) return;
-          } else save(item);
+          } else if (!save(item)) return;
           if (startNow) begin(item);
           reset();
         }}
@@ -1730,6 +1769,7 @@ function App({ workspace }: { workspace: Workspace }) {
         {!existing && !draft.source && (
           <select
             aria-label="保存位置"
+            disabled={filesBusy}
             value={draft.kind}
             onChange={(e) =>
               edit(
@@ -1738,6 +1778,7 @@ function App({ workspace }: { workspace: Workspace }) {
                   tags: draft.tags,
                   id: draft.id,
                   image: draft.image,
+                  files: draft.files,
                   project: ["待办", "笔记", "资料库"].includes(e.target.value)
                     ? draft.project
                     : "",
@@ -1754,7 +1795,7 @@ function App({ workspace }: { workspace: Workspace }) {
           标题或想法
           <input
             data-focus
-            placeholder="写下想法或粘贴链接"
+            placeholder={draft.files?.[0]?.name || "写下想法或粘贴链接"}
             value={draft.title}
             onPaste={(e) => {
               if (
@@ -1764,6 +1805,8 @@ function App({ workspace }: { workspace: Workspace }) {
                 draft.title ||
                 draft.note ||
                 draft.tags?.length ||
+                draft.files ||
+                filesBusy ||
                 draft.image ||
                 draft.project
               )
@@ -1779,7 +1822,7 @@ function App({ workspace }: { workspace: Workspace }) {
             onChange={(e) => update({ title: e.target.value })}
           />
         </label>
-        {link && (
+        {link && !filesBusy && (
           <div className="capture-hint" data-new={!duplicate}>
             <b>
               {duplicate
@@ -1846,6 +1889,7 @@ function App({ workspace }: { workspace: Workspace }) {
             items={d.items}
             update={update}
             merge={(other) => {
+              if (filesBusy || draft.files) return;
               const tags = parseTags(
                 [...(other.tags ?? []), ...(draft.tags ?? [])].join(" "),
               );
@@ -1882,6 +1926,16 @@ function App({ workspace }: { workspace: Workspace }) {
             />
           </label>
         )}
+        <FileFields item={draft} update={update} onBusy={setFilesBusy} />
+        {draft.kind === "待办" && draft.cadence && draft.files && (
+          <small>附件保存在本期。后续待办可从来源或首期查看共用文件。</small>
+        )}
+        {first?.files && first.id !== draft.id && (
+          <details className="triage-source">
+            <summary>首期附件 · {first.files.length} 个</summary>
+            <FileList files={first.files} />
+          </details>
+        )}
         <TagField
           item={draft}
           items={d.items}
@@ -1896,7 +1950,9 @@ function App({ workspace }: { workspace: Workspace }) {
           <details className="triage-source">
             <summary>
               来源 · {source.kind} · {source.title}
+              {source.files && " · " + source.files.length + " 个附件"}
             </summary>
+            {source.files && <FileList files={source.files} />}
             {source.note && <p>{noteText(source.note).slice(0, 500)}</p>}
             {originalUrl(source) && (
               <a href={originalUrl(source)} target="_blank" rel="noreferrer">
@@ -2037,11 +2093,16 @@ function App({ workspace }: { workspace: Workspace }) {
               <button
                 type="button"
                 className="soft"
+                disabled={filesBusy}
                 onClick={() => convert(existing)}
               >
                 转为待办
               </button>
-              <button type="button" onClick={() => convert(existing, "项目")}>
+              <button
+                type="button"
+                disabled={filesBusy}
+                onClick={() => convert(existing, "项目")}
+              >
                 建立项目
               </button>
               {existing.kind === "收件箱" &&
@@ -2049,6 +2110,7 @@ function App({ workspace }: { workspace: Workspace }) {
                   <button
                     type="button"
                     key={to}
+                    disabled={filesBusy}
                     onClick={() => {
                       if (draft.tags && !validTags(draft.tags)) {
                         toast("请检查标签数量和长度");
@@ -2083,6 +2145,7 @@ function App({ workspace }: { workspace: Workspace }) {
               <button
                 type="button"
                 aria-label="删除"
+                disabled={filesBusy}
                 onClick={() => {
                   if (!same(editableItem(existing), draft)) {
                     toast("请先保存修改，再移入回收站");
@@ -2097,9 +2160,16 @@ function App({ workspace }: { workspace: Workspace }) {
           <button type="button" onClick={close}>
             取消
           </button>
-          <button className="primary">保存</button>
+          <button className="primary" disabled={filesBusy}>
+            保存
+          </button>
           {canStart && (
-            <button className="soft" type="submit" value="start">
+            <button
+              className="soft"
+              type="submit"
+              value="start"
+              disabled={filesBusy}
+            >
               <Play />
               保存并开始
             </button>

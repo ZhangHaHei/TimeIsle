@@ -1,3 +1,5 @@
+import type { ItemFile } from "./files";
+
 export const kinds = [
   "收件箱",
   "灵感",
@@ -61,6 +63,7 @@ export type Item = {
   links?: string[];
   demo?: boolean;
   image?: string;
+  files?: ItemFile[];
   checks?: string[];
   created: string;
 };

@@ -1,14 +1,15 @@
 import { LIMIT, snapshot } from "./backup";
+import { fileCount, maxEncodedBytes } from "./files";
 import { embedded, inlineImage } from "./library";
 import type { Item, Snapshot } from "./model";
 
-export const imageMedia = "application/vnd.timeisle.image-parts-v1+json";
+export const fileMedia = "application/vnd.timeisle.file-parts-v1+json";
 export const partSize = 256 * 1024;
 type Parts = Map<string, string>;
 type Post = (op: Record<string, unknown>) => Promise<Record<string, unknown>>;
 type Progress = (s: string) => void;
 const fields = ["note", "image"] as const;
-const invalid = () => new Error("图片分片校验失败，未应用本次同步");
+const invalid = () => new Error("附件分片校验失败，未应用本次同步");
 async function digest(value: string) {
   const bytes = await crypto.subtle.digest(
     "SHA-256",
@@ -48,9 +49,26 @@ export async function packImages(source: Snapshot) {
   const data = snapshot(source);
   const parts: Parts = new Map();
   const seen = new Map<string, string>();
+  async function chunks(text: string) {
+    const tokens: { sha: string }[] = [];
+    for (let k = 0; k < text.length; k += partSize) {
+      const body = text.slice(k, k + partSize);
+      const sha = seen.get(body) ?? (await digest(body));
+      seen.set(body, sha);
+      parts.set(sha, body);
+      tokens.push({ sha });
+    }
+    return tokens;
+  }
   const items = [];
   for (const item of data.items) {
     const row: Record<string, unknown> = { ...item };
+    if (item.files) {
+      const files = [];
+      for (const file of item.files)
+        files.push({ name: file.name, body: await chunks(file.body) });
+      row.files = files;
+    }
     for (const field of fields) {
       const text = item[field];
       if (!text?.includes("data:image/")) continue;
@@ -59,13 +77,7 @@ export async function packImages(source: Snapshot) {
       for (const m of text.matchAll(embedded)) {
         const from = m.index!;
         if (from > cursor) tokens.push(text.slice(cursor, from));
-        for (let k = 0; k < m[0].length; k += partSize) {
-          const body = m[0].slice(k, k + partSize);
-          const sha = seen.get(body) ?? (await digest(body));
-          seen.set(body, sha);
-          parts.set(sha, body);
-          tokens.push({ sha });
-        }
+        tokens.push(...(await chunks(m[0])));
         cursor = from + m[0].length;
       }
       if (cursor) {
@@ -90,7 +102,7 @@ export async function sendImages(parts: Parts, post: Post, report?: Progress) {
     throw invalid();
   for (let i = 0; i < missing.length; i += 3) {
     const group = missing.slice(i, i + 3);
-    report?.("正在上传图片分片 · " + i + " / " + missing.length);
+    report?.("正在上传附件分片 · " + i + " / " + missing.length);
     const { stored } = await post({
       action: "stage",
       parts: Object.fromEntries(group.map((k) => [k, parts.get(k)])),
@@ -102,7 +114,7 @@ export async function sendImages(parts: Parts, post: Post, report?: Progress) {
     )
       throw invalid();
   }
-  report?.("图片已就绪 · 复用 " + (hashes.length - missing.length) + " 个分片");
+  report?.("附件已就绪 · 复用 " + (hashes.length - missing.length) + " 个分片");
 }
 
 // Only retain verified downloads for retries while this local snapshot is in use.
@@ -122,18 +134,41 @@ export async function receiveImages(
     field: string;
     tokens: (string | { sha: string })[];
   }[] = [];
+  function collect(row: Record<string, unknown>, field: string) {
+    const tokens = row?.[field];
+    if (!Array.isArray(tokens)) {
+      if (field === "body") throw invalid();
+      return;
+    }
+    if (
+      field === "body" &&
+      (!tokens.length || tokens.length > Math.ceil(maxEncodedBytes / partSize))
+    )
+      throw invalid();
+    for (const v of tokens) {
+      if (field !== "body" && typeof v === "string") continue;
+      if (
+        !v ||
+        typeof v.sha !== "string" ||
+        !/^[0-9a-f]{64}$/.test(v.sha) ||
+        Object.keys(v).length !== 1
+      )
+        throw invalid();
+      needed.add(v.sha);
+      if (needed.size > 2048) throw invalid();
+    }
+    targets.push({ row, field, tokens });
+  }
   for (const row of rows) {
-    for (const field of fields) {
-      const tokens = row?.[field];
-      if (!Array.isArray(tokens)) continue;
-      for (const v of tokens) {
-        if (typeof v === "string") continue;
-        if (!v || typeof v.sha !== "string" || !/^[0-9a-f]{64}$/.test(v.sha))
-          throw invalid();
-        needed.add(v.sha);
-        if (needed.size > 2048) throw invalid();
-      }
-      targets.push({ row, field, tokens });
+    for (const field of fields) collect(row, field);
+    if (row?.files !== undefined) {
+      if (
+        !Array.isArray(row.files) ||
+        !row.files.length ||
+        row.files.length > fileCount
+      )
+        throw invalid();
+      for (const file of row.files) collect(file, "body");
     }
   }
   if (!needed.size && !targets.length) return data;
@@ -155,7 +190,7 @@ export async function receiveImages(
   const missing = [...needed].filter((k) => !known.has(k));
   for (let i = 0; i < missing.length; i += 4) {
     const hashes = missing.slice(i, i + 4);
-    report?.("正在下载图片分片 · " + i + " / " + missing.length);
+    report?.("正在下载附件分片 · " + i + " / " + missing.length);
     const { parts } = await post({ action: "read", hashes });
     if (!parts || typeof parts !== "object") throw invalid();
     for (const k of hashes) {

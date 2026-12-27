@@ -1,11 +1,7 @@
 import { checked, checkpoint, LIMIT, snapshot } from "./backup";
-import {
-  imageMedia,
-  packImages,
-  sendImages,
-  receiveImages,
-} from "./imageParts";
+import { fileMedia, packImages, sendImages, receiveImages } from "./imageParts";
 import { alignSamples } from "./sampleMerge";
+import { bytes, fileSize, type ItemFile } from "./files";
 import { noteText } from "./library";
 import { competingSessions } from "./competingSessions";
 import type { Data, Log, Snapshot, SyncPoint } from "./model";
@@ -35,6 +31,7 @@ export function endpointOf(input: string) {
 export type Head = {
   schema?: number;
   tagsSupported?: boolean;
+  filesSupported?: boolean;
   incremental?: boolean;
   space: string;
   revision: number;
@@ -46,6 +43,7 @@ type Write = {
   space: string;
   revision: number;
   data: Snapshot;
+  filesSupported?: boolean;
   incremental?: boolean;
 };
 type Options = { local?: Snapshot; report?: (value: string) => void };
@@ -65,7 +63,7 @@ async function request(
     {
       method: suffix === "/parts" ? "POST" : body ? "PUT" : "GET",
       headers: {
-        Accept: imageMedia,
+        Accept: fileMedia,
         Authorization: "Bearer " + token.trim(),
         "Content-Type": "application/json",
       },
@@ -79,6 +77,8 @@ async function request(
         : AbortSignal.timeout(20000),
     },
   );
+  if (response.status === 426)
+    throw Error("此工作区含新版附件，请先更新客户端");
   if (response.status === 401) throw Error("设备令牌无效或已撤销");
   if (response.status >= 500 || response.status === 429)
     throw new RetrySync("同步服务暂不可用");
@@ -91,9 +91,9 @@ async function request(
         : "此版本已过期，请刷新历史版本",
     );
   if (suffix === "/parts" && response.status === 413)
-    throw Error("图片暂存空间或请求大小超限，请稍后重试或检查服务配置");
+    throw Error("附件暂存空间或请求大小超限，请稍后重试或检查服务配置");
   if (suffix === "/parts" && response.status === 422)
-    throw Error("图片分片无效，请重新预览");
+    throw Error("附件分片无效，请重新预览");
   if (response.status === 422)
     throw Error("服务器无法识别工作区，请检查数据或升级同步服务");
   if (response.status === 413) throw Error("工作区超出服务器大小限制");
@@ -112,6 +112,7 @@ async function request(
   return {
     ...result,
     schema,
+    filesSupported: response.headers.get("X-TimeIsle-Files") === "1",
     tagsSupported: response.headers.get("X-TimeIsle-Tags") === "1",
   };
 }
@@ -131,7 +132,7 @@ function partClient(
       "/parts",
     );
     if (reply.space !== space || reply.revision !== revision)
-      throw Error("图片分片所属工作区或版本不符");
+      throw Error("附件分片所属工作区或版本不符");
     return reply;
   };
 }
@@ -164,6 +165,11 @@ export async function exchange(
 ): Promise<Head> {
   let payload: unknown;
   if (write) {
+    if (
+      !write.filesSupported &&
+      write.data.items.some((i) => i.files !== undefined)
+    )
+      throw Error(incompatibleMessage);
     const { space, revision } = write;
     const raw = { space, revision, data: snapshot(write.data) };
     payload = raw;
@@ -209,6 +215,7 @@ export async function exchange(
     data,
     schema: result.schema,
     tagsSupported: result.tagsSupported,
+    filesSupported: result.filesSupported,
     incremental: result.parts === "image-v1",
   };
 }
@@ -216,6 +223,8 @@ export async function exchange(
 export const incompatibleMessage =
   "服务器未声明支持新版字段，已阻止上传。请先升级服务，本机数据仍可导出。";
 export function incompatible(value: Snapshot, head: Head) {
+  if (!head.filesSupported && value.items.some((i) => i.files !== undefined))
+    return true;
   if (!head.tagsSupported && value.items.some((i) => i.tags !== undefined))
     return true;
   if (head.schema === 2) return false;
@@ -327,9 +336,11 @@ function canonical(v: unknown) {
       : x,
   );
 }
-export const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+export const same = (a: unknown, b: unknown) =>
+  a === b || canonical(a) === canonical(b);
 export type Choice = "local" | "remote" | "both";
 export type Conflict = {
+  files?: { local?: ItemFile[]; remote?: ItemFile[] };
   canCopy?: boolean;
   competing?: boolean;
   sameRecord?: boolean;
@@ -401,6 +412,7 @@ export function reconcile(
     project: "项目",
     kind: "类型",
     image: "图片",
+    files: "附件",
     source: "来源",
     url: "原始链接",
     category: "分类",
@@ -415,12 +427,9 @@ export function reconcile(
     created: "创建日期",
     demo: "示例",
   };
-  function rows<T extends { id: string; title: string; note: string }>(
-    kind: "items" | "logs",
-    left: T[],
-    right: T[],
-    before: T[] = [],
-  ) {
+  function rows<
+    T extends { id: string; title: string; note: string; files?: ItemFile[] },
+  >(kind: "items" | "logs", left: T[], right: T[], before: T[] = []) {
     const index = (a: T[]) => new Map(a.map((t) => [t.id, t]));
     const [l, r, b] = [index(left), index(right), index(before)];
     const result: T[] = [];
@@ -483,6 +492,17 @@ export function reconcile(
         for (const key of changed) {
           if (key === "title") continue;
           const x = v[key as keyof T];
+          if (key === "files") {
+            lines.push(
+              "附件 · " +
+                (Array.isArray(x)
+                  ? x
+                      .map((f) => f.name + " (" + bytes(fileSize(f)) + ")")
+                      .join("、")
+                  : "无"),
+            );
+            continue;
+          }
           if (key === "note" && typeof x === "string") {
             lines.push("内容 · " + noteText(x));
             continue;
@@ -506,6 +526,17 @@ export function reconcile(
         return lines.join("\n");
       });
       if (row) result.push(row);
+      if (
+        conflicts.length !== priorCount &&
+        kind === "items" &&
+        changed.has("files") &&
+        !same(takeLocal?.files, takeRemote?.files)
+      ) {
+        conflicts[priorCount].files = {
+          local: takeLocal?.files,
+          remote: takeRemote?.files,
+        };
+      }
       if (
         conflicts.length !== priorCount &&
         kind === "items" &&
@@ -773,6 +804,7 @@ export async function syncOnce(
           space,
           revision: head.revision,
           incremental: head.incremental,
+          filesSupported: head.filesSupported,
           data: { ...value, dark: head.data.dark },
         },
         signal,

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { FileList } from "./FileFields";
 import { keepCandidates } from "./competingSessions";
 import { JoinDevice, ManageDevices } from "./Devices";
 import type { Invitation } from "./pairing";
@@ -7,6 +8,7 @@ import { Cloud, Download, Upload, History } from "lucide-react";
 import { duration, uid, type Data, type Snapshot } from "./model";
 import {
   downloadBackup,
+  fitsAttachments,
   checked,
   checkpoint,
   LIMIT,
@@ -35,6 +37,7 @@ type Preview = {
   remote?: { endpoint: string; head: Head };
 };
 function Summary({ value, label }: { value: Snapshot; label: string }) {
+  const files = value.items.reduce((n, i) => n + (i.files?.length ?? 0), 0);
   const photos = value.items.reduce(
     (sum, i) =>
       sum +
@@ -54,6 +57,7 @@ function Summary({ value, label }: { value: Snapshot; label: string }) {
         {duration(value.logs.reduce((s, l) => s + l.sec, 0))}
         {notes ? " · " + notes + " 篇笔记" : ""}
         {photos ? " · " + photos + " 张图片" : ""}
+        {files ? " · " + files + " 个附件" : ""}
         {targets ? " · " + targets + " 个月目标" : ""}
         {outcomes ? " · " + outcomes + " 项成果" : ""}
         {value.timer ? (value.timer.start ? " · 计时中" : " · 计时暂停") : ""}
@@ -173,7 +177,7 @@ export function Transfer({
           !(error instanceof DOMException)
           ? error.message
           : error instanceof TypeError && (preview?.remote || secret)
-            ? "网络中断或服务不可达，请检查连接后重试。已上传的图片分片可在 24 小时内复用。"
+            ? "网络中断或服务不可达，请检查连接后重试。已上传的附件分片可在 24 小时内复用。"
             : "操作未完成，请检查文件或服务器地址、网络与跨域配置",
       );
     } finally {
@@ -297,6 +301,8 @@ export function Transfer({
     if (plan.conflicts.some((c) => !picks[c.key]))
       throw Error("请先处理所有冲突");
     const value = checked(plan.data);
+    if (!replace && !fitsAttachments(data, value))
+      throw Error("合并后工作区将超过 32 MiB，请先整理附件");
     let next = checkpoint(data, value);
     if (remote) {
       const { endpoint, head } = remote;
@@ -307,6 +313,7 @@ export function Transfer({
           space: head.space,
           revision: head.revision,
           incremental: head.incremental,
+          filesSupported: head.filesSupported,
           data: { ...value, dark: head.data?.dark ?? value.dark },
         },
         undefined,
@@ -341,7 +348,7 @@ export function Transfer({
         备份与恢复
       </h2>
       <p>
-        备份包含笔记、图片和记录原文，文件未加密。运行中的计时按导出时刻暂停保存。
+        备份包含笔记、图片、附件和记录原文，文件未加密。运行中的计时按导出时刻暂停保存。
       </p>
       <div className="actions">
         <button
@@ -610,8 +617,8 @@ export function Transfer({
           {remote && (
             <small>
               {remote.head.incremental
-                ? "图片按需分片传输，断网后重新同步可复用已上传的分片。"
-                : "此服务使用完整快照传输，图片随工作区一同同步。"}
+                ? "图片和附件按需分片传输，断网后重新同步可复用已上传的分片。"
+                : "此服务使用完整快照传输，图片和附件随工作区一同同步。"}
             </small>
           )}
           {plan.blocked && (
@@ -685,6 +692,25 @@ export function Transfer({
                 <small>
                   未冲突的修改会自动合并。保留两份时，本机版本保留原编号，另一份另存为副本。
                 </small>
+              )}
+              {x.files && (
+                <details className="file-choices">
+                  <summary>附件有差异，选择前可分别下载核对</summary>
+                  {(["local", "remote"] as const).map((side) =>
+                    x.files?.[side]?.length ? (
+                      <div key={side}>
+                        <b>
+                          {side === "local"
+                            ? "本机附件"
+                            : remote
+                              ? "服务器附件"
+                              : "备份附件"}
+                        </b>
+                        <FileList files={x.files[side]!} />
+                      </div>
+                    ) : null,
+                  )}
+                </details>
               )}
               {(["local", "remote"] as const).map((side) => (
                 <label key={side}>

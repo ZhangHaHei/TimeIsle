@@ -201,6 +201,21 @@ class OffsiteTest(unittest.TestCase):
             offsite.restore(backup, self.key, dest)
         self.assertEqual(dest.read_bytes(), self.data)
 
+    def test_encrypted_backup_preserves_attachment_history(self):
+        from test_file_parts import file, payload
+
+        attachment = file("课程.pdf", b"%PDF-1.7\n" + bytes(range(256)) * 1000)
+        data = payload([attachment])["data"]
+        with closing(sqlite3.connect(self.original)) as db, db:
+            db.execute("UPDATE versions SET payload=? WHERE revision=1", (json.dumps(data),))
+        backup = self.ingest(packet=self.packet(data=self.original.read_bytes()))
+        dest = self.root / "files.sqlite"
+        self.assertEqual(offsite.restore(backup, self.key, dest), (backup.name, 2))
+        self.assertEqual(verify_backup(dest), 2)
+        with closing(sqlite3.connect(dest)) as db:
+            raw = db.execute("SELECT payload FROM versions WHERE revision=1").fetchone()[0]
+            self.assertEqual(json.loads(raw), data)
+
     def test_wrong_key_or_damaged_snapshot_never_writes_plaintext(self):
         backup = self.ingest()
         dest = self.root / "never.sqlite"

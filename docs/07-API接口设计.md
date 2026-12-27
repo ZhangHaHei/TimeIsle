@@ -8,6 +8,8 @@
 
 客户端可发送 `Accept: application/vnd.timeisle.image-parts-v1+json`。工作区和单个历史版本的响应带 `parts: image-v1` 时，items 的 note 和 image 可以是文字与 {sha} 引用组成的数组。无标识时使用原始快照。请求和响应保留 space 与 revision。POST /api/v1/workspace/parts 以 action 指定 missing、stage 或 read，分别查询缺片、暂存分片、按已提交版本读取分片。上传后带同样的 parts 标记和清单 PUT 工作区。版本变化或分片缺失返回 409，需重新预览。
 
+0.2 开发版通过 `Accept: application/vnd.timeisle.file-parts-v1+json` 声明可读附件，服务返回 `X-TimeIsle-Files: 1`。缺少此响应头时客户端不会暂存或提交含文件的工作区。存储与单个历史快照均在条目上使用可选的 `files` 数组，每个元素含 `name` 和规范 Base64 的 `body`，无数据网址前缀。分片模式沿用 `parts: image-v1`，将每个 body 按 256 KiB 编码字符切分，替换成有序的 `{sha}` 数组。每个引用取回后校验，全部通过再应用快照。旧客户端访问含附件版本、向该版本写入或尝试提交附件时返回 426。未含附件的工作区继续接受旧请求。容量与回退见[服务端说明](../apps/server/README.md#小文件附件与图片传输)。
+
 设备接口使用 POST /api/v1/devices/{action} 和 JSON 请求体，上限 2 KiB。原始令牌调用 create 生成三分钟邀请。新设备用 claim 提交 invite、label，取得待授权令牌和六位确认码。发起令牌调用 approve 提交 invite、code，或用 cancel 取消邀请。新设备以待授权令牌调用 poll，授权前无法访问工作区。原始令牌用 list 查看同空间已配对设备，revoke 按 id 撤销。403 表示无管理权限，409 表示确认码不匹配，410 表示邀请不可用。二维码只在 URL 片段携带一次性邀请。
 
 以下是计划中的接口契约。所有路径以 /api/v1 为前缀，JSON 字段使用 snake_case，时间点带偏移，纯日期无时区。凭据放在 Authorization 请求头，服务端从登录身份派生 owner。列表用 limit（建议 50，最大 200）和 cursor，返回 items、next_cursor。版本冲突提供当前版本和可见的差异信息。修改带 Idempotency-Key，编辑带 If-Match 版本。相同键及内容重试返回原结果，键相同内容不同返回 409。

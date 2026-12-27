@@ -21,7 +21,7 @@ export type Change = {
 };
 
 export function sourceKind(item: Item) {
-  return originalUrl(item) ? "资料库" : "灵感";
+  return originalUrl(item) || item.files?.length ? "资料库" : "灵感";
 }
 
 export function actionFor(item: Item, kind: "待办" | "项目") {

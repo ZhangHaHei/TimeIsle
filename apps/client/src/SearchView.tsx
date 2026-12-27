@@ -150,7 +150,7 @@ export function SearchView({
             aria-label="全局搜索"
             type="search"
             value={query}
-            placeholder="标题、正文、进展或 #标签"
+            placeholder="标题、正文、文件名或 #标签"
             onChange={(e) => update({ query: e.target.value })}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || !visible.length) return;

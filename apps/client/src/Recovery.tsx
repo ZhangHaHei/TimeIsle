@@ -85,6 +85,13 @@ export function Recovery({ failure }: { failure: unknown }) {
               <p>
                 {preview.data.items.length} 个条目 · {preview.data.logs.length}{" "}
                 条时间记录 · {preview.data.dirs.length} 个方向
+                {preview.data.items.some((i) => i.files) &&
+                  " · " +
+                    preview.data.items.reduce(
+                      (count, i) => count + (i.files?.length ?? 0),
+                      0,
+                    ) +
+                    " 个附件"}
               </p>
               <p>
                 只恢复文件内的数据，不含本机回收站和登录信息。

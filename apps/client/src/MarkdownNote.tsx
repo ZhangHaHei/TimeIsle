@@ -262,6 +262,11 @@ export function MarkdownNote({
           </div>
         </>
       )}
+      {draft.files && (
+        <small>
+          导出 .md 只含笔记与配图，附件可单独下载或随 JSON 备份导出。
+        </small>
+      )}
       <small role="status">
         {dirty ? "有未保存的修改" : "已保存到本机"}
         {message && " · " + message}

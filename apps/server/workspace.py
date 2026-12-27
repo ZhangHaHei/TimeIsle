@@ -1,6 +1,8 @@
 """Opt-in private workspace transport. No public registration or default accounts."""
+import base64
 import json
 import os
+import re
 import sqlite3
 import time
 import unicodedata
@@ -32,6 +34,44 @@ class Step(Strict):
     done: bool
 
 
+UNSAFE = re.compile(r'[\x00-\x1f\x7f-\x9f<>:"/\\|?*\u061c\u200e\u200f\u202a-\u202e'
+                    r'\u2066-\u2069\ud800-\udfff\ufeff]')
+DEVICE = re.compile(r"con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³]", re.I | re.ASCII)
+SIGNATURES = {
+    "pdf": b"%PDF-", "png": b"\x89PNG\r\n\x1a\n",
+    "jpeg": b"\xff\xd8\xff", "jpg": b"\xff\xd8\xff",
+    "docx": b"PK\x03\x04", "xlsx": b"PK\x03\x04", "pptx": b"PK\x03\x04",
+}
+
+
+class Attachment(Strict):
+    name: str = Field(min_length=1, max_length=120)
+    body: str = Field(min_length=4, max_length=image_parts.ENCODED_LIMIT)
+
+    @model_validator(mode="after")
+    def validate_file(self):
+        stem, _, ext = self.name.rpartition(".")
+        if (UNSAFE.search(self.name) or self.name.strip() != self.name
+                or not stem.replace(".", "").strip()
+                or DEVICE.fullmatch(stem.partition(".")[0].rstrip())):
+            raise ValueError("invalid attachment name")
+        raw = base64.b64decode(self.body, validate=True)
+        if (not 0 < len(raw) <= image_parts.FILE_LIMIT
+                or base64.b64encode(raw).decode("ascii") != self.body):
+            raise ValueError("invalid attachment encoding or size")
+        ext = ext.lower()
+        # Check signatures only. Never unpack or render uploaded documents.
+        if ext in ("txt", "md"):
+            valid = "\0" not in raw.decode("utf-8")
+        elif ext == "webp":
+            valid = raw.startswith(b"RIFF") and raw[8:12] == b"WEBP"
+        else:
+            valid = ext in SIGNATURES and raw.startswith(SIGNATURES[ext])
+        if not valid:
+            raise ValueError("invalid attachment type")
+        return self
+
+
 class Item(Strict):
     completedAt: int = Field(default=0, ge=0, le=8640000000000000)
     id: str = Field(min_length=1)
@@ -49,6 +89,7 @@ class Item(Strict):
     project: str
     created: str
     image: str | None = None
+    files: list[Attachment] = Field(default_factory=list, min_length=1, max_length=8)
     focused: bool = False
     watched: bool = False
     stage: Literal["构思", "准备", "进行", "完成", "放弃", "归档"] = "进行"
@@ -80,6 +121,8 @@ class Item(Strict):
 
     @model_validator(mode="after")
     def scheduling(self):
+        if len({f.body for f in self.files}) != len(self.files):
+            raise ValueError("duplicate attachment")
         tags = [unicodedata.normalize("NFKC", tag).lower() for tag in self.tags]
         if (any(not tag or len(tag) > 24 for tag in self.tags)
                 or len(set(tags)) != len(tags)
@@ -300,31 +343,35 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         allow_origins=origins,
         allow_methods=["GET", "PUT", "POST"],
         allow_headers=["Authorization", "Content-Type"],
-        expose_headers=["X-TimeIsle-Schema", "X-TimeIsle-Tags"],
+        expose_headers=["X-TimeIsle-Schema", "X-TimeIsle-Tags", "X-TimeIsle-Files"],
     )
 
     def owner(response: Response, auth: HTTPAuthorizationCredentials | None = Depends(bearer)):
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-TimeIsle-Schema"] = "2"
         response.headers["X-TimeIsle-Tags"] = "1"
+        response.headers["X-TimeIsle-Files"] = "1"
         if auth and auth.credentials.isascii():
             name = registry.lookup(auth.credentials, touch=True)
             if name:
                 return name
         raise HTTPException(401, "unauthorized")
 
-    def transact(name: str, compact: bool, body: bytearray | None = None):
+    def transact(name: str, accept: str, body: bytearray | None = None):
         with closing(sqlite3.connect(path, timeout=10)) as db, db:
             if body is not None:
                 db.execute("BEGIN IMMEDIATE")
             revision, raw = image_parts.current(db, name)
+            current = json.loads(raw)
             if body is not None:
+                # Older clients must not silently replace a version containing attachments.
+                image_parts.check_client(current, accept)
                 try:
                     value = json.loads(body)
                     if isinstance(value, dict) and "parts" in value:
                         if value.get("space") != name or value.get("revision") != revision:
                             raise HTTPException(409, "revision_changed")
-                        value = image_parts.unpack(db, name, raw, value)
+                        value = image_parts.unpack(db, name, current, value)
                     commit = Commit.model_validate(value)
                 except (ValueError, RecursionError, OverflowError):
                     raise HTTPException(422, "invalid_workspace") from None
@@ -342,10 +389,12 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
                 payload = commit.data.model_dump_json(exclude_unset=True)
                 if len(payload.encode()) > LIMIT:
                     raise HTTPException(413, "workspace_too_large")
-                if json.loads(payload) != json.loads(raw):
+                updated = json.loads(payload)
+                image_parts.check_client(updated, accept)
+                if updated != current:
                     revision += 1
-                    raw = payload
-                    db.execute("INSERT INTO versions VALUES(?,?,?)", (name, revision, raw))
+                    current = updated
+                    db.execute("INSERT INTO versions VALUES(?,?,?)", (name, revision, payload))
                     db.execute(
                         "INSERT OR REPLACE INTO version_times VALUES(?,?,?)",
                         (name, revision, time.time_ns() // 1_000_000),
@@ -358,7 +407,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
                         "DELETE FROM versions WHERE owner=? AND revision<=?", (name, revision - 10)
                     )
         return image_parts.response(
-            {"space": name, "revision": revision, "data": json.loads(raw)}, compact
+            {"space": name, "revision": revision, "data": current}, accept
         )
 
     @api.get("/api/v1/workspace/history")
@@ -388,7 +437,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
             raise HTTPException(404, "version_unavailable")
         return image_parts.response(
             {"space": name, "revision": number, "data": json.loads(row[0])},
-            request.headers.get("accept") == image_parts.MEDIA,
+            request.headers.get("accept", ""),
         )
 
     @api.get("/api/v1/workspace/revision")
@@ -401,7 +450,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
 
     @api.get("/api/v1/workspace")
     def read(request: Request, name: str = Depends(owner)):
-        return transact(name, request.headers.get("accept") == image_parts.MEDIA)
+        return transact(name, request.headers.get("accept", ""))
 
     async def bounded(request: Request, limit: int):
         buffer = bytearray()
@@ -417,13 +466,14 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
             op = image_parts.Transfer.model_validate_json(await bounded(request, 5 * image_parts.SIZE))
         except ValidationError:
             raise HTTPException(422, "invalid_transfer") from None
-        result = await run_in_threadpool(image_parts.transfer, path, name, op)
+        result = await run_in_threadpool(image_parts.transfer, path, name, op,
+                                         request.headers.get("accept", ""))
         return {"space": name, "revision": op.revision, **result}
 
     @api.put("/api/v1/workspace")
     async def update(request: Request, name: str = Depends(owner)):
         return await run_in_threadpool(
-            transact, name, request.headers.get("accept") == image_parts.MEDIA,
+            transact, name, request.headers.get("accept", ""),
             await bounded(request, LIMIT),
         )
 

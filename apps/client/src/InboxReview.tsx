@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { FileList } from "./FileFields";
 import {
   Archive,
   BookOpen,
@@ -86,6 +87,7 @@ export function InboxReview({
           <div className="triage-item" key={current.id}>
             <b>{current.title}</b>
             {current.note && <p>{current.note}</p>}
+            {current.files && <FileList files={current.files} />}
             {current.image && <img src={current.image} alt="收件图片" />}
           </div>
         </div>

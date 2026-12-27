@@ -11,8 +11,12 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 MEDIA = "application/vnd.timeisle.image-parts-v1+json"
+FILE_MEDIA = "application/vnd.timeisle.file-parts-v1+json"
 SIZE = 256 * 1024
 LIMIT = 32 * 1024 * 1024
+FILE_LIMIT = 4 * 1024 * 1024
+ENCODED_LIMIT = ((FILE_LIMIT + 2) // 3) * 4
+MAX_FILE_PARTS = (ENCODED_LIMIT + SIZE - 1) // SIZE
 IMAGE = re.compile(r"data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}")
 HASH = re.compile("[0-9a-f]{64}")
 
@@ -30,6 +34,13 @@ def digest(body):
 def pack(data):
     parts = {}
 
+    def chunks(text):
+        for start in range(0, len(text), SIZE):
+            body = text[start:start + SIZE]
+            key = digest(body)
+            parts[key] = body
+            yield {"sha": key}
+
     def split(text):
         if not text or "data:image/" not in text:
             return text
@@ -37,11 +48,7 @@ def pack(data):
         for match in IMAGE.finditer(text):
             if cursor < match.start():
                 result.append(text[cursor:match.start()])
-            for offset in range(match.start(), match.end(), SIZE):
-                body = text[offset:min(offset + SIZE, match.end())]
-                key = digest(body)
-                parts[key] = body
-                result.append({"sha": key})
+            result.extend(chunks(match[0]))
             cursor = match.end()
         if not result:
             return text
@@ -54,6 +61,8 @@ def pack(data):
     items = []
     for item in data["items"]:
         row = dict(item)
+        if "files" in row:
+            row["files"] = [{**f, "body": list(chunks(f["body"]))} for f in item["files"]]
         for field in ("note", "image"):
             if field in row:
                 row[field] = split(row[field])
@@ -61,8 +70,15 @@ def pack(data):
     return {**data, "items": items}, parts
 
 
-def response(head, compact):
-    if not compact:
+def check_client(data, accept):
+    if data and any(i.get("files") for i in data["items"]):
+        if FILE_MEDIA not in [media.strip() for media in accept.split(",")]:
+            raise HTTPException(426, "files_require_upgrade")
+
+
+def response(head, accept):
+    check_client(head["data"], accept)
+    if accept not in (MEDIA, FILE_MEDIA):
         return head
     data, parts = pack(head["data"])
     if len(parts) > 2048:
@@ -89,7 +105,7 @@ class Transfer(BaseModel):
     parts: dict[str, str] = Field(default_factory=dict, max_length=4)
 
 
-def transfer(path, name, op):
+def transfer(path, name, op, accept):
     if op.space != name:
         raise HTTPException(409, "revision_changed")
     keys = set(op.hashes)
@@ -103,7 +119,9 @@ def transfer(path, name, op):
                              (name, op.revision)).fetchone()
             if not row:
                 raise HTTPException(409, "revision_changed")
-            parts = pack(json.loads(row[0]))[1]
+            data = json.loads(row[0])
+            check_client(data, accept)
+            parts = pack(data)[1]
             if not keys <= parts.keys():
                 raise HTTPException(404, "unknown_part")
             return {"parts": {key: parts[key] for key in keys}}
@@ -114,7 +132,9 @@ def transfer(path, name, op):
             raise HTTPException(409, "revision_changed")
         purge(db)
         if op.action == "missing":
-            known = set(pack(json.loads(current(db, name)[1]))[1])
+            data = json.loads(current(db, name)[1])
+            check_client(data, accept)
+            known = set(pack(data)[1])
             known.update(k for k, in db.execute(
                 "SELECT digest FROM incoming_parts WHERE owner=?", (name,)))
             return {"missing": sorted(keys - known)}
@@ -133,44 +153,58 @@ def transfer(path, name, op):
         return {"stored": sorted(op.parts)}
 
 
-def unpack(db, name, raw, payload):
+def unpack(db, name, current_data, payload):
     # Never pass client references through to the normal workspace or backups.
     if payload.pop("parts") != "image-v1" or not isinstance(payload.get("data"), dict):
         raise HTTPException(422, "invalid_manifest")
     if not isinstance(payload["data"].get("items"), list):
         raise HTTPException(422, "invalid_manifest")
     purge(db)
-    known = pack(json.loads(raw))[1]
+    known = pack(current_data)[1]
     used = set()
     total = 0
+
+    def join(tokens, *, file=False):
+        nonlocal total
+        values = []
+        for index, v in enumerate(tokens):
+            if not file and isinstance(v, str):
+                text = v
+            elif (isinstance(v, dict) and list(v) == ["sha"] and isinstance(v["sha"], str)
+                  and HASH.fullmatch(v["sha"])):
+                key = v["sha"]
+                if key not in known:
+                    row = db.execute("SELECT body FROM incoming_parts WHERE owner=? AND digest=?",
+                                     (name, key)).fetchone()
+                    if not row or digest(row[0]) != key:
+                        raise HTTPException(409, "missing_part")
+                    known[key] = row[0]
+                    used.add(key)
+                text = known[key]
+            else:
+                raise HTTPException(422, "invalid_manifest")
+            if file and index < len(tokens) - 1 and len(text) != SIZE:
+                raise HTTPException(422, "invalid_manifest")
+            total += len(text)
+            if total > LIMIT:
+                raise HTTPException(413, "workspace_too_large")
+            values.append(text)
+        return "".join(values)
+
     for item in payload["data"]["items"]:
         if not isinstance(item, dict):
             raise HTTPException(422, "invalid_manifest")
+        files = item.get("files", [])
+        if not isinstance(files, list) or len(files) > 8:
+            raise HTTPException(422, "invalid_manifest")
+        for f in files:
+            if (not isinstance(f, dict) or not isinstance(f.get("body"), list)
+                    or not 1 <= len(f["body"]) <= MAX_FILE_PARTS):
+                raise HTTPException(422, "invalid_manifest")
+            f["body"] = join(f["body"], file=True)
         for field in ("note", "image"):
-            if not isinstance(item.get(field), list):
-                continue
-            values = []
-            for v in item[field]:
-                if isinstance(v, str):
-                    text = v
-                elif (isinstance(v, dict) and list(v) == ["sha"] and isinstance(v["sha"], str)
-                      and HASH.fullmatch(v["sha"])):
-                    key = v["sha"]
-                    if key not in known:
-                        row = db.execute("SELECT body FROM incoming_parts WHERE owner=? AND digest=?",
-                                         (name, key)).fetchone()
-                        if not row or digest(row[0]) != key:
-                            raise HTTPException(409, "missing_part")
-                        known[key] = row[0]
-                        used.add(key)
-                    text = known[key]
-                else:
-                    raise HTTPException(422, "invalid_manifest")
-                total += len(text)
-                if total > LIMIT:
-                    raise HTTPException(413, "workspace_too_large")
-                values.append(text)
-            item[field] = "".join(values)
+            if isinstance(item.get(field), list):
+                item[field] = join(item[field])
     db.executemany("DELETE FROM incoming_parts WHERE owner=? AND digest=?",
                    [(name, key) for key in used])
     return payload

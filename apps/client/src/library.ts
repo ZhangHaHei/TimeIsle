@@ -97,6 +97,7 @@ export function itemText(
       i.title,
       body,
       ...(i.tags ?? []),
+      ...(i.files ?? []).map((f) => f.name),
       i.date,
       i.due,
       i.created,

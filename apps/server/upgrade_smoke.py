@@ -11,6 +11,7 @@ from test_workspace import Server
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--images", action="store_true")
+    parser.add_argument("--files", action="store_true")
     parser.add_argument("--manager", action="store_true")
     parser.add_argument("--trash", action="store_true")
     parser.add_argument("--search", action="store_true")
@@ -26,6 +27,8 @@ if __name__ == "__main__":
         script = "tests/timerConflict.mjs"
     if options.background_timers:
         script = "tests/backgroundTimers.mjs"
+    if options.files:
+        script = "tests/files.mjs"
     if options.collection:
         script = "tests/collection.mjs"
     if options.search:

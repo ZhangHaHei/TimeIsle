@@ -139,7 +139,7 @@ export function Library({
           <input
             type="search"
             aria-label={kind + "全文搜索"}
-            placeholder="搜标题、全文、分类或来源"
+            placeholder="搜标题、全文、文件名、分类或来源"
             value={query}
             onChange={(e) => search(e.target.value)}
           />
@@ -238,6 +238,7 @@ export function Library({
                     <ArrowUpRight size={14} />
                   </a>
                 )}
+                {i.files && <small>{i.files.length} 个附件</small>}
                 {i.category && href && <small>{new URL(href).hostname}</small>}
                 {related > 0 && (
                   <button
@@ -350,6 +351,7 @@ export function KnowledgeFields({
               {!items.some((i) => i.id === d.id) &&
                 !!d.note.trim() &&
                 !d.image &&
+                !d.files &&
                 !links.length &&
                 !d.project && (
                   <button
