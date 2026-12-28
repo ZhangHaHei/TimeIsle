@@ -1,3 +1,4 @@
+import { androidSaveAvailable, saveDocument } from "./downloadFile";
 import { fold, matches, termsOf } from "./tags";
 import type { Item } from "./model";
 
@@ -157,6 +158,8 @@ export async function exportNote(item: Item) {
       ".md",
     { type: "text/markdown;charset=utf-8" },
   );
+  if (androidSaveAvailable())
+    return saveDocument(file.name.replace(/[\p{Cc}]/gu, "-"), file);
   if (
     /Android|iPhone|iPad/.test(navigator.userAgent) &&
     navigator.canShare?.({ files: [file] })

@@ -20,7 +20,7 @@ export async function saveAndroid(
   name: string,
   blob: Blob,
 ) {
-  if (active) throw new SaveError("请等待上一份附件保存完成。");
+  if (active) throw new SaveError("请等待上一份文件保存完成。");
   const id = crypto.randomUUID();
   active = true;
   const request = (command: object, offset: number, timeout: number) =>
@@ -82,16 +82,26 @@ export async function saveAndroid(
   }
 }
 
+export function androidSaveAvailable() {
+  return (
+    typeof window !== "undefined" &&
+    (!!window.TimeIsleFiles ||
+      ("__TAURI_INTERNALS__" in window && /Android/.test(navigator.userAgent)))
+  );
+}
+export async function saveDocument(name: string, blob: Blob) {
+  if (!window.TimeIsleFiles)
+    throw new SaveError(
+      "系统另存功能不可用，请更新 Android 系统 WebView 或从网页下载。",
+    );
+  if (!blob.size) throw new SaveError("文件为空，请先添加内容。");
+  return saveAndroid(window.TimeIsleFiles, name, blob);
+}
 export async function downloadFile(file: ItemFile) {
   const original =
     "body" in file ? bytesOf(atob(file.body)) : await originalBlob([file]);
   const blob = new Blob([original], { type: "application/octet-stream" });
-  if (window.TimeIsleFiles)
-    return saveAndroid(window.TimeIsleFiles, file.name, blob);
-  if ("__TAURI_INTERNALS__" in window && /Android/.test(navigator.userAgent))
-    throw new SaveError(
-      "系统另存功能不可用，请更新 Android 系统 WebView 或从网页下载。",
-    );
+  if (androidSaveAvailable()) return saveDocument(file.name, blob);
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = file.name;

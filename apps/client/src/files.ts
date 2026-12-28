@@ -240,13 +240,28 @@ export function carryOriginals(source: Snapshot, target: Snapshot) {
     if (staged) markQueued(refs, queued.get(staged)!);
   }
 }
-export function originalChanges(data: Data) {
-  const groups = groupOriginals([
+export function workspaceOriginals(data: Data) {
+  return groupOriginals([
     ...data.items,
     ...(data.local?.recovery?.items ?? []),
     ...(data.local?.sync?.base?.items ?? []),
     ...(data.trash ?? []).flatMap((e) => ("item" in e ? [e.item] : [])),
   ]);
+}
+export function localCache(data: Data) {
+  const prefs = data.cache;
+  if (!prefs || !Object.keys(prefs.remote).length) return data;
+  const groups = workspaceOriginals(data);
+  const entries = Object.entries(prefs.remote).filter(([key]) => {
+    const refs = groups.get(key);
+    return refs && !refs.some((f) => pending.has(f) || queued.has(f));
+  });
+  return entries.length === Object.keys(prefs.remote).length
+    ? data
+    : { ...data, cache: { ...prefs, remote: Object.fromEntries(entries) } };
+}
+export function originalChanges(data: Data) {
+  const groups = workspaceOriginals(data);
   const writes = new Map<string, Blob>();
   const batches: Record<string, string> = {};
   for (const [key, refs] of groups) {
@@ -258,7 +273,9 @@ export function originalChanges(data: Data) {
     }
   }
   return {
-    keep: [...groups.keys()],
+    keep: [...groups.keys()].filter(
+      (key) => !data.cache?.remote[key] || writes.has(key) || batches[key],
+    ),
     writes,
     queued: batches,
     release() {

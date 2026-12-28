@@ -87,7 +87,10 @@ internal object TimeIsleFiles {
                 "choose" -> {
                     val name = cmd.optString("name")
                     val size = cmd.optInt("size")
-                    if (choosing || saving != null || size.toLong() !in 1L..ShareBatch.MAX_FILE ||
+                    // Only the complete JSON backup can exceed the single-attachment limit.
+                    val limit = if (name.startsWith("TimeIsle-") && name.endsWith(".json"))
+                        208L * 1024 * 1024 else ShareBatch.MAX_FILE
+                    if (choosing || saving != null || size.toLong() !in 1L..limit ||
                         name.isBlank() || name.length > 240 || name.any { it == '/' || it == '\\' || it.isISOControl() }) {
                         respond(reply, id, "error")
                         return@addWebMessageListener

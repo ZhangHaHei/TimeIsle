@@ -213,3 +213,54 @@ test("附件清单按原件大小排序，同内容仅计一次大小并保留�
     ],
   );
 });
+
+import { localCache, originalChanges } from "../apps/client/src/files.ts";
+import { statusOf } from "../apps/client/src/attachmentCenter.ts";
+import { withRemoteFiles } from "../apps/client/src/sync.ts";
+import { seed, make } from "../apps/client/src/model.ts";
+import { snapshot, checkpoint } from "../apps/client/src/backup.ts";
+import { decode } from "../apps/client/src/validate.ts";
+
+test("按需下载只排除已确认的本机副本，回收站共享引用，重新添加相同内容恢复离线存储", async () => {
+  const { files } = await addFiles([], [new File(["sample"], "例子.txt")]);
+  const key = files[0].sha256;
+  const item = make("收件箱", "例子", { files: structuredClone(files) });
+  const base = snapshot({ ...seed(), items: [item] });
+  const point = {
+    base,
+    space: "test",
+    endpoint: "https://example.org",
+    revision: 2,
+  };
+  const data = checkpoint(
+    { ...seed(), cache: { onDemand: true, remote: {} } },
+    base,
+    point,
+  );
+  const cloud = withRemoteFiles(data, {
+    revision: 2,
+    deferred: [key],
+    data: base,
+  });
+  assert.equal(
+    statusOf(item.files[0], undefined, new Map(), true, cloud.cache.remote),
+    "未下载",
+  );
+  assert.equal(statusOf(item.files[0], undefined, new Map(), true), "缺件");
+  assert.deepEqual(originalChanges(cloud).keep, []);
+  assert.equal(snapshot(cloud).cache, undefined);
+  const trashed = { ...cloud, items: [], local: undefined, trash: [{ item }] };
+  assert.deepEqual(localCache(trashed).cache.remote, { [key]: 2 });
+  assert.deepEqual(localCache({ ...trashed, trash: [] }).cache.remote, {});
+  const readded = localCache({ ...cloud, items: [{ ...item, files }] });
+  assert.deepEqual(readded.cache.remote, {});
+  assert.deepEqual(originalChanges(readded).keep, [key]);
+  assert.equal(originalChanges(readded).writes.size, 1);
+});
+test("拒绝没有同步空间的未下载标记", () => {
+  const data = {
+    ...seed(),
+    cache: { onDemand: true, remote: { ["a".repeat(64)]: 1 } },
+  };
+  assert.throws(() => decode(JSON.stringify(data)), /缓存/);
+});

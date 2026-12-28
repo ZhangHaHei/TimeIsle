@@ -120,6 +120,8 @@ export type Deleted = { key: string; at: number; remote: boolean } & (
 );
 export type Data = Snapshot & {
   trash?: Deleted[];
+  // Device-only. Each remote original retains the revision that can serve it.
+  cache?: { onDemand: boolean; remote: Record<string, number> };
   local?: { recovery: Snapshot; savedAt: number; sync?: SyncPoint };
 };
 export const uid = () => crypto.randomUUID();

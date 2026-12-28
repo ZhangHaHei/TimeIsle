@@ -1,5 +1,14 @@
-import { useRef, useState, type ReactNode } from "react";
-import { ArrowUp, ArrowDown, Download, Paperclip, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useFileCache } from "./FileCache";
+import {
+  Cloud,
+  CloudDownload,
+  ArrowUp,
+  ArrowDown,
+  Download,
+  Paperclip,
+  X,
+} from "lucide-react";
 import {
   addFiles,
   bytes,
@@ -17,6 +26,7 @@ export function FileRow({
   file,
   children,
   metadata,
+  releasable,
   leading,
   controls,
   remove,
@@ -25,14 +35,32 @@ export function FileRow({
   file: ItemFile;
   children?: ReactNode;
   metadata?: ReactNode;
+  releasable?: boolean;
   leading?: ReactNode;
   controls?: ReactNode;
   remove?: () => void;
   busy?: boolean;
 }) {
+  const cache = useFileCache();
+  const key = "sha256" in file ? file.sha256 : "";
+  const remote = !!cache?.data.cache?.remote[key];
+  const working = cache?.doing === key && !!key;
+  async function transfer(action: "release" | "retrieve") {
+    fail("");
+    report("");
+    try {
+      await cache?.run(action, key);
+    } catch (error) {
+      fail((error as Error).message);
+    }
+  }
   const [failed, fail] = useState("");
   const [status, report] = useState("");
   const downloading = status === "正在保存…";
+  useEffect(() => {
+    fail("");
+    report("");
+  }, [key, remote]);
   return (
     <li className={controls ? "file-position" : undefined}>
       {leading}
@@ -40,33 +68,67 @@ export function FileRow({
         <bdi>{file.name}</bdi>
         {metadata ?? <small>{bytes(fileSize(file))}</small>}
         {children}
+        {working && <small role="status">{cache?.message}</small>}
         {failed && <small role="alert">{failed}</small>}
         {status && <small role="status">{status}</small>}
       </div>
       {controls}
-      <button
-        type="button"
-        aria-label={"下载附件 " + file.name}
-        title="下载附件"
-        disabled={downloading}
-        onClick={async () => {
-          fail("");
-          report("正在保存…");
-          try {
-            const result = await downloadFile(file);
-            report(result === "saved" ? "已另存附件" : "");
-          } catch (e) {
-            report("");
-            fail(
-              e instanceof SaveError
-                ? e.message
-                : "无法取回原件，请检查本机存储或从备份恢复。",
-            );
-          }
-        }}
-      >
-        <Download />
-      </button>
+      {working ? (
+        <button
+          type="button"
+          onClick={cache?.cancel}
+          aria-label={"取消传输 " + file.name}
+        >
+          <X />
+        </button>
+      ) : remote ? (
+        <button
+          type="button"
+          disabled={!cache?.ready}
+          aria-label={"取回原件 " + file.name}
+          title="取回并保留在本机"
+          onClick={() => transfer("retrieve")}
+        >
+          <CloudDownload />
+        </button>
+      ) : (
+        <>
+          {releasable && (
+            <button
+              type="button"
+              disabled={!cache?.ready}
+              aria-label={"释放本机副本 " + file.name}
+              title="释放本机副本"
+              onClick={() => transfer("release")}
+            >
+              <Cloud />
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={"下载附件 " + file.name}
+            title="下载附件"
+            disabled={downloading}
+            onClick={async () => {
+              fail("");
+              report("正在保存…");
+              try {
+                const result = await downloadFile(file);
+                report(result === "saved" ? "已另存附件" : "");
+              } catch (e) {
+                report("");
+                fail(
+                  e instanceof SaveError
+                    ? e.message
+                    : "无法取回原件，请检查本机存储或从备份恢复。",
+                );
+              }
+            }}
+          >
+            <Download />
+          </button>
+        </>
+      )}
       {remove && (
         <button
           type="button"

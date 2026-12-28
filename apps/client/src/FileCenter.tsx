@@ -23,11 +23,21 @@ import {
   type FileFilters,
   type Status,
 } from "./attachmentCenter";
+import { useFileCache } from "./FileCache";
 import { FileList, FileRow } from "./FileFields";
 
 export type ReadSizes = (keys: string[]) => Promise<Map<string, number>>;
-function useAudit(items: Item[], saved: boolean, readSizes: ReadSizes) {
-  const groups = useMemo(() => groupOriginals(items), [items]);
+function useAudit(
+  items: Item[],
+  saved: boolean,
+  readSizes: ReadSizes,
+  remote?: Record<string, number>,
+) {
+  const groups = useMemo(() => {
+    const local = groupOriginals(items);
+    for (const key of Object.keys(remote ?? {})) local.delete(key);
+    return local;
+  }, [items, remote]);
   const [result, record] = useState<{
     groups: typeof groups;
     values: Audit;
@@ -91,6 +101,7 @@ function useAudit(items: Item[], saved: boolean, readSizes: ReadSizes) {
 }
 
 const statuses: Status[] = [
+  "未下载",
   "仅本机",
   "待上传",
   "已同步",
@@ -127,7 +138,9 @@ export function FileCenter({
   );
   const top = useRef<HTMLDivElement>(null);
   const [message, say] = useState("");
-  const audit = useAudit(data.items, saved, readSizes);
+  const cache = useFileCache();
+  const remote = data.cache?.remote;
+  const audit = useAudit(data.items, saved, readSizes, remote);
   const synced = useMemo(
     () => syncedFiles(data.local?.sync?.base),
     [data.local?.sync?.base],
@@ -138,12 +151,12 @@ export function FileCenter({
   );
   const list = useMemo(() => {
     const status = (file: ItemFile) =>
-      statusOf(file, synced, audit.values, saved);
+      statusOf(file, synced, audit.values, saved, remote);
     return selectFiles(rows, filters, status).map((row) => ({
       ...row,
       status: status(row.file),
     }));
-  }, [rows, filters, synced, audit.values, saved]);
+  }, [rows, filters, synced, audit.values, saved, remote]);
   function change(patch: Partial<FileFilters>) {
     filter({ ...filters, ...patch });
     show(8);
@@ -245,7 +258,9 @@ export function FileCenter({
                   ? "已核验 " + audit.count + " 份独立原件，内容一致。"
                   : audit.count
                     ? "核验会逐个检查本机原件的完整性。"
-                    : "旧附件随工作区快照保存。"}
+                    : remote && Object.keys(remote).length
+                      ? "未下载的原件不参与本机核验。"
+                      : "旧附件随工作区快照保存。"}
           </small>
           <div className="file-tools">
             <label className="file-search">
@@ -341,6 +356,12 @@ export function FileCenter({
                       ("sha256" in file ? file.sha256 : index + "/" + file.name)
                     }
                     file={file}
+                    releasable={
+                      "sha256" in file &&
+                      status === "已同步" &&
+                      !!cache?.connected &&
+                      !!data.cache?.onDemand
+                    }
                     leading={
                       <span
                         className="file-icon"

@@ -81,10 +81,14 @@ import {
   priorities,
 } from "./planning";
 import { same } from "./sync";
+import { FileCacheProvider } from "./FileCache";
+import { BatchCapture } from "./BatchCaptureView";
+import { newCapture } from "./batchCapture";
 import { QuickCollect, ConnectionBrowser } from "./CollectionViews";
 import {
   connections,
   pastedCapture,
+  parseLink,
   quickLink,
   similarIdea,
 } from "./collection";
@@ -103,7 +107,7 @@ import { useAndroidAlerts } from "./useAndroidAlerts";
 import { useAutoSync } from "./useAutoSync";
 import { takeInvitation } from "./pairing";
 import { Attachments } from "./Attachments";
-import { originalSize, workspaceLimit } from "./files";
+import { localCache, originalSize, workspaceLimit } from "./files";
 import { FileFields, FileList } from "./FileFields";
 import { WebDevices, hosted } from "./WebDevices";
 import { SearchView, TagField } from "./SearchView";
@@ -111,7 +115,13 @@ import { validTags, parseTags } from "./tags";
 import { TrashView, TrashPreview, type BatchPlan } from "./TrashView";
 import { recycle } from "./trash";
 import { Transfer } from "./Transfer";
-import { checkpoint, downloadBackup, fitsAttachments } from "./backup";
+import {
+  checkpoint,
+  downloadBackup,
+  fitsAttachments,
+  snapshot,
+  LIMIT,
+} from "./backup";
 import { InboxReview } from "./InboxReview";
 import {
   actionFor,
@@ -241,7 +251,15 @@ function Modal({
 const firstCenter = hosted && location.hash === "#devices";
 const firstInvite = takeInvitation();
 function App({ workspace }: { workspace: Workspace }) {
-  const [d, set] = useState<Data>(workspace.initial),
+  const [d, updateData] = useState<Data>(workspace.initial),
+    set: React.Dispatch<React.SetStateAction<Data>> = React.useCallback(
+      (action: React.SetStateAction<Data>) => {
+        updateData((current) =>
+          localCache(typeof action === "function" ? action(current) : action),
+        );
+      },
+      [],
+    ),
     [persisted, markSaved] = useState(workspace.initial),
     [now, tick] = useState(Date.now),
     [visited, visit] = useState(firstCenter),
@@ -278,6 +296,14 @@ function App({ workspace }: { workspace: Workspace }) {
     [ai, ask] = useState(""),
     [answer, reply] = useState(""),
     [preview, showPreview] = useState(false);
+  const [captureDraft, setCaptureDraft] = useState(() => newCapture());
+  const [captureFromEditor, fromEditor] = useState(false);
+  function bulk(text = "", tags = "", from = false) {
+    setCaptureDraft(newCapture(text, tags));
+    fromEditor(from);
+    toast("");
+    show("批量收件");
+  }
   const [pastedLinks, setPastedLinks] = useState("");
   const [origin, focusOrigin] = useState<Item | null>(null);
   const graph = React.useMemo(() => connections(d.items), [d.items]);
@@ -460,7 +486,7 @@ function App({ workspace }: { workspace: Workspace }) {
     patch({ items });
     rememberUndo(null);
     mark([]);
-    archiveView(undo.before.every((i) => i.archived));
+    archiveView(!!undo.before.length && undo.before.every((i) => i.archived));
     toast("已撤销" + undo.label);
   }
   function openPractice(l?: Log) {
@@ -598,10 +624,15 @@ function App({ workspace }: { workspace: Workspace }) {
     return () => window.removeEventListener("hashchange", receive);
   }, [modal, page]);
   const androidAlerts = useAndroidAlerts(persisted);
-  const auto = useAutoSync(d, d === persisted && !modal && !error, set);
+  const [transferring, transfer] = useState(false);
+  const auto = useAutoSync(
+    d,
+    d === persisted && !modal && !error && !transferring,
+    set,
+  );
   const shares = useShares(
     persisted,
-    d === persisted && !modal && !error,
+    d === persisted && !modal && !error && !transferring,
     set,
     toast,
   );
@@ -1552,6 +1583,12 @@ function App({ workspace }: { workspace: Workspace }) {
         </header>
         {kind === "收件箱" && (
           <div className="inline inbox-actions">
+            {!archived && (
+              <button className="soft" onClick={() => bulk()}>
+                <Layers />
+                批量收件
+              </button>
+            )}
             {base.length > 0 && !archived && (
               <button className="soft" onClick={() => review("逐条整理")}>
                 逐条整理
@@ -1788,29 +1825,51 @@ function App({ workspace }: { workspace: Workspace }) {
         }}
       >
         {!existing && !draft.source && (
-          <select
-            aria-label="保存位置"
-            disabled={filesBusy}
-            value={draft.kind}
-            onChange={(e) =>
-              edit(
-                make(e.target.value as Kind, draft.title, {
-                  note: draft.note,
-                  tags: draft.tags,
-                  id: draft.id,
-                  image: draft.image,
-                  files: draft.files,
-                  project: ["待办", "笔记", "资料库"].includes(e.target.value)
-                    ? draft.project
-                    : "",
-                }),
-              )
-            }
-          >
-            {kinds.map((k) => (
-              <option key={k}>{k}</option>
-            ))}
-          </select>
+          <div className="capture-switch">
+            <select
+              aria-label="保存位置"
+              disabled={filesBusy}
+              value={draft.kind}
+              onChange={(e) =>
+                edit(
+                  make(e.target.value as Kind, draft.title, {
+                    note: draft.note,
+                    tags: draft.tags,
+                    id: draft.id,
+                    image: draft.image,
+                    files: draft.files,
+                    project: ["待办", "笔记", "资料库"].includes(e.target.value)
+                      ? draft.project
+                      : "",
+                  }),
+                )
+              }
+            >
+              {kinds.map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+            {draft.kind === "收件箱" &&
+              !draft.files &&
+              !filesBusy &&
+              !draft.image &&
+              !draft.project && (
+                <button
+                  type="button"
+                  className="open-batch"
+                  onClick={() =>
+                    bulk(
+                      [draft.title, draft.note].filter(Boolean).join("\n"),
+                      draft.tags?.join(" "),
+                      true,
+                    )
+                  }
+                >
+                  <Layers />
+                  批量收件
+                </button>
+              )}
+          </div>
         )}
         <label>
           标题或想法
@@ -1837,8 +1896,15 @@ function App({ workspace }: { workspace: Workspace }) {
               );
               if (!pasted) return;
               e.preventDefault();
-              if (pasted.batch) collect(pasted.batch);
-              else update({ title: pasted.title, note: pasted.note });
+              if (pasted.batch) {
+                if (
+                  pasted.batch
+                    .split("\n")
+                    .every((line) => !line.trim() || parseLink(line))
+                )
+                  collect(pasted.batch);
+                else bulk(pasted.batch, "", true);
+              } else update({ title: pasted.title, note: pasted.note });
             }}
             onChange={(e) => update({ title: e.target.value })}
           />
@@ -2199,7 +2265,47 @@ function App({ workspace }: { workspace: Workspace }) {
       </form>
     );
   }
+  function cancelCapture() {
+    if (captureFromEditor) {
+      toast("");
+      show("edit");
+    } else close();
+  }
   function panel() {
+    if (modal === "批量收件")
+      return (
+        <BatchCapture
+          draft={captureDraft}
+          change={setCaptureDraft}
+          items={d.items}
+          close={cancelCapture}
+          save={(rows) => {
+            if (!rows.length) return;
+            const items = [...rows, ...d.items];
+            if (
+              new Blob([JSON.stringify(snapshot({ ...d, items }))]).size >
+              LIMIT - 1024
+            ) {
+              toast("工作区将超过 32 MiB，请减少勾选内容后重试。");
+              return;
+            }
+            if (!allowFiles(items)) return;
+            patch({ items });
+            rememberUndo({
+              before: [],
+              after: [],
+              created: rows,
+              label: "批量收件",
+            });
+            mark([]);
+            archiveView(false);
+            setCaptureDraft(newCapture());
+            close();
+            toast("已存入收件箱 " + rows.length + " 条，可在收件箱撤销");
+          }}
+        />
+      );
+
     if (modal === "快速收藏")
       return (
         <QuickCollect
@@ -2398,6 +2504,12 @@ function App({ workspace }: { workspace: Workspace }) {
             className="primary"
             onClick={() => {
               if (modal === "重置示例") {
+                if (d.cache && Object.keys(d.cache.remote).length) {
+                  toast(
+                    "请先在「附件、图片与存储」取回所有原件，保留可恢复的本机副本。",
+                  );
+                  return;
+                }
                 auto.stop();
                 rememberUndo(null);
                 set(checkpoint(d, seed()));
@@ -2436,7 +2548,7 @@ function App({ workspace }: { workspace: Workspace }) {
     );
   }
   const PageIcon = icons[page];
-  return (
+  const content = (
     <div
       className={
         "app " +
@@ -2645,7 +2757,7 @@ function App({ workspace }: { workspace: Workspace }) {
                 : "快速记录"
               : modal
           }
-          close={close}
+          close={modal === "批量收件" ? cancelCapture : close}
         >
           {panel()}
           {msg && <small role="status">{msg}</small>}
@@ -2682,6 +2794,17 @@ function App({ workspace }: { workspace: Workspace }) {
         </div>
       )}
     </div>
+  );
+  return (
+    <FileCacheProvider
+      data={d}
+      saved={d === persisted && !error}
+      set={set}
+      auto={auto}
+      transfer={transfer}
+    >
+      {content}
+    </FileCacheProvider>
   );
 }
 const root = createRoot(document.getElementById("root")!);

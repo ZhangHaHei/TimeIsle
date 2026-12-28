@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { localCache, carryOriginals } from "./files";
 import { FileList } from "./FileFields";
 import { keepCandidates } from "./competingSessions";
 import { JoinDevice, ManageDevices } from "./Devices";
@@ -16,6 +17,7 @@ import {
   snapshot,
 } from "./backup";
 import {
+  withRemoteFiles,
   anchor,
   endpointOf,
   exchange,
@@ -261,6 +263,7 @@ export function Transfer({
     const endpoint = endpointOf(input);
     const head = await exchange(endpoint, credential, undefined, undefined, {
       local: data,
+      device: data,
       report,
     });
     const linked = anchor(data, endpoint, head);
@@ -306,6 +309,7 @@ export function Transfer({
     let next = checkpoint(data, value);
     if (remote) {
       const { endpoint, head } = remote;
+      if (head.data) carryOriginals(head.data, value);
       const ack = await exchange(
         endpoint,
         secret,
@@ -318,7 +322,7 @@ export function Transfer({
           data: { ...value, dark: head.data?.dark ?? value.dark },
         },
         undefined,
-        { report },
+        { report, device: data },
       );
       next = checkpoint(data, value, {
         endpoint,
@@ -326,6 +330,13 @@ export function Transfer({
         revision: ack.revision,
         base: value,
       });
+      next = withRemoteFiles(next, ack);
+    } else {
+      next = localCache(next);
+      if (next.cache && Object.keys(next.cache.remote).length)
+        throw Error(
+          "请先在「附件、图片与存储」取回所有原件，再替换本机工作区。",
+        );
     }
     if (remote && previous && next.local && same(snapshot(data), value)) {
       next.local.recovery = previous.recovery;
@@ -355,7 +366,12 @@ export function Transfer({
         <button
           className="soft"
           disabled={busy}
-          onClick={() => run(() => downloadBackup(data))}
+          onClick={() =>
+            run(async () => {
+              const result = await downloadBackup(data);
+              if (result === "saved") say("已另存完整备份");
+            })
+          }
         >
           <Download />
           导出 JSON
@@ -641,6 +657,12 @@ export function Transfer({
             <p role="status">
               已合并 {plan.sampleCount}{" "}
               条重复示例（含投入记录），保留已有的个人内容。
+            </p>
+          )}
+          {!!remote?.head.deferred?.length && (
+            <p role="status">
+              本机按需下载，本次有 {remote.head.deferred.length}{" "}
+              份原件仅同步引用。自动同步开启后，可在附件中心取回。
             </p>
           )}
           <Summary label="本机" value={preview.current} />

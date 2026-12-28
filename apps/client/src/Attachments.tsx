@@ -4,12 +4,15 @@ import type { Data, Item, Snapshot } from "./model";
 import { inventory } from "./imageParts";
 import { fitsAttachments, snapshot, LIMIT } from "./backup";
 import {
+  bytesOf,
   bytes,
   fileInventory,
   separateFiles,
   originalSize,
   workspaceLimit,
 } from "./files";
+import { androidSaveAvailable, saveDocument } from "./downloadFile";
+import { CacheSettings } from "./FileCache";
 import { FileCenter, type ReadSizes } from "./FileCenter";
 
 export function Attachments({
@@ -29,6 +32,7 @@ export function Attachments({
   migrate: (items: Item[]) => void;
   open: (item: Item) => void;
 }) {
+  const [imageMessage, reportImage] = useState("");
   const [expanded, expand] = useState(false);
   const [q, search] = useState("");
   const [multiple, filter] = useState(false);
@@ -112,6 +116,7 @@ export function Attachments({
                 : ""}
             </small>
           </div>
+          <CacheSettings />
           {legacy > 0 && (
             <Migrate
               data={data}
@@ -157,6 +162,7 @@ export function Attachments({
                 </button>
               </div>
               <small>按原图大小排列 · 点击标题查看来源</small>
+              {imageMessage && <p role="status">{imageMessage}</p>}
               {!visible.length && <p>没有匹配的图片。</p>}
               {visible.slice(0, limit).map((i, n) => {
                 const ext = i.src.slice(11, i.src.indexOf(";"));
@@ -181,6 +187,29 @@ export function Attachments({
                     <a
                       href={i.src}
                       download={"TimeIsle-" + (n + 1) + "." + ext}
+                      onClick={async (e) => {
+                        if (!androidSaveAvailable()) return;
+                        e.preventDefault();
+                        reportImage("");
+                        try {
+                          const file = new Blob([
+                            bytesOf(atob(i.src.slice(i.src.indexOf(",") + 1))),
+                          ]);
+                          if (
+                            (await saveDocument(
+                              e.currentTarget.download,
+                              file,
+                            )) === "saved"
+                          )
+                            reportImage("已另存原图");
+                        } catch (e) {
+                          reportImage(
+                            e instanceof Error
+                              ? e.message
+                              : "原图未能保存，请重试",
+                          );
+                        }
+                      }}
                       title="下载原图"
                       aria-label={"下载原图 " + (n + 1)}
                     >

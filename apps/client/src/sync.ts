@@ -2,7 +2,13 @@ import { checked, checkpoint, LIMIT, snapshot } from "./backup";
 import { fileMedia, packImages, sendImages, receiveImages } from "./imageParts";
 import { alignSamples } from "./sampleMerge";
 import { receiveOriginals, sendOriginals } from "./originalTransfer";
-import { bytes, fileSize, groupOriginals, type ItemFile } from "./files";
+import {
+  carryOriginals,
+  bytes,
+  fileSize,
+  groupOriginals,
+  type ItemFile,
+} from "./files";
 import { noteText } from "./library";
 import { competingSessions } from "./competingSessions";
 import type { Data, Log, Snapshot, SyncPoint } from "./model";
@@ -30,6 +36,7 @@ export function endpointOf(input: string) {
   return u.origin;
 }
 export type Head = {
+  deferred?: string[];
   schema?: number;
   tagsSupported?: boolean;
   originalsSupported?: boolean;
@@ -49,7 +56,11 @@ type Write = {
   filesSupported?: boolean;
   incremental?: boolean;
 };
-type Options = { local?: Snapshot; report?: (value: string) => void };
+type Options = {
+  device?: Data;
+  local?: Snapshot;
+  report?: (value: string) => void;
+};
 async function request(
   endpoint: string,
   token: string,
@@ -153,6 +164,7 @@ async function decodeHead(
   token: string,
   signal: AbortSignal | undefined,
   opts: Options,
+  defer?: (key: string) => boolean,
 ) {
   if (result.parts !== undefined && result.parts !== "image-v1")
     throw Error("图片传输格式不兼容");
@@ -173,6 +185,7 @@ async function decodeHead(
       opts.local,
       partClient(endpoint, token, result, signal),
       opts.report,
+      defer,
     );
   }
   return data;
@@ -230,10 +243,25 @@ export async function exchange(
   const result = await request(endpoint, token, payload, signal);
   if ((result.data === null) !== (result.revision === 0))
     throw Error("服务器返回的工作区格式无效");
-  const data = await decodeHead(result, endpoint, token, signal, {
-    ...opts,
-    local: write?.data ?? opts.local,
-  });
+  const device = opts.device;
+  const deferred: string[] = [];
+  const prior = device?.cache?.onDemand ? groupOriginals(device.items) : null;
+  const data = await decodeHead(
+    result,
+    endpoint,
+    token,
+    signal,
+    {
+      ...opts,
+      local: write?.data ?? opts.local,
+    },
+    (key) => {
+      if (!prior || (prior.has(key) && !device?.cache?.remote[key]))
+        return false;
+      deferred.push(key);
+      return true;
+    },
+  );
   if (
     write &&
     (result.space !== write.space ||
@@ -245,6 +273,7 @@ export async function exchange(
     space: result.space,
     revision: result.revision,
     data,
+    ...(deferred.length ? { deferred } : {}),
     schema: result.schema,
     tagsSupported: result.tagsSupported,
     filesSupported: result.filesSupported,
@@ -808,10 +837,18 @@ export async function syncOnce(
     );
     if (status.space !== space || status.revision < revision)
       throw Error(mismatch);
-    if (status.revision === revision) return current;
+    if (
+      status.revision === revision &&
+      (current.cache?.onDemand ||
+        ![...groupOriginals(current.items).keys()].some(
+          (key) => current.cache?.remote[key],
+        ))
+    )
+      return current;
   }
   const head = await exchange(endpoint, token, undefined, signal, {
     local: current,
+    device: current,
     report,
   });
   if (!anchor(current, endpoint, head) || !head.data) throw Error(mismatch);
@@ -829,6 +866,7 @@ export async function syncOnce(
   }
   if (!same(value, remote) && incompatible(value, head))
     throw Error(incompatibleMessage);
+  carryOriginals(head.data, value);
   const ack = same(value, remote)
     ? head
     : await exchange(
@@ -843,11 +881,39 @@ export async function syncOnce(
           data: { ...value, dark: head.data.dark },
         },
         signal,
-        { report },
+        { report, device: current },
       );
   const sync = { endpoint, space, revision: ack.revision, base: value };
-  if (current.local && same(local, value)) {
-    return { ...current, local: { ...current.local, sync } };
+  const next =
+    current.local && same(local, value)
+      ? { ...current, local: { ...current.local, sync } }
+      : checkpoint(current, value, sync);
+  return withRemoteFiles(next, ack);
+}
+
+// The server never sees device cache preferences, only ordinary file references.
+export function withRemoteFiles(next: Data, head: Head): Data {
+  if (head.data) carryOriginals(head.data, next);
+  if (!next.cache) return next;
+  const remote = { ...next.cache.remote };
+  const deferred = new Set(head.deferred);
+  for (const key of groupOriginals(next.items).keys()) {
+    if (deferred.has(key)) remote[key] = head.revision;
+    else delete remote[key];
   }
-  return checkpoint(current, value, sync);
+  return { ...next, cache: { ...next.cache, remote } };
+}
+
+export function remoteClient(
+  point: SyncPoint,
+  token: string,
+  signal: AbortSignal,
+  revision = point.revision,
+) {
+  return partClient(
+    point.endpoint,
+    token,
+    { space: point.space, revision },
+    signal,
+  );
 }

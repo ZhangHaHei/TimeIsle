@@ -85,7 +85,7 @@ export async function sendOriginals(
 // remains current. Never publish a partial file, even after a retry.
 type PartialFile = { offset: number; chunks: Blob[] };
 const partial = new WeakMap<Snapshot, Map<string, PartialFile>>();
-async function readOriginal(
+export async function readOriginal(
   refs: Original[],
   cache: Map<string, PartialFile>,
   post: Post,
@@ -127,6 +127,7 @@ export async function receiveOriginals(
   local: Snapshot | undefined,
   post: Post,
   report?: Progress,
+  defer?: (key: string) => boolean,
 ) {
   if (local) carryOriginals(local, data);
   const groups = groupOriginals(data.items);
@@ -143,6 +144,7 @@ export async function receiveOriginals(
         /* Retry against this version before accepting a damaged local copy. */
       }
     }
+    if (!blob && defer?.(refs[0].sha256)) continue;
     await readOriginal(refs, cache, post, report);
   }
   if (local) partial.delete(local);

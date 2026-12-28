@@ -126,5 +126,24 @@ function validate(d: Data): Data {
     }
     validate({ items, logs, pools: [], dirs: [], timer: null, dark: false });
   }
+  if (d.cache !== undefined) {
+    const c = d.cache;
+    if (
+      !c ||
+      typeof c.onDemand !== "boolean" ||
+      !c.remote ||
+      typeof c.remote !== "object" ||
+      Array.isArray(c.remote) ||
+      Object.entries(c.remote).some(
+        ([key, revision]) =>
+          !/^[a-f0-9]{64}$/.test(key) ||
+          !Number.isSafeInteger(revision) ||
+          revision < 1 ||
+          !d.local?.sync ||
+          revision > d.local.sync.revision,
+      )
+    )
+      throw Error("本机附件缓存记录异常");
+  }
   return d;
 }

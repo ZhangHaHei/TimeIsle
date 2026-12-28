@@ -17,6 +17,7 @@ import {
   originalSize,
   workspaceLimit,
 } from "./files";
+import { androidSaveAvailable, saveDocument } from "./downloadFile";
 import { decode } from "./validate";
 
 export const BACKUP_LIMIT = 208 * 1024 * 1024;
@@ -71,6 +72,7 @@ export function checkpoint(
   return {
     ...snapshot(result),
     ...(trash?.length ? { trash } : {}),
+    ...(current.cache ? { cache: current.cache } : {}),
     local: { recovery: paused(current), savedAt, sync },
   };
 }
@@ -191,6 +193,13 @@ async function digest(data: Snapshot) {
 // each unique original once, outside the hashed metadata. The reference
 // inside that metadata authenticates the expected length and byte digest.
 async function backupBlob(d: Data) {
+  if (
+    d.cache &&
+    [...groupOriginals(d.items).keys()].some((key) => d.cache?.remote[key])
+  )
+    throw Error(
+      "仍有未下载的附件。请到「附件、图片与存储」取回原件后再导出完整备份。",
+    );
   const data = checked(paused(d));
   const groups = groupOriginals(data.items);
   const header = JSON.stringify({
@@ -444,6 +453,11 @@ export async function parseBackup(text: string) {
 
 export async function downloadBackup(data: Data) {
   const blob = await backupBlob(data);
+  if (androidSaveAvailable())
+    return saveDocument(
+      "TimeIsle-" + date() + "-" + Date.now() + ".json",
+      blob,
+    );
   const file = new File([blob], "TimeIsle-" + date() + ".json", {
     type: "application/json",
   });

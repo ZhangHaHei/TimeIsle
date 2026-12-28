@@ -141,3 +141,50 @@ test("I02 收件箱有效来源进入资料库，普通文字保留为灵感", (
     assert.equal(value.items[0].source, original.id);
   }
 });
+
+import {
+  newCapture,
+  captureItems,
+  inspectCapture,
+} from "../apps/client/src/batchCapture.ts";
+
+test("批量收件比较混合文本、归档记录和网址，保留签名、片段及原始行号", () => {
+  const url = "https://example.org/book?sig=A&utm_source=one#p4";
+  const items = [
+    make("灵感", "ABC 明天", { archived: true }),
+    make("资料库", "教材", { url }),
+  ];
+  const draft = newCapture(
+    "  ＡＢＣ  明天\r\n \r\n[教材](https://example.org/book?sig=A#p4)\n笔记 " +
+      url.replace("sig=A", "sig=B") +
+      "\n练习\n练习 \nhttps://u:p@example.org",
+    "#木工 木工 读书",
+  );
+  const rows = inspectCapture(draft, items);
+  assert.deepEqual(
+    rows.map((r) => r.selected),
+    [false, false, true, true, false, false],
+  );
+  assert.equal(rows[4].repeat, 5);
+  assert.ok(rows[5].review);
+  draft.choices.set(0, true);
+  const batch = captureItems(draft, items);
+  assert.deepEqual(
+    batch.map((v) => v.title),
+    ["ＡＢＣ  明天", "笔记", "练习"],
+  );
+  assert.equal(batch[1].note, url.replace("sig=A", "sig=B"));
+  assert.deepEqual(batch[0].tags, ["木工", "读书"]);
+  assert.ok(batch.every((v) => v.kind === "收件箱" && !v.done));
+});
+test("整段收件保留中间空行和链接文本，标签过长时整批不写入", () => {
+  const draft = newCapture(
+    "\n标题\r\n第一段\r\n\r\nhttps://example.org/1\n第二段",
+  );
+  draft.split = false;
+  const [row] = captureItems(draft, []);
+  assert.equal(row.title, "标题");
+  assert.equal(row.note, "第一段\n\nhttps://example.org/1\n第二段");
+  draft.tags = "字".repeat(25);
+  assert.throws(() => captureItems(draft, []), /24/);
+});

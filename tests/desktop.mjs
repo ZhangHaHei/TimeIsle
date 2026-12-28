@@ -99,7 +99,18 @@ await launch(async (p, click) => {
     await click("重试收件");
     await p.getByText("多文件 " + id, { exact: true }).waitFor();
     await cleared();
+    await click("批量收件");
+    const idea = "灵感 " + id;
+    await p
+      .getByLabel("文字和链接")
+      .fill([idea, "手册 https://example.org/" + batchId, idea].join("\n"));
+    await click("预览 · 3 条");
+    await click("存入收件箱 · 2");
+    await p.locator('main[aria-busy="false"]').waitFor();
     await click("设置");
+    await p.locator(".attachments summary").click();
+    await p.getByLabel("按需下载新附件").check();
+    await p.locator('main[aria-busy="false"]').waitFor();
   }
   const shortcut = p.locator("#global-key");
   if ((await shortcut.inputValue()) !== "i") await shortcut.selectOption("i");
@@ -149,6 +160,31 @@ await launch(async (p, click) => {
   }
   if (!process.env.SMOKE_URL) {
     await p.locator(".attachments summary").click();
+    const demand = p.getByLabel("按需下载新附件");
+    assert.ok(await demand.isChecked());
+    const batch = await p.evaluate(
+      async ({ id, batchId }) => {
+        const [, payload] = await window.__TAURI_INTERNALS__.invoke(
+          "load_workspace",
+          { recovered: false },
+        );
+        return JSON.parse(payload)
+          .items.filter(
+            (i) =>
+              i.kind === "收件箱" &&
+              (i.title === "灵感 " + id ||
+                i.note === "https://example.org/" + batchId),
+          )
+          .map((i) => i.title);
+      },
+      { id, batchId },
+    );
+    assert.deepEqual(batch, ["灵感 " + id, "手册"]);
+    await demand.uncheck();
+    await p.locator('main[aria-busy="false"]').waitFor();
+    console.log(
+      "PASS: Windows batch capture and local download preference persisted after restart",
+    );
     const center = p.locator(".file-inventory");
     await center.getByLabel("按文件名或来源查找附件").fill("多文件 " + id);
     await center.getByLabel("附件类型").selectOption({ label: "PDF" });

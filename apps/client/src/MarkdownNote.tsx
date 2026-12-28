@@ -210,9 +210,15 @@ export function MarkdownNote({
         />
         <button
           type="button"
-          onClick={() =>
-            exportNote(draft).catch(() => say("导出未完成，请重试"))
-          }
+          onClick={async () => {
+            say("");
+            try {
+              if ((await exportNote(draft)) === "saved")
+                say("已另存 Markdown 笔记");
+            } catch (e) {
+              say(e instanceof Error ? e.message : "导出未完成，请重试");
+            }
+          }}
         >
           <Download />
           导出 .md

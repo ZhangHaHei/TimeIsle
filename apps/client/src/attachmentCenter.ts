@@ -12,7 +12,7 @@ import { fold } from "./tags";
 export type FileEntry = ReturnType<typeof fileInventory>["rows"][number];
 export type Problem = "缺件" | "损坏" | "检查失败";
 export type Status =
-  "已同步" | "待上传" | "仅本机" | "检查中" | "待保存" | Problem;
+  "未下载" | "已同步" | "待上传" | "仅本机" | "检查中" | "待保存" | Problem;
 export type Audit = Map<string, Problem | number>;
 export const types = [
   "图片",
@@ -63,9 +63,11 @@ export function statusOf(
   synced: Map<string, number> | undefined,
   audit: Audit | null,
   saved: boolean,
+  remote?: Record<string, number>,
 ): Status {
   if (!saved) return "待保存";
   if ("sha256" in file) {
+    if (remote?.[file.sha256]) return "未下载";
     if (!audit) return "检查中";
     const actual = audit.get(file.sha256);
     if (actual === undefined) return "缺件";
