@@ -339,6 +339,48 @@ class WorkspaceTest(unittest.TestCase):
             self.assertEqual(server.call(other, payload)[0], 426)
             self.assertEqual(server.call(device, accept=accept)[1]["revision"], 1)
 
+    def test_study_positions_marks_copies_and_negotiation(self):
+        import image_parts
+        with tempfile.TemporaryDirectory() as root, Server(root) as server:
+            device, other, _ = server.keys
+            accept = ", ".join([image_parts.FILE_MEDIA, image_parts.PLAN_MEDIA, image_parts.STUDY_MEDIA])
+            pos = dict(unit="page", value=18, total=100)
+            plan = dict(recommend=True, dir="读书", pool="学习充电", min=15)
+            copy = dict(id="c1", at=123, text="一段离线正文")
+            mark = dict(copy, type="question", position=pos)
+            item = dict(id="r", title="示例资料", kind="资料库", note="", date="", min=0, dir="", pool="",
+                        done=False, repeat=False, energy=1, project="", created="2026-12-21", study=plan,
+                        position=pos, studyMarks=[mark], readingCopies=[copy])
+            data = dict(items=[item], logs=[], timer=None, pools=[], dirs=[], dark=False)
+            payload = dict(space="one", revision=0, data=data)
+            for bad in (dict(kind="笔记"), dict(position=None), dict(position=dict(pos, value=0)),
+                        dict(position=dict(pos, total=17)), dict(study=dict(plan, min=0)),
+                        dict(study=dict(plan, dir=" ")), dict(studyMarks=[mark, mark]),
+                        dict(studyMarks=[dict(mark, position=None)]), dict(studyMarks=[dict(mark, type="html")]),
+                        dict(readingCopies=[dict(copy, text=" ")]), dict(readingCopies=[dict(copy, text="x" * 100001)]),
+                        dict(readingCopies=[dict(copy, id=str(j)) for j in range(11)])):
+                data["items"] = [dict(item, **bad)]
+                self.assertEqual(server.call(device, payload, accept=accept)[0], 422)
+            data["items"] = [item]
+            self.assertEqual(server.call(device, payload, accept=accept)[0], 200)
+            code, result = server.call(other, accept=accept)
+            self.assertEqual(code, 200)
+            self.assertEqual(result["data"], data)
+            self.assertEqual(result["parts"], "image-v1")
+            self.assertEqual(archive(server.path, server.path.parent), 1)
+            saved = next(server.path.parent.glob("daily-*.sqlite"))
+            self.assertEqual(verify_backup(saved), 1)
+            with tempfile.TemporaryDirectory() as restored:
+                copy_workspace(saved, Path(restored) / "workspace.db")
+                with Server(restored) as duplicate:
+                    self.assertEqual(duplicate.call(duplicate.keys[0], accept=accept)[1]["data"], data)
+            self.assertEqual(server.call(other, accept=image_parts.PLAN_MEDIA)[0], 426)
+            self.assertEqual(server.call(other, suffix="/history/1")[0], 426)
+            payload["revision"] = 1
+            data["items"] = []
+            self.assertEqual(server.call(other, payload, accept=image_parts.PLAN_MEDIA)[0], 426)
+            self.assertEqual(server.call(device, accept=accept)[1]["revision"], 1)
+
     def test_habit_entries_and_pauses(self):
         import image_parts
         with tempfile.TemporaryDirectory() as root, Server(root) as server:

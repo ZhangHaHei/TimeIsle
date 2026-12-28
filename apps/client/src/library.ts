@@ -1,4 +1,5 @@
 import { androidSaveAvailable, saveDocument } from "./downloadFile";
+import { studyText } from "./study";
 import { fold, matches, termsOf } from "./tags";
 import type { Item } from "./model";
 
@@ -97,6 +98,7 @@ export function itemText(
     [
       i.title,
       body,
+      studyText(i),
       ...(i.tags ?? []),
       ...(i.files ?? []).map((f) => f.name),
       i.date,

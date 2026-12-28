@@ -44,7 +44,8 @@ export function snapshot({
 // Leave room for the JSON backup or sync envelope when adding local files.
 // Users must still be able to remove files from a workspace above the limit.
 export function fitsAttachments(current: Snapshot, next: Snapshot) {
-  if (!next.items.some((i) => i.files)) return true;
+  if (!next.items.some((i) => i.files || i.studyMarks || i.readingCopies))
+    return true;
   if (originalSize(next.items) > workspaceLimit) return false;
   const bytes = (value: Snapshot) =>
     new Blob([JSON.stringify(snapshot(value))]).size;

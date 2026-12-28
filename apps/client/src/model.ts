@@ -34,6 +34,25 @@ export type HabitEntry = {
   unit: string;
   value: number;
 };
+export type ReadingPosition = {
+  unit: "page" | "chapter" | "episode" | "time";
+  value: number;
+  total: number;
+};
+export type StudyMark = {
+  id: string;
+  at: number;
+  text: string;
+  position?: ReadingPosition;
+  type: "note" | "question" | "resolved";
+};
+export type ReadingCopy = { id: string; at: number; text: string };
+export type StudyPlan = {
+  recommend: boolean;
+  pool: string;
+  dir: string;
+  min: number;
+};
 export type Item = {
   id: string;
   title: string;
@@ -79,6 +98,10 @@ export type Item = {
   category?: string;
   tags?: string[];
   reading?: boolean;
+  position?: ReadingPosition;
+  study?: StudyPlan;
+  studyMarks?: StudyMark[];
+  readingCopies?: ReadingCopy[];
   links?: string[];
   demo?: boolean;
   image?: string;
@@ -211,10 +234,13 @@ export function eligible(
   pool: string,
   energy: number,
   available?: readonly Device[],
+  suggestions: Item[] = [],
 ) {
-  return items.filter(
+  return [
+    ...items.filter((t) => t.kind === "待办"),
+    ...suggestions.filter((t) => t.kind === "资料库" && t.study?.recommend),
+  ].filter(
     (t) =>
-      t.kind === "待办" &&
       !t.done &&
       !t.skipped &&
       t.pool &&

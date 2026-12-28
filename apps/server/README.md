@@ -4,6 +4,8 @@
 
 ## 版本兼容与本地验收
 
+0.4 学习记录增加 `Accept` 值 `application/vnd.timeisle.study-v1+json` 和响应头 `X-TimeIsle-Study: 1`。代理需要同时保留下方已有声明。含 `position`、`study`、`studyMarks` 或 `readingCopies` 的版本拒绝未声明能力的客户端读取及覆盖，返回 426。正文副本保存在普通工作区快照内，与原件分开计量。先备份，升级服务、归档和异地备份验证工具，再更新各端。运行 `python -B apps/server/upgrade_smoke.py --study` 在本地验收。
+
 0.3 开发分支在 `Accept` 中追加 `application/vnd.timeisle.plan-v1+json`，服务器响应 `X-TimeIsle-Planning: 1`。代理应保留这两项。含高级周期、跳过、仅本次改期、推迟提醒或习惯目标的版本拒绝旧端读写，返回 426。先备份，再一起更新 `workspace.py`、`image_parts.py`、依赖相同数据校验的备份工具和所有客户端。隔离验证可在项目根目录构建后运行 `python -B apps/server/upgrade_smoke.py --recurring`。
 
 工作区请求成功时返回 `X-TimeIsle-Schema: 2`，反向代理需要保留此响应头。未声明版本时新版客户端只允许上传旧字段。新服务仍接收旧格式。先备份工作区和设备注册库，再升级服务。已使用扩展字段的空间请同步更新客户端。

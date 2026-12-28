@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, useMemo } from "react";
 import {
   BookOpen,
   NotebookPen,
@@ -8,6 +8,8 @@ import {
   Link2,
   ImagePlus,
   Search,
+  ListPlus,
+  ListChecks,
 } from "lucide-react";
 import { make, type Item } from "./model";
 import {
@@ -20,6 +22,12 @@ import {
   duplicateOf,
   webUrl,
 } from "./library";
+import { ProgressLine } from "./StudyView";
+import { positionText, progressFilters, progressMatches } from "./study";
+import {
+  category as fileCategory,
+  types as fileTypes,
+} from "./attachmentCenter";
 import "./library.css";
 
 const types = ["未读", "在读", "已读"];
@@ -34,6 +42,7 @@ function reading(value: string) {
   };
 }
 export function Library({
+  study,
   searchTag,
   collect,
   browse,
@@ -44,6 +53,7 @@ export function Library({
   save,
   convert,
 }: {
+  study: (i: Item) => void;
   searchTag: (tag: string) => void;
   collect: () => void;
   browse: (item: Item) => void;
@@ -56,19 +66,40 @@ export function Library({
 }) {
   const library = kind === "资料库";
   const [query, search] = useState(""),
+    [queueOnly, limitQueue] = useState(false),
+    [material, setMaterial] = useState(""),
+    [progress, setProgress] = useState(""),
     [status, filter] = useState(""),
     [category, select] = useState(""),
     [view, layout] = useState("卡片"),
     [error, fail] = useState("");
   const file = useRef<HTMLInputElement>(null);
-  const base = items.filter((i) => i.kind === kind);
+  const base = useMemo(
+    () => items.filter((i) => i.kind === kind),
+    [items, kind],
+  );
   const groups = categories(base);
   const current = groups.includes(category) ? category : "";
-  const filtered = findItems(base, query, items).filter(
-    (i) =>
-      (!current || i.category === current) &&
-      (!status || readingState(i) === status),
+  const matches = useMemo(
+    () => findItems(base, query, items),
+    [base, query, items],
   );
+  const subset = matches.filter(
+    (i) =>
+      (!queueOnly || !!i.study) &&
+      (!material ||
+        (material === "链接"
+          ? !!originalUrl(i)
+          : material === "阅读副本"
+            ? !!i.readingCopies?.length
+            : (material === "图片" && imageOf(i)) ||
+              i.files?.some((f) => fileCategory(f) === material))) &&
+      progressMatches(i, progress) &&
+      (!current || i.category === current),
+  );
+  const filtered = status
+    ? subset.filter((i) => readingState(i) === status)
+    : subset;
   async function load(input: File) {
     try {
       if (input.size > 8 * 1024 * 1024)
@@ -165,6 +196,44 @@ export function Library({
         </select>
       </div>
       {library && (
+        <div className="study-filter">
+          <button
+            className={queueOnly ? "soft" : ""}
+            aria-pressed={queueOnly}
+            onClick={() => limitQueue(!queueOnly)}
+          >
+            <ListChecks />
+            学习队列 · {base.filter((i) => i.study).length}
+          </button>
+          <select
+            aria-label="资料类型"
+            value={material}
+            onChange={(e) => setMaterial(e.target.value)}
+          >
+            <option value="">全部类型</option>
+            {["链接", "阅读副本", ...fileTypes].map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+          <select
+            aria-label="学习进度"
+            value={progress}
+            onChange={(e) => setProgress(e.target.value)}
+          >
+            <option value="">全部进度</option>
+            {progressFilters.map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+          {(queueOnly ||
+            material ||
+            progress ||
+            status ||
+            current ||
+            query) && <small>符合条件 · {filtered.length} 份</small>}
+        </div>
+      )}
+      {library && (
         <div className="inline reading-tabs">
           {["", ...types].map((x) => (
             <button
@@ -174,7 +243,7 @@ export function Library({
               onClick={() => filter(x)}
             >
               {x || "全部"} ·{" "}
-              {base.filter((i) => !x || readingState(i) === x).length}
+              {subset.filter((i) => !x || readingState(i) === x).length}
             </button>
           ))}
         </div>
@@ -193,6 +262,9 @@ export function Library({
               className="soft"
               onClick={() => {
                 select("");
+                limitQueue(false);
+                setProgress("");
+                setMaterial("");
                 filter("");
                 search("");
               }}
@@ -238,7 +310,9 @@ export function Library({
                     <ArrowUpRight size={14} />
                   </a>
                 )}
-                {i.files && <small>{i.files.length} 个附件</small>}
+                {i.files && (
+                  <small>{i.files.length} 个附件 · 仅检索文件名</small>
+                )}
                 {i.category && href && <small>{new URL(href).hostname}</small>}
                 {related > 0 && (
                   <button
@@ -260,6 +334,31 @@ export function Library({
                 ))}
                 {i.demo && <small>示例</small>}
               </div>
+              {library && (
+                <div className="study-strip">
+                  <ProgressLine item={i} open={() => study(i)} />
+                  {!i.study && (
+                    <button
+                      title="加入学习队列"
+                      aria-label={"加入学习队列 " + i.title}
+                      onClick={() =>
+                        save({
+                          ...i,
+                          study: {
+                            recommend: false,
+                            pool: "",
+                            dir: "",
+                            min: 15,
+                          },
+                        })
+                      }
+                    >
+                      <ListPlus />
+                      <span>入队</span>
+                    </button>
+                  )}
+                </div>
+              )}
               <footer>
                 {library ? (
                   <select
@@ -280,6 +379,9 @@ export function Library({
                       editor(
                         make("笔记", i.title + " · 阅读笔记", {
                           source: i.id,
+                          note: i.position
+                            ? positionText(i.position) + "\n\n"
+                            : "",
                           project: i.project,
                           category: i.category,
                           tags: i.tags,

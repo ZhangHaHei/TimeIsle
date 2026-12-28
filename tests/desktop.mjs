@@ -128,6 +128,23 @@ await launch(async (p, click) => {
     await card.getByLabel("当天累计").fill("25");
     await card.getByRole("button", { name: "记下" }).click();
     await p.locator('main[aria-busy="false"]').waitFor();
+    await click("资料库");
+    await click("新增资料");
+    await form.getByLabel("标题或想法").fill("资料 " + id);
+    await click("保存");
+    await p
+      .locator(".shelf-entry")
+      .filter({ hasText: "资料 " + id })
+      .locator(".progress-line")
+      .click();
+    await form.getByLabel("当前位置").fill("18");
+    await form.getByLabel("随手记").fill("要点 " + id);
+    await click("阅读副本");
+    await form.getByLabel("新增文字副本").fill("正文 " + id);
+    await click("学习队列");
+    await form.getByLabel("加入学习队列").check();
+    await click("保存学习记录");
+    await p.locator('main[aria-busy="false"]').waitFor();
     await click("设置");
     await p.locator(".attachments summary").click();
     await p.getByLabel("按需下载新附件").check();
@@ -202,6 +219,14 @@ await launch(async (p, click) => {
           habit.habitEntries?.[0]?.value !== 25
         )
           throw Error("Lost habit progress");
+        const material = items.find((t) => t.title === "资料 " + id);
+        if (
+          material?.position?.value !== 18 ||
+          material.study?.recommend !== false ||
+          material.studyMarks?.[0]?.text !== "要点 " + id ||
+          material.readingCopies?.[0]?.text !== "正文 " + id
+        )
+          throw Error("Lost learning progress or reading material");
         return items
           .filter(
             (i) =>
@@ -217,7 +242,7 @@ await launch(async (p, click) => {
     await demand.uncheck();
     await p.locator('main[aria-busy="false"]').waitFor();
     console.log(
-      "PASS: Windows week calendar, recurring task, habit, batch capture and download preference persisted after restart",
+      "PASS: Windows week calendar, recurring task, habit, learning queue, reading copy, batch capture and download preference persisted after restart",
     );
     const center = p.locator(".file-inventory");
     await center.getByLabel("按文件名或来源查找附件").fill("多文件 " + id);

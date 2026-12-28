@@ -1,3 +1,4 @@
+import { hasStudy, positionText, maxCopies, maxMarks } from "./study";
 import { advancedPlan } from "./planning";
 import { checked, checkpoint, LIMIT, snapshot } from "./backup";
 import { fileMedia, packImages, sendImages, receiveImages } from "./imageParts";
@@ -41,6 +42,7 @@ export type Head = {
   schema?: number;
   tagsSupported?: boolean;
   planningSupported?: boolean;
+  studySupported?: boolean;
   originalsSupported?: boolean;
   filesSupported?: boolean;
   incremental?: boolean;
@@ -55,6 +57,7 @@ type Write = {
   revision: number;
   data: Snapshot;
   planningSupported?: boolean;
+  studySupported?: boolean;
   originalsSupported?: boolean;
   filesSupported?: boolean;
   incremental?: boolean;
@@ -95,7 +98,7 @@ async function request(
     },
   );
   if (response.status === 426)
-    throw Error("此工作区含新版附件或计划规则，请先更新客户端");
+    throw Error("此工作区含新版附件、计划或学习记录，请先更新客户端");
   if (response.status === 401) throw Error("设备令牌无效或已撤销");
   if (response.status >= 500 || response.status === 429)
     throw new RetrySync("同步服务暂不可用");
@@ -138,6 +141,7 @@ async function request(
     schema,
     originalsSupported: response.headers.get("X-TimeIsle-Originals") === "1",
     filesSupported: response.headers.get("X-TimeIsle-Files") === "1",
+    studySupported: response.headers.get("X-TimeIsle-Study") === "1",
     planningSupported: response.headers.get("X-TimeIsle-Planning") === "1",
     tagsSupported: response.headers.get("X-TimeIsle-Tags") === "1",
   };
@@ -204,6 +208,8 @@ export async function exchange(
 ): Promise<Head> {
   let payload: Record<string, unknown> | undefined;
   if (write) {
+    if (!write.studySupported && write.data.items.some(hasStudy))
+      throw Error(incompatibleMessage);
     if (!write.planningSupported && write.data.items.some(advancedPlan))
       throw Error(incompatibleMessage);
     if (
@@ -283,6 +289,7 @@ export async function exchange(
     schema: result.schema,
     tagsSupported: result.tagsSupported,
     planningSupported: result.planningSupported,
+    studySupported: result.studySupported,
     filesSupported: result.filesSupported,
     originalsSupported: result.originalsSupported,
     incremental: result.parts === "image-v1",
@@ -292,6 +299,7 @@ export async function exchange(
 export const incompatibleMessage =
   "服务器未声明支持新版字段，已阻止上传。请先升级服务，本机数据仍可导出。";
 export function incompatible(value: Snapshot, head: Head) {
+  if (!head.studySupported && value.items.some(hasStudy)) return true;
   if (!head.planningSupported && value.items.some(advancedPlan)) return true;
   if (!head.originalsSupported && groupOriginals(value.items).size) return true;
   if (!head.filesSupported && value.items.some((i) => i.files !== undefined))
@@ -407,13 +415,18 @@ function canonical(v: unknown) {
       : x,
   );
 }
-// Independent dates may be logged offline. Only ask for a choice when the same total diverges.
-function mergeHabitDays(before: unknown, left: unknown, right: unknown) {
-  type Value = string | import("./model").HabitEntry;
+// Keep independent offline additions. Diverging edits to one key need a choice.
+function mergeEntries(before: unknown, left: unknown, right: unknown) {
+  type Value =
+    string | import("./model").HabitEntry | import("./model").ReadingCopy;
   const entries = (list: unknown) =>
     new Map<string, Value>(
       ((list ?? []) as Value[]).map((x) => [
-        typeof x === "string" ? x : [x.day, x.metric, x.unit].join("/"),
+        typeof x === "string"
+          ? x
+          : "id" in x
+            ? x.id
+            : [x.day, x.metric, x.unit].join("/"),
         x,
       ]),
     );
@@ -520,6 +533,10 @@ export function reconcile(
     url: "原始链接",
     category: "分类",
     tags: "标签",
+    position: "阅读位置",
+    study: "学习队列",
+    studyMarks: "批注与问题",
+    readingCopies: "阅读副本",
     reading: "在读",
     links: "关联条目",
     sec: "投入秒数",
@@ -580,13 +597,29 @@ export function reconcile(
         for (const key of changed) {
           const field = key as keyof T;
           if (
+            (key === "studyMarks" || key === "readingCopies") &&
+            !same(a[field], old[field]) &&
+            !same(z[field], old[field])
+          ) {
+            const rows = mergeEntries(old[field], a[field], z[field]) as
+              import("./model").ReadingCopy[] | undefined;
+            if (
+              rows &&
+              rows.length <= (key === "studyMarks" ? maxMarks : maxCopies)
+            ) {
+              rows.sort((a, b) => b.at - a.at);
+              merged[field] = alternate[field] = rows as T[keyof T];
+              continue;
+            }
+          }
+          if (
             (key === "checks" || key === "habitEntries") &&
             "kind" in a &&
             a.kind === "习惯" &&
             !same(a[field], old[field]) &&
             !same(z[field], old[field])
           ) {
-            const days = mergeHabitDays(old[field], a[field], z[field]);
+            const days = mergeEntries(old[field], a[field], z[field]);
             if (days) {
               merged[field] = alternate[field] = days as T[keyof T];
               continue;
@@ -664,6 +697,51 @@ export function reconcile(
         for (const key of changed) {
           if (key === "title") continue;
           const x = v[key as keyof T];
+          if (key === "position") {
+            lines.push(
+              "阅读位置 · " +
+                (positionText(x as import("./model").ReadingPosition) ||
+                  "未设置"),
+            );
+            continue;
+          }
+          if (key === "study") {
+            const p = x as import("./model").StudyPlan | undefined;
+            lines.push(
+              "学习队列 · " +
+                (!p
+                  ? "未加入"
+                  : p.recommend
+                    ? [p.pool, p.dir, p.min + " 分钟"].join(" · ")
+                    : "不推荐"),
+            );
+            continue;
+          }
+          if (key === "studyMarks" || key === "readingCopies") {
+            lines.push(
+              fields[key] +
+                " · " +
+                (Array.isArray(x) && x.length
+                  ? x
+                      .map((m) =>
+                        [
+                          new Date(m.at).toLocaleString(),
+                          positionText(m.position),
+                          m.type === "question"
+                            ? "待解"
+                            : m.type === "resolved"
+                              ? "已解"
+                              : "",
+                          m.text,
+                        ]
+                          .filter(Boolean)
+                          .join(" · "),
+                      )
+                      .join("\n")
+                  : "无"),
+            );
+            continue;
+          }
           if (
             key === "habit" ||
             key === "habitEntries" ||
@@ -1041,6 +1119,7 @@ export async function syncOnce(
           filesSupported: head.filesSupported,
           originalsSupported: head.originalsSupported,
           planningSupported: head.planningSupported,
+          studySupported: head.studySupported,
           data: { ...value, dark: head.data.dark },
         },
         signal,

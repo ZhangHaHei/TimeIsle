@@ -320,6 +320,7 @@ export function Transfer({
           filesSupported: head.filesSupported,
           originalsSupported: head.originalsSupported,
           planningSupported: head.planningSupported,
+          studySupported: head.studySupported,
           data: { ...value, dark: head.data?.dark ?? value.dark },
         },
         undefined,

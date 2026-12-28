@@ -12,6 +12,7 @@ import originals
 from pydantic import BaseModel, ConfigDict, Field
 
 MEDIA = "application/vnd.timeisle.image-parts-v1+json"
+STUDY_MEDIA = "application/vnd.timeisle.study-v1+json"
 PLAN_MEDIA = "application/vnd.timeisle.plan-v1+json"
 FILE_MEDIA = "application/vnd.timeisle.file-parts-v1+json"
 SIZE = 256 * 1024
@@ -74,14 +75,18 @@ def pack(data):
 
 
 def check_client(data, accept):
-    if data and PLAN_MEDIA not in {m.strip() for m in accept.split(",")} and any(
+    media = {m.strip() for m in accept.split(",")}
+    if data and STUDY_MEDIA not in media and any(
+            any(k in i for k in ("position", "study", "studyMarks", "readingCopies"))
+            for i in data["items"]):
+        raise HTTPException(426, "study_requires_upgrade")
+    if data and PLAN_MEDIA not in media and any(
             i.get("cadence") in ("custom", "interval", "weekdays")
             or any(k in i for k in ("weekdays", "intervalDays", "cycleBase", "skipped", "snoozedUntil",
                                       "habit", "habitEntries", "habitPauses"))
             for i in data["items"]):
         raise HTTPException(426, "planning_requires_upgrade")
     if data and any(i.get("files") for i in data["items"]):
-        media = {m.strip() for m in accept.split(",")}
         if originals.MEDIA in media:
             return
         if FILE_MEDIA not in media or any("sha256" in f for i in data["items"] for f in i.get("files", [])):
@@ -90,7 +95,7 @@ def check_client(data, accept):
 
 def response(head, accept):
     check_client(head["data"], accept)
-    accept = ", ".join(m.strip() for m in accept.split(",") if m.strip() != PLAN_MEDIA)
+    accept = ", ".join(m.strip() for m in accept.split(",") if m.strip() not in (PLAN_MEDIA, STUDY_MEDIA))
     if accept not in (MEDIA, FILE_MEDIA, originals.MEDIA, FILE_MEDIA + ", " + originals.MEDIA):
         return head
     data, parts = pack(head["data"])

@@ -96,6 +96,8 @@ import {
   quickLink,
   similarIdea,
 } from "./collection";
+import { StudyView } from "./StudyView";
+import { positionText, studySuggestions } from "./study";
 import { Library, KnowledgeFields } from "./LibraryViews";
 import { MarkdownNote } from "./MarkdownNote";
 import {
@@ -174,7 +176,7 @@ const groups = [
 ];
 const intro: Record<string, string> = {
   收件箱: "先记下来，随时整理",
-  资料库: "链接与稍后阅读",
+  资料库: "收藏、阅读与学习队列",
   笔记: "用 Markdown 记录进展",
   项目: "当前关注与项目任务",
   灵感: "值得再看一眼的想法",
@@ -309,6 +311,7 @@ function App({ workspace }: { workspace: Workspace }) {
     show("批量收件");
   }
   const [pastedLinks, setPastedLinks] = useState("");
+  const studyDirty = useRef(false);
   const [origin, focusOrigin] = useState<Item | null>(null);
   const graph = React.useMemo(() => connections(d.items), [d.items]);
   const countConnections = (item: Item) => graph.get(item.id)?.size ?? 0;
@@ -342,12 +345,21 @@ function App({ workspace }: { workspace: Workspace }) {
   const latest = recentPractice(d.logs);
   const resumes = resumeList(latest, tasks, blocked);
   const previous = active ? latest.get(active.id) : undefined;
+  const activeSource = active?.source ? byId(active.source) : undefined;
+  const suggestions = React.useMemo(
+    () =>
+      studySuggestions(d.items, d.pools, d.dirs).filter(
+        (t) => !blocked.has(t.project),
+      ),
+    [d.items, d.pools, d.dirs],
+  );
   const options = eligible(
       tasks.filter((t) => !blocked.has(t.project)),
       minutes,
       pool,
       energy,
       available,
+      suggestions,
     ),
     selected = options.find((t) => t.id === choice);
   const patch = (a: Partial<Data>) => set((old) => ({ ...old, ...a }));
@@ -361,7 +373,7 @@ function App({ workspace }: { workspace: Workspace }) {
       return false;
     }
     if (!fitsAttachments(d, { ...d, items })) {
-      toast("工作区将超过 32 MiB，请减少附件后再保存");
+      toast("工作区将超过 32 MiB，请减少附件或文字后再保存");
       return false;
     }
     return true;
@@ -390,6 +402,16 @@ function App({ workspace }: { workspace: Workspace }) {
     show("");
     toast("已保存到" + item.kind);
     return true;
+  }
+  function study(item: Item) {
+    focusOrigin(item);
+    studyDirty.current = false;
+    toast("");
+    show("学习记录");
+  }
+  function cancelStudy() {
+    if (!studyDirty.current || window.confirm("放弃尚未保存的学习记录？"))
+      close();
   }
   function browse(item: Item) {
     focusOrigin(item);
@@ -988,6 +1010,12 @@ function App({ workspace }: { workspace: Workspace }) {
               {selected.dir} · {selected.pool} · {selected.min} 分钟
             </small>
             <h2>{selected.title}</h2>
+            {selected.kind === "资料库" && (
+              <p>
+                学习队列 · {positionText(selected.position) || "未记位置"} ·
+                确认保存后才创建待办
+              </p>
+            )}
             <p>{selected.note}</p>
             <small>
               精力{levels[selected.energy - 1]} ·{" "}
@@ -997,10 +1025,37 @@ function App({ workspace }: { workspace: Workspace }) {
               · {minutes ? minutes + " 分钟内可做" : "不限时"}
             </small>
             <footer>
-              <button className="primary" onClick={() => begin(selected)}>
-                <Play />
-                开始专注
-              </button>
+              {selected.kind === "资料库" ? (
+                <>
+                  <button
+                    className="primary"
+                    onClick={() =>
+                      editor({
+                        ...actionFor(selected, "待办"),
+                        min: selected.min,
+                        dir: selected.dir,
+                        note: [
+                          positionText(selected.position),
+                          noteText(selected.note),
+                        ]
+                          .filter(Boolean)
+                          .join("\n"),
+                      })
+                    }
+                  >
+                    <Plus />
+                    确认学习待办
+                  </button>
+                  <button onClick={() => study(byId(selected.id)!)}>
+                    查看进度
+                  </button>
+                </>
+              ) : (
+                <button className="primary" onClick={() => begin(selected)}>
+                  <Play />
+                  开始专注
+                </button>
+              )}
               {options.length > 1 && (
                 <button onClick={random}>
                   <RefreshCw />
@@ -1230,6 +1285,12 @@ function App({ workspace }: { workspace: Workspace }) {
               结束
             </button>
           </footer>
+          {activeSource?.kind === "资料库" && (
+            <button className="soft" onClick={() => study(activeSource)}>
+              <BookOpen />
+              学习记录 {positionText(activeSource.position)}
+            </button>
+          )}
           <Checklist
             task={active}
             update={(changes) =>
@@ -1514,6 +1575,7 @@ function App({ workspace }: { workspace: Workspace }) {
     if (page === "资料库" || page === "笔记")
       return (
         <Library
+          study={study}
           searchTag={openSearch}
           collect={() => collect()}
           browse={browse}
@@ -1998,6 +2060,17 @@ function App({ workspace }: { workspace: Workspace }) {
             }}
           />
         )}
+        {existing?.kind === "资料库" && (
+          <button
+            type="button"
+            className="soft"
+            onClick={() => (dirty ? toast("请先保存修改") : study(existing))}
+          >
+            <BookOpen />
+            学习记录 {positionText(existing.position)}
+            {existing.study ? " · 学习队列" : ""}
+          </button>
+        )}
         {knowledge && (
           <KnowledgeFields
             draft={draft}
@@ -2070,6 +2143,20 @@ function App({ workspace }: { workspace: Workspace }) {
               来源 · {source.kind} · {source.title}
               {source.files && " · " + source.files.length + " 个附件"}
             </summary>
+            {source.kind === "资料库" &&
+              (existing ? (
+                <button
+                  type="button"
+                  className="soft"
+                  onClick={() =>
+                    dirty ? toast("请先保存修改") : study(source)
+                  }
+                >
+                  学习记录 {positionText(source.position)}
+                </button>
+              ) : (
+                <small>{positionText(source.position)}</small>
+              ))}
             {source.files && <FileList files={source.files} />}
             {source.note && <p>{noteText(source.note).slice(0, 500)}</p>}
             {originalUrl(source) && (
@@ -2380,6 +2467,40 @@ function App({ workspace }: { workspace: Workspace }) {
           }}
         />
       );
+    if (modal === "学习记录" && origin) {
+      return (
+        <StudyView
+          item={origin}
+          dirs={d.dirs}
+          pools={d.pools}
+          changed={() => {
+            studyDirty.current = true;
+          }}
+          close={cancelStudy}
+          save={(item, mark) => {
+            if (!same(byId(origin.id), origin)) {
+              toast("资料已更新，请关闭后重新打开，避免覆盖修改。");
+              return;
+            }
+            if (!save(item)) return;
+            if (mark)
+              editor({
+                ...actionFor(item, "待办"),
+                title: Array.from(mark.text.split("\n")[0])
+                  .slice(0, 100)
+                  .join(""),
+                note: [positionText(mark.position), mark.text]
+                  .filter(Boolean)
+                  .join("\n"),
+                dir: d.dirs.includes(item.study?.dir || "")
+                  ? item.study?.dir || ""
+                  : item.dir,
+                min: item.study?.min || 15,
+              });
+          }}
+        />
+      );
+    }
     if (modal === "关联浏览" && origin)
       return (
         <ConnectionBrowser
@@ -2826,7 +2947,13 @@ function App({ workspace }: { workspace: Workspace }) {
                 : "快速记录"
               : modal
           }
-          close={modal === "批量收件" ? cancelCapture : close}
+          close={
+            modal === "批量收件"
+              ? cancelCapture
+              : modal === "学习记录"
+                ? cancelStudy
+                : close
+          }
         >
           {panel()}
           {msg && <small role="status">{msg}</small>}

@@ -111,6 +111,55 @@ class HabitPause(Strict):
     end: int = Field(ge=0, le=8640000000000000)
 
 
+class ReadingPosition(Strict):
+    unit: Literal["page", "chapter", "episode", "time"]
+    value: int = Field(ge=0, le=9999999)
+    total: int = Field(ge=0, le=9999999)
+
+    @model_validator(mode="after")
+    def bounds(self):
+        if (self.unit != "time" and not self.value) or (self.total and self.value > self.total):
+            raise ValueError("invalid reading position")
+        return self
+
+
+class StudyPlan(Strict):
+    recommend: bool
+    pool: str
+    dir: str
+    min: int = Field(ge=1, le=1440)
+
+    @model_validator(mode="after")
+    def complete(self):
+        if self.recommend and not (self.pool.strip() and self.dir.strip()):
+            raise ValueError("recommendation needs pool and direction")
+        return self
+
+
+class ReadingCopy(Strict):
+    id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")
+    at: int = Field(gt=0, le=8640000000000000)
+    text: str = Field(min_length=1, max_length=100000)
+
+    @model_validator(mode="after")
+    def content(self):
+        if not self.text.strip():
+            raise ValueError("blank reading text")
+        return self
+
+
+class StudyMark(ReadingCopy):
+    text: str = Field(min_length=1, max_length=2000)
+    type: Literal["note", "question", "resolved"]
+    position: ReadingPosition | None = None
+
+    @model_validator(mode="after")
+    def anchor(self):
+        if "position" in self.model_fields_set and not self.position:
+            raise ValueError("empty reading position")
+        return self
+
+
 class Item(Strict):
     completedAt: int = Field(default=0, ge=0, le=8640000000000000)
     id: str = Field(min_length=1)
@@ -158,6 +207,10 @@ class Item(Strict):
     category: str = ""
     tags: list[str] = Field(default_factory=list, max_length=12)
     reading: bool = False
+    study: StudyPlan | None = None
+    position: ReadingPosition | None = None
+    studyMarks: list[StudyMark] = []
+    readingCopies: list[ReadingCopy] = []
     links: list[str] = []
     habit: Habit | None = None
     habitEntries: list[HabitEntry] = []
@@ -189,6 +242,13 @@ class Item(Strict):
             raise ValueError("invalid related items")
         if len(set(self.devices)) != len(self.devices):
             raise ValueError("duplicate device")
+        if self.model_fields_set.intersection({"study", "position", "studyMarks", "readingCopies"}):
+            if self.kind != "资料库" or any(k in self.model_fields_set and getattr(self, k) is None
+                                         for k in ("study", "position")):
+                raise ValueError("invalid study material")
+            for rows, limit in ((self.studyMarks, 500), (self.readingCopies, 10)):
+                if len(rows) > limit or len({row.id for row in rows}) != len(rows):
+                    raise ValueError("too many or duplicate reading entries")
         if self.model_fields_set.intersection({"habit", "habitEntries", "habitPauses"}):
             if self.kind != "习惯" or not self.habit:
                 raise ValueError("missing habit goal")
@@ -418,7 +478,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         allow_methods=["GET", "PUT", "POST"],
         allow_headers=["Authorization", "Content-Type"],
         expose_headers=["X-TimeIsle-Schema", "X-TimeIsle-Tags", "X-TimeIsle-Files", "X-TimeIsle-Originals",
-                        "X-TimeIsle-Planning"],
+                        "X-TimeIsle-Planning", "X-TimeIsle-Study"],
     )
 
     def owner(response: Response, auth: HTTPAuthorizationCredentials | None = Depends(bearer)):
@@ -428,6 +488,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         response.headers["X-TimeIsle-Files"] = "1"
         response.headers["X-TimeIsle-Originals"] = "1"
         response.headers["X-TimeIsle-Planning"] = "1"
+        response.headers["X-TimeIsle-Study"] = "1"
         if auth and auth.credentials.isascii():
             name = registry.lookup(auth.credentials, touch=True)
             if name:

@@ -1,3 +1,4 @@
+import { validStudy } from "./study";
 import { validHabit } from "./habits";
 import { validPlan } from "./planning";
 import { validFiles } from "./files";
@@ -26,6 +27,7 @@ function validate(d: Data): Data {
         i &&
         kinds.includes(i.kind) &&
         validLinks(i) &&
+        validStudy(i) &&
         validPlan(i) &&
         validHabit(i) &&
         (i.files === undefined || validFiles(i.files)) &&

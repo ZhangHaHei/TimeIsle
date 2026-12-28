@@ -1,5 +1,6 @@
 import { add, date, duration, type Item, type Log } from "./model";
 import { itemText, noteText, readingState } from "./library";
+import { positionText, studyText, questionCount } from "./study";
 import { fold, matches, termsOf } from "./tags";
 
 export type Hit = {
@@ -48,7 +49,7 @@ export function buildIndex(items: Item[], logs: Log[]): Hit[] {
       title: fold(i.title),
       text: itemText(i, names, body) + " " + state,
       body:
-        body ||
+        [body, studyText(i)].filter(Boolean).join(" ") ||
         i.goal ||
         i.url ||
         i.steps?.map((s) => s.text).join(" · ") ||
@@ -56,6 +57,8 @@ export function buildIndex(items: Item[], logs: Log[]): Hit[] {
       details: [
         i.dir,
         i.category,
+        positionText(i.position),
+        i.study && "学习队列",
         i.files?.map((file) => file.name).join("、"),
         names.get(i.project),
         i.date && "计划 " + i.date,
@@ -112,6 +115,8 @@ export const shortcuts = [
   "未完成待办",
   "待续记录",
   "未读资料",
+  "学习队列",
+  "待解问题",
   "含图片",
   "含附件",
   "未加标签",
@@ -146,6 +151,10 @@ function quick(hit: Hit, choice: string, today: string) {
       return hit.kind === "时间记录" && hit.state === "待续";
     case "未读资料":
       return hit.kind === "资料库" && hit.state === "未读";
+    case "学习队列":
+      return "study" in hit.record && !!hit.record.study;
+    case "待解问题":
+      return "studyMarks" in hit.record && questionCount(hit.record) > 0;
     case "含附件":
       return "files" in hit.record && !!hit.record.files?.length;
     case "含图片":
