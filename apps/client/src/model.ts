@@ -21,6 +21,19 @@ export const devices = [
   "乐器",
 ] as const;
 export type Device = (typeof devices)[number];
+export type HabitPlan = {
+  metric: "days" | "count" | "minutes" | "quantity";
+  period: "day" | "week" | "month";
+  target: number;
+  unit: string;
+  task: string;
+};
+export type HabitEntry = {
+  day: string;
+  metric: Exclude<HabitPlan["metric"], "days">;
+  unit: string;
+  value: number;
+};
 export type Item = {
   id: string;
   title: string;
@@ -48,7 +61,13 @@ export type Item = {
   target?: number;
   priority?: 0 | 1 | 2;
   due?: string;
-  cadence?: "daily" | "weekly" | "monthly";
+  cadence?: "daily" | "weekly" | "monthly" | "weekdays" | "custom" | "interval";
+  weekdays?: number[];
+  intervalDays?: number;
+  // Original schedule for subsequent occurrences after a one-time change.
+  cycleBase?: { date: string; due: string; remind: string };
+  skipped?: boolean;
+  snoozedUntil?: number;
   series?: string;
   monthDay?: number;
   steps?: { text: string; done: boolean }[];
@@ -65,6 +84,9 @@ export type Item = {
   image?: string;
   files?: ItemFile[];
   checks?: string[];
+  habit?: HabitPlan;
+  habitEntries?: HabitEntry[];
+  habitPauses?: Span[];
   created: string;
 };
 export type Span = { start: number; end: number };
@@ -194,6 +216,7 @@ export function eligible(
     (t) =>
       t.kind === "待办" &&
       !t.done &&
+      !t.skipped &&
       t.pool &&
       t.min > 0 &&
       (!min || t.min <= min) &&

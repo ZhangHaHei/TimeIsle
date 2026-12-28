@@ -15,6 +15,7 @@ if __name__ == "__main__":
     parser.add_argument("--originals", action="store_true")
     parser.add_argument("--center", action="store_true")
     parser.add_argument("--capture-cache", action="store_true")
+    parser.add_argument("--recurring", action="store_true")
     parser.add_argument("--manager", action="store_true")
     parser.add_argument("--trash", action="store_true")
     parser.add_argument("--search", action="store_true")
@@ -38,6 +39,8 @@ if __name__ == "__main__":
         script = "tests/fileCenter.mjs"
     if options.capture_cache:
         script = "tests/captureCache.mjs"
+    if options.recurring:
+        script = "tests/recurring.mjs"
     if options.collection:
         script = "tests/collection.mjs"
     if options.search:

@@ -51,6 +51,66 @@ class Attachment(Strict):
         return self
 
 
+def check_day(value):
+    if value and calendar_date.fromisoformat(value).isoformat() != value:
+        raise ValueError("invalid calendar day")
+
+
+def check_reminder(value):
+    if value:
+        parsed = local_datetime.strptime(value, "%Y-%m-%dT%H:%M")
+        if parsed.isoformat(timespec="minutes") != value:
+            raise ValueError("invalid reminder")
+
+
+class CycleBase(Strict):
+    date: str = Field(min_length=10)
+    due: str
+    remind: str
+
+    @model_validator(mode="after")
+    def times(self):
+        check_day(self.date)
+        check_day(self.due)
+        check_reminder(self.remind)
+        return self
+
+
+def valid_habit_unit(metric, unit):
+    if not 1 <= len(unit) <= 10 or unit != unit.strip() or any(
+            unicodedata.category(c) == "Cc" for c in unit):
+        return False
+    return metric == "quantity" or unit == {"days": "天", "minutes": "分钟", "count": "次"}[metric]
+
+
+class Habit(Strict):
+    metric: Literal["days", "count", "minutes", "quantity"]
+    period: Literal["day", "week", "month"]
+    target: int = Field(ge=1, le=1000000)
+    unit: str
+    task: str
+
+    @model_validator(mode="after")
+    def goal(self):
+        if not valid_habit_unit(self.metric, self.unit) or (self.metric == "quantity" and self.task):
+            raise ValueError("invalid habit unit or task")
+        if self.metric == "days" and self.target > {"day": 1, "week": 7, "month": 31}[self.period]:
+            raise ValueError("invalid habit day target")
+        return self
+
+
+class HabitEntry(Strict):
+    day: str = Field(min_length=10)
+    metric: Literal["count", "minutes", "quantity"]
+    unit: str
+    value: int = Field(ge=1, le=1000000)
+
+
+class HabitPause(Strict):
+    start: int = Field(gt=0, le=8640000000000000)
+    end: int = Field(ge=0, le=8640000000000000)
+
+
 class Item(Strict):
     completedAt: int = Field(default=0, ge=0, le=8640000000000000)
     id: str = Field(min_length=1)
@@ -81,7 +141,12 @@ class Item(Strict):
     target: float = Field(default=0, ge=0)
     priority: int = Field(default=0, ge=0, le=2)
     due: str = ""
-    cadence: Literal["daily", "weekly", "monthly"] | None = None
+    cadence: Literal["daily", "weekly", "monthly", "weekdays", "custom", "interval"] | None = None
+    weekdays: list[int] = Field(default_factory=list, min_length=1, max_length=7)
+    intervalDays: int = Field(default=0, ge=1, le=365)
+    cycleBase: CycleBase | None = None
+    skipped: bool = False
+    snoozedUntil: int = Field(default=0, gt=0, le=8640000000000000)
     series: str | None = None
     monthDay: int | None = Field(default=None, ge=1, le=31)
     steps: list[Step] = []
@@ -94,6 +159,9 @@ class Item(Strict):
     tags: list[str] = Field(default_factory=list, max_length=12)
     reading: bool = False
     links: list[str] = []
+    habit: Habit | None = None
+    habitEntries: list[HabitEntry] = []
+    habitPauses: list[HabitPause] = []
     checks: list[str] | None = None
     demo: bool | None = None
 
@@ -121,15 +189,39 @@ class Item(Strict):
             raise ValueError("invalid related items")
         if len(set(self.devices)) != len(self.devices):
             raise ValueError("duplicate device")
+        if self.model_fields_set.intersection({"habit", "habitEntries", "habitPauses"}):
+            if self.kind != "习惯" or not self.habit:
+                raise ValueError("missing habit goal")
+            seen = set()
+            for entry in self.habitEntries:
+                check_day(entry.day)
+                key = (entry.day, entry.metric, entry.unit)
+                if key in seen or not valid_habit_unit(entry.metric, entry.unit):
+                    raise ValueError("invalid habit entry")
+                seen.add(key)
+            last = 0
+            for pause in self.habitPauses:
+                if pause.start < last or (pause.end and pause.end < pause.start):
+                    raise ValueError("invalid habit break")
+                last = pause.end or 8640000000000001
         for day in (self.date, self.due):
-            if day and calendar_date.fromisoformat(day).isoformat() != day:
-                raise ValueError("invalid calendar day")
+            check_day(day)
         if self.cadence and (self.repeat or not self.date or self.kind != "待办"):
             raise ValueError("recurrence requires a scheduled task, not free practice")
-        if self.remind:
-            value = local_datetime.strptime(self.remind, "%Y-%m-%dT%H:%M")
-            if value.isoformat(timespec="minutes") != self.remind:
-                raise ValueError("invalid reminder")
+        check_reminder(self.remind)
+        if (self.cadence == "custom") != bool(self.weekdays) or (
+                len(set(self.weekdays)) != len(self.weekdays) or any(not 1 <= n <= 7 for n in self.weekdays)):
+            raise ValueError("invalid repeat weekdays")
+        if (self.cadence == "interval") != bool(self.intervalDays):
+            raise ValueError("invalid recurrence interval")
+        if "cycleBase" in self.model_fields_set and not (self.cycleBase and self.cadence):
+            raise ValueError("invalid original schedule")
+        if "skipped" in self.model_fields_set and (
+                not self.skipped or not self.cadence or self.done or "completedAt" in self.model_fields_set):
+            raise ValueError("skipped occurrence must not count as completed")
+        if self.snoozedUntil and (self.kind != "待办" or not self.remind or self.done or
+                                  self.skipped or self.acknowledged):
+            raise ValueError("invalid reminder deferral")
         return self
 
 
@@ -233,7 +325,7 @@ class Snapshot(Strict):
         for ids in ([i.id for i in self.items], [l.id for l in self.logs], self.pools, self.dirs):
             if len(set(ids)) != len(ids):
                 raise ValueError("duplicate identifier")
-        if self.timer and not any(i.id == self.timer.id and i.kind == "待办" for i in self.items):
+        if self.timer and not any(i.id == self.timer.id and i.kind == "待办" and not i.skipped for i in self.items):
             raise ValueError("orphan timer")
         return self
 
@@ -313,7 +405,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         return {
             "revision": revision, "updatedAt": saved, "versions": count,
             "inbox": sum(i["kind"] == "收件箱" for i in items),
-            "pending": sum(i["kind"] == "待办" and not i["done"] for i in items),
+            "pending": sum(i["kind"] == "待办" and not i["done"] and not i.get("skipped") for i in items),
             "ideas": sum(i["kind"] == "灵感" for i in items),
             "logs": len(data["logs"]),
             "backup": backup_status(report, int(time.time())),
@@ -325,7 +417,8 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         allow_origins=origins,
         allow_methods=["GET", "PUT", "POST"],
         allow_headers=["Authorization", "Content-Type"],
-        expose_headers=["X-TimeIsle-Schema", "X-TimeIsle-Tags", "X-TimeIsle-Files", "X-TimeIsle-Originals"],
+        expose_headers=["X-TimeIsle-Schema", "X-TimeIsle-Tags", "X-TimeIsle-Files", "X-TimeIsle-Originals",
+                        "X-TimeIsle-Planning"],
     )
 
     def owner(response: Response, auth: HTTPAuthorizationCredentials | None = Depends(bearer)):
@@ -334,6 +427,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         response.headers["X-TimeIsle-Tags"] = "1"
         response.headers["X-TimeIsle-Files"] = "1"
         response.headers["X-TimeIsle-Originals"] = "1"
+        response.headers["X-TimeIsle-Planning"] = "1"
         if auth and auth.credentials.isascii():
             name = registry.lookup(auth.credentials, touch=True)
             if name:

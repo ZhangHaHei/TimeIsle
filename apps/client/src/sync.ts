@@ -1,3 +1,4 @@
+import { advancedPlan } from "./planning";
 import { checked, checkpoint, LIMIT, snapshot } from "./backup";
 import { fileMedia, packImages, sendImages, receiveImages } from "./imageParts";
 import { alignSamples } from "./sampleMerge";
@@ -39,6 +40,7 @@ export type Head = {
   deferred?: string[];
   schema?: number;
   tagsSupported?: boolean;
+  planningSupported?: boolean;
   originalsSupported?: boolean;
   filesSupported?: boolean;
   incremental?: boolean;
@@ -52,6 +54,7 @@ type Write = {
   space: string;
   revision: number;
   data: Snapshot;
+  planningSupported?: boolean;
   originalsSupported?: boolean;
   filesSupported?: boolean;
   incremental?: boolean;
@@ -92,7 +95,7 @@ async function request(
     },
   );
   if (response.status === 426)
-    throw Error("此工作区含新版附件，请先更新客户端");
+    throw Error("此工作区含新版附件或计划规则，请先更新客户端");
   if (response.status === 401) throw Error("设备令牌无效或已撤销");
   if (response.status >= 500 || response.status === 429)
     throw new RetrySync("同步服务暂不可用");
@@ -135,6 +138,7 @@ async function request(
     schema,
     originalsSupported: response.headers.get("X-TimeIsle-Originals") === "1",
     filesSupported: response.headers.get("X-TimeIsle-Files") === "1",
+    planningSupported: response.headers.get("X-TimeIsle-Planning") === "1",
     tagsSupported: response.headers.get("X-TimeIsle-Tags") === "1",
   };
 }
@@ -200,6 +204,8 @@ export async function exchange(
 ): Promise<Head> {
   let payload: Record<string, unknown> | undefined;
   if (write) {
+    if (!write.planningSupported && write.data.items.some(advancedPlan))
+      throw Error(incompatibleMessage);
     if (
       !write.filesSupported &&
       write.data.items.some((i) => i.files !== undefined)
@@ -276,6 +282,7 @@ export async function exchange(
     ...(deferred.length ? { deferred } : {}),
     schema: result.schema,
     tagsSupported: result.tagsSupported,
+    planningSupported: result.planningSupported,
     filesSupported: result.filesSupported,
     originalsSupported: result.originalsSupported,
     incremental: result.parts === "image-v1",
@@ -285,6 +292,7 @@ export async function exchange(
 export const incompatibleMessage =
   "服务器未声明支持新版字段，已阻止上传。请先升级服务，本机数据仍可导出。";
 export function incompatible(value: Snapshot, head: Head) {
+  if (!head.planningSupported && value.items.some(advancedPlan)) return true;
   if (!head.originalsSupported && groupOriginals(value.items).size) return true;
   if (!head.filesSupported && value.items.some((i) => i.files !== undefined))
     return true;
@@ -399,6 +407,30 @@ function canonical(v: unknown) {
       : x,
   );
 }
+// Independent dates may be logged offline. Only ask for a choice when the same total diverges.
+function mergeHabitDays(before: unknown, left: unknown, right: unknown) {
+  type Value = string | import("./model").HabitEntry;
+  const entries = (list: unknown) =>
+    new Map<string, Value>(
+      ((list ?? []) as Value[]).map((x) => [
+        typeof x === "string" ? x : [x.day, x.metric, x.unit].join("/"),
+        x,
+      ]),
+    );
+  const base = entries(before),
+    a = entries(left),
+    b = entries(right);
+  const result: Value[] = [];
+  for (const k of [...new Set([...a.keys(), ...b.keys()])].sort()) {
+    const l = a.get(k),
+      r = b.get(k),
+      old = base.get(k);
+    if (!same(l, r) && !same(l, old) && !same(r, old)) return;
+    const value = same(l, old) ? r : l;
+    if (value !== undefined) result.push(value);
+  }
+  return result;
+}
 export const same = (a: unknown, b: unknown) =>
   a === b || canonical(a) === canonical(b);
 export type Choice = "local" | "remote" | "both";
@@ -457,6 +489,11 @@ export function reconcile(
     priority: "优先级",
     due: "截止日期",
     cadence: "周期",
+    weekdays: "每周重复日",
+    intervalDays: "间隔天数",
+    cycleBase: "原计划",
+    skipped: "本期跳过",
+    snoozedUntil: "推迟至",
     series: "系列",
     monthDay: "重复日",
     steps: "子任务",
@@ -472,6 +509,9 @@ export function reconcile(
     repeat: "重复",
     energy: "精力",
     checks: "打卡",
+    habit: "习惯目标",
+    habitEntries: "习惯手记",
+    habitPauses: "休假区间",
     project: "项目",
     kind: "类型",
     image: "图片",
@@ -491,7 +531,15 @@ export function reconcile(
     demo: "示例",
   };
   function rows<
-    T extends { id: string; title: string; note: string; files?: ItemFile[] },
+    T extends {
+      id: string;
+      title: string;
+      note: string;
+      files?: ItemFile[];
+      done?: boolean;
+      completedAt?: number;
+      cadence?: string;
+    },
   >(kind: "items" | "logs", left: T[], right: T[], before: T[] = []) {
     const index = (a: T[]) => new Map(a.map((t) => [t.id, t]));
     const [l, r, b] = [index(left), index(right), index(before)];
@@ -513,17 +561,78 @@ export function reconcile(
       if (a && z && old && kind === "items") {
         const merged = { ...a },
           alternate = { ...z };
+        // Checking off the same occurrence on two devices is one completion.
+        if (
+          a.done &&
+          z.done &&
+          !old.done &&
+          a.cadence &&
+          a.cadence === z.cadence &&
+          changed.size === 1 &&
+          changed.has("completedAt")
+        ) {
+          result.push(
+            (a.completedAt ?? Infinity) < (z.completedAt ?? Infinity) ? a : z,
+          );
+          continue;
+        }
         let overlap = false;
         for (const key of changed) {
           const field = key as keyof T;
+          if (
+            (key === "checks" || key === "habitEntries") &&
+            "kind" in a &&
+            a.kind === "习惯" &&
+            !same(a[field], old[field]) &&
+            !same(z[field], old[field])
+          ) {
+            const days = mergeHabitDays(old[field], a[field], z[field]);
+            if (days) {
+              merged[field] = alternate[field] = days as T[keyof T];
+              continue;
+            }
+          }
           if (same(a[field], old[field])) merged[field] = z[field];
           else if (same(z[field], old[field])) alternate[field] = a[field];
           else overlap = true;
         }
         // Treat related state transitions as a unit, even when different keys changed.
         for (const keys of [
-          ["done", "reading", "completedAt"],
-          ["date", "cadence", "repeat", "monthDay", "focused"],
+          ["done", "reading", "completedAt", "skipped", "snoozedUntil"],
+          ["remind", "acknowledged", "snoozedUntil", "skipped", "done"],
+          [
+            "date",
+            "cadence",
+            "repeat",
+            "monthDay",
+            "focused",
+            "cycleBase",
+            "weekdays",
+            "intervalDays",
+            "series",
+            "skipped",
+          ],
+          ...(a.cadence || z.cadence || old.cadence
+            ? [
+                [
+                  "date",
+                  "cadence",
+                  "repeat",
+                  "monthDay",
+                  "cycleBase",
+                  "weekdays",
+                  "intervalDays",
+                  "series",
+                  "skipped",
+                  "due",
+                  "remind",
+                  "snoozedUntil",
+                  "done",
+                  "completedAt",
+                  "acknowledged",
+                ],
+              ]
+            : []),
           ["stage", "paused", "watched"],
         ]) {
           const group = keys
@@ -555,6 +664,31 @@ export function reconcile(
         for (const key of changed) {
           if (key === "title") continue;
           const x = v[key as keyof T];
+          if (
+            key === "habit" ||
+            key === "habitEntries" ||
+            key === "habitPauses"
+          ) {
+            lines.push(
+              fields[key] + " · " + (x ? JSON.stringify(x) : "未设置"),
+            );
+            continue;
+          }
+          if (
+            key === "cycleBase" &&
+            x &&
+            typeof x === "object" &&
+            "date" in x
+          ) {
+            lines.push(
+              "原计划 · " + Object.values(x).filter(Boolean).join(" · "),
+            );
+            continue;
+          }
+          if (key === "snoozedUntil" && typeof x === "number") {
+            lines.push("推迟至 · " + new Date(x).toLocaleString());
+            continue;
+          }
           if (key === "files") {
             lines.push(
               "附件 · " +
@@ -745,6 +879,34 @@ export function reconcile(
       items[index] = { ...i, project: "" };
     }
   }
+  if (timer) {
+    const index = items.findIndex((i) => i.id === timer?.id && i.skipped);
+    if (index !== -1) {
+      const task = items[index];
+      const fromLocal = local.items.find((i) => i.id === task.id);
+      const keep = fromLocal?.skipped
+        ? remote.items.find((i) => i.id === task.id)
+        : fromLocal;
+      const key = "active/" + task.id;
+      const skipped = "保留跳过，放弃未保存的计时 · " + task.title;
+      const running = "保留本期和计时 · " + task.title;
+      conflicts.push({
+        key,
+        local: fromLocal?.skipped ? skipped : running,
+        remote: fromLocal?.skipped ? running : skipped,
+      });
+      if (
+        keep &&
+        !keep.skipped &&
+        (choices[key] === "remote") === !!fromLocal?.skipped
+      )
+        items[index] = {
+          ...keep,
+          project: projects.has(keep.project) ? keep.project : "",
+        };
+      else timer = null;
+    }
+  }
   if (timer && !items.some((i) => i.id === timer.id && i.kind === "待办")) {
     const active = [...local.items, ...remote.items].find(
       (i) => i.id === timer.id && i.kind === "待办",
@@ -878,6 +1040,7 @@ export async function syncOnce(
           incremental: head.incremental,
           filesSupported: head.filesSupported,
           originalsSupported: head.originalsSupported,
+          planningSupported: head.planningSupported,
           data: { ...value, dark: head.data.dark },
         },
         signal,

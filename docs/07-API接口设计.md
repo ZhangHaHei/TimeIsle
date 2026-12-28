@@ -40,6 +40,18 @@
 | POST | /imports/preview、/imports/{id}/apply、/exports | 预览、版本确认、异步导出 |
 | POST | /trash/{id}/restore、/shares、/tokens | 恢复、授权和签发最小权限凭据 |
 
+### 0.3 计划与习惯
+
+新版客户端的 Accept 追加 `application/vnd.timeisle.plan-v1+json`。服务返回并跨域公开 `X-TimeIsle-Planning: 1`。当快照包含高级周期、跳过、单次例外、推迟提醒或习惯扩展时，旧客户端读取、写入或覆盖该版本均返回 426。新版客户端遇到未声明能力的服务时在上传前阻止提交含新字段的数据。原日、周、月和旧打卡工作区可继续按原协议同步。
+
+| 字段 | 语义 |
+|---|---|
+| cadence、weekdays、intervalDays | 新增 weekdays、custom、interval。custom 指定不重复的 1–7，interval 指定 1–365 天 |
+| cycleBase | 仅本次调整前的 date、due、remind，供下期恢复原日程 |
+| skipped | 只在已跳过的周期实例保存 true，此时不能同时完成或正在计时 |
+| snoozedUntil | 推迟后的 Unix 毫秒，只允许有提醒且未完成、未跳过、未确认的待办 |
+| habit、habitEntries、habitPauses | 目标、按日期和单位区分的手记、休假起止毫秒。结束为 0 表示休假中。原有 checks 保留按天打卡 |
+
 ## 示例 · 保存一次续做
 
 ```http

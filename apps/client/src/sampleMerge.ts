@@ -110,6 +110,9 @@ export function alignSamples(local: Snapshot, remote: Snapshot, same: Equal) {
       .map((i) => ({
         ...i,
         project: map(i.project),
+        ...(i.habit?.task
+          ? { habit: { ...i.habit, task: map(i.habit.task) } }
+          : {}),
         ...(i.source ? { source: map(i.source) } : {}),
         ...(i.nextTask ? { nextTask: map(i.nextTask) } : {}),
         ...(i.series ? { series: map(i.series) } : {}),

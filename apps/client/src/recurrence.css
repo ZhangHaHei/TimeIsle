@@ -1,0 +1,92 @@
+.cycle-panel {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  margin: 8px 0 14px;
+  background: var(--wash);
+  border-radius: 14px;
+  color: var(--ink);
+}
+.cycle-panel label {
+  margin: 0;
+}
+.cycle-panel strong {
+  font-size: 14px;
+  color: var(--accent);
+}
+.weekday-choices {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.weekday-choices button {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  justify-content: center;
+  min-width: 0;
+  height: 42px;
+  padding: 0;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.weekday-choices button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--paper);
+  border-color: transparent;
+}
+.cycle-panel .cycle-once {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  min-height: 32px;
+}
+.cycle-panel .cycle-once input {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.cycle-skip {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  font-size: 14px;
+}
+.cycle-skip summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.task-reminder {
+  flex-wrap: wrap;
+}
+.task-reminder .title {
+  min-width: 120px;
+  overflow-wrap: anywhere;
+}
+.reminder-options {
+  flex-basis: 100%;
+  justify-content: flex-end;
+}
+.reminder-options button {
+  background: var(--paper);
+}
+@media (max-width: 520px) {
+  .notice.task-reminder {
+    gap: 4px;
+    justify-content: flex-end;
+  }
+  .notice.task-reminder .title {
+    flex: 1 1 calc(100% - 36px);
+  }
+  .task-reminder button {
+    padding: 8px;
+    min-height: 42px;
+  }
+  .cycle-panel {
+    padding: 12px;
+  }
+  .weekday-choices {
+    gap: 3px;
+  }
+}

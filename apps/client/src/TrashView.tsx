@@ -39,7 +39,7 @@ const detail = (i: Item | Log) =>
         i.kind,
         i.dir,
         i.files?.length ? i.files.length + " 个附件" : null,
-        i.done ? "已完成" : null,
+        i.skipped ? "已跳过" : i.done ? "已完成" : null,
         i.archived ? "已归档" : null,
         i.demo ? "示例" : null,
       ]

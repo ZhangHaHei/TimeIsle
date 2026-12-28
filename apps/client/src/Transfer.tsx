@@ -319,6 +319,7 @@ export function Transfer({
           incremental: head.incremental,
           filesSupported: head.filesSupported,
           originalsSupported: head.originalsSupported,
+          planningSupported: head.planningSupported,
           data: { ...value, dark: head.data?.dark ?? value.dark },
         },
         undefined,

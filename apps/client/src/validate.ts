@@ -1,3 +1,5 @@
+import { validHabit } from "./habits";
+import { validPlan } from "./planning";
 import { validFiles } from "./files";
 import { validTags } from "./tags";
 import { validLinks } from "./library";
@@ -24,6 +26,8 @@ function validate(d: Data): Data {
         i &&
         kinds.includes(i.kind) &&
         validLinks(i) &&
+        validPlan(i) &&
+        validHabit(i) &&
         (i.files === undefined || validFiles(i.files)) &&
         (i.tags === undefined || validTags(i.tags)) &&
         (i.demo === undefined || typeof i.demo === "boolean") &&
@@ -88,7 +92,7 @@ function validate(d: Data): Data {
           d.timer.start >= (d.timer.spans.at(-1)?.end ?? d.timer.begin)) &&
         d.items.some(
           (i: Data["items"][number]) =>
-            i.kind === "待办" && i.id === d.timer?.id,
+            i.kind === "待办" && !i.skipped && i.id === d.timer?.id,
         )));
   if (!valid) throw new Error("无效的时光屿数据");
   if (d.trash !== undefined) {

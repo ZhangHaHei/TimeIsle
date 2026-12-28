@@ -1,3 +1,4 @@
+import { cycleTimes } from "./planning";
 import { type Item } from "./model";
 
 export const focusLimit = 3;
@@ -12,6 +13,7 @@ export function blockedProjects(items: Item[]) {
 }
 
 export function dayPlan(tasks: Item[], today: string) {
+  tasks = tasks.filter((t) => !t.skipped);
   const daily = tasks.filter((t) => t.date === today);
   const open = tasks.filter((t) => !t.done);
   const marked = daily.filter((t) => t.focused);
@@ -42,12 +44,15 @@ export function reschedule(t: Item, date: string): Item {
     delete updated.cadence;
     delete updated.series;
     delete updated.monthDay;
-  } else if (t.cadence === "monthly") updated.monthDay = Number(date.slice(-2));
+    delete updated.cycleBase;
+    delete updated.weekdays;
+    delete updated.intervalDays;
+  } else if (t.cadence) updated.cycleBase = cycleTimes(t);
   return updated;
 }
 
 export function projectPlan(p: Item, tasks: Item[]) {
-  const linked = tasks.filter((t) => t.project === p.id);
+  const linked = tasks.filter((t) => !t.skipped && t.project === p.id);
   const open = linked.filter((t) => !t.done);
   const next = open.find((t) => t.id === p.nextTask) ?? open[0];
   const mode = p.progressMode || "tasks";

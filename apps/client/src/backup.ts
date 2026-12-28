@@ -131,10 +131,6 @@ export function checked(value: unknown): Snapshot {
           (typeof i.remind === "string" &&
             calendar(i.remind.slice(0, 10)) &&
             /^.{10}T([01]\d|2[0-3]):[0-5]\d$/.test(i.remind))) &&
-        (i.cadence === undefined ||
-          (!!i.date &&
-            !i.repeat &&
-            ["daily", "weekly", "monthly"].includes(i.cadence))) &&
         (i.steps === undefined ||
           (Array.isArray(i.steps) &&
             i.steps.every(

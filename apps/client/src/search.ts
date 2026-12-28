@@ -18,6 +18,7 @@ export type Hit = {
 };
 export function stateOf(i: Item) {
   if (i.archived || i.stage === "归档") return "已归档";
+  if (i.skipped) return "已跳过";
   if (i.kind === "资料库") return readingState(i);
   if (i.kind === "项目")
     return i.paused

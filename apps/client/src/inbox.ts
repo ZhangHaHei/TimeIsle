@@ -107,6 +107,7 @@ export function undoOrganization(data: Data, change: Change) {
     data.items.some(
       (i) =>
         i.links?.some((id) => remove.has(id)) ||
+        remove.has(i.habit?.task ?? "") ||
         remove.has(i.project) ||
         remove.has(i.source ?? "") ||
         remove.has(i.series ?? ""),

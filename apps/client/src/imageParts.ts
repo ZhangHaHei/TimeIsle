@@ -4,7 +4,7 @@ import { embedded, inlineImage } from "./library";
 import type { Item, Snapshot } from "./model";
 
 export const fileMedia =
-  "application/vnd.timeisle.file-parts-v1+json, application/vnd.timeisle.originals-v1+json";
+  "application/vnd.timeisle.file-parts-v1+json, application/vnd.timeisle.originals-v1+json, application/vnd.timeisle.plan-v1+json";
 export const partSize = 256 * 1024;
 type Parts = Map<string, string>;
 type Post = (op: Record<string, unknown>) => Promise<Record<string, unknown>>;

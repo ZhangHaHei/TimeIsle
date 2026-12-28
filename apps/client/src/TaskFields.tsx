@@ -1,7 +1,17 @@
 import { useState } from "react";
 import { Bell, Plus, Trash2 } from "lucide-react";
-import { type Item } from "./model";
-import { cadenceLabels, priorities } from "./planning";
+import { date, type Item } from "./model";
+import {
+  cadenceLabels,
+  priorities,
+  weekday,
+  weekdayNames,
+  ruleLabel,
+  nextDate,
+  cycleTimes,
+  reminderLabel,
+} from "./planning";
+import "./recurrence.css";
 
 type Props = { task: Item; update: (changes: Partial<Item>) => void };
 export function Checklist({
@@ -78,7 +88,24 @@ export function Checklist({
   );
 }
 
-export function Planning({ task, update }: Props) {
+export function Planning({
+  task,
+  update,
+  original,
+  skip,
+}: Props & {
+  original?: Item;
+  skip?: React.MouseEventHandler<HTMLButtonElement>;
+}) {
+  const next = nextDate(task, date());
+  const days = task.weekdays ?? [];
+  const base = original && cycleTimes(original);
+  const canKeep =
+    original?.cadence &&
+    task.cadence === original.cadence &&
+    !task.done &&
+    original.intervalDays === task.intervalDays &&
+    String(original.weekdays) === String(task.weekdays);
   return (
     <>
       <div className="grid plan-fields">
@@ -116,6 +143,13 @@ export function Planning({ task, update }: Props) {
                 cadence:
                   mode in cadenceLabels ? (mode as Item["cadence"]) : undefined,
                 monthDay: undefined,
+                cycleBase: undefined,
+                intervalDays: mode === "interval" ? 2 : undefined,
+                weekdays:
+                  mode === "custom"
+                    ? [weekday(task.date || date())]
+                    : undefined,
+                series: mode in cadenceLabels ? task.series : undefined,
               });
             }}
           >
@@ -136,14 +170,114 @@ export function Planning({ task, update }: Props) {
             onChange={(e) =>
               update({
                 acknowledged: false,
+                snoozedUntil: undefined,
                 remind: e.target.value.slice(0, 16),
               })
             }
           />
         </label>
       </div>
-      {task.cadence && (
-        <small>以计划日期为起点，完成后创建下一期，跳过错过的日期。</small>
+      {task.snoozedUntil && (
+        <small>
+          本次推迟至 {reminderLabel(task)}。修改提醒时间可取消推迟。
+        </small>
+      )}
+      {task.cadence && !task.done && (
+        <div className="cycle-panel">
+          {task.cadence === "custom" && (
+            <>
+              <div
+                className="weekday-choices"
+                role="group"
+                aria-label="选择重复星期"
+              >
+                {weekdayNames.map((label, index) => {
+                  const n = index + 1,
+                    chosen = days.includes(n);
+                  return (
+                    <button
+                      type="button"
+                      key={n}
+                      aria-label={"周" + label}
+                      aria-pressed={chosen}
+                      onClick={() =>
+                        update({
+                          weekdays: chosen
+                            ? days.filter((x) => x !== n)
+                            : [...days, n].sort(),
+                          cycleBase: undefined,
+                        })
+                      }
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              {!days.length && <small role="alert">请至少选择一天。</small>}
+            </>
+          )}
+          {task.cadence === "interval" && (
+            <label>
+              间隔天数
+              <input
+                type="number"
+                min="1"
+                max="365"
+                step="1"
+                required
+                value={task.intervalDays || ""}
+                onChange={(e) =>
+                  update({
+                    intervalDays: e.target.valueAsNumber,
+                    cycleBase: undefined,
+                  })
+                }
+              />
+            </label>
+          )}
+          {task.cadence === "weekdays" && (
+            <small>按周一至周五重复，不考虑节假日和调休。</small>
+          )}
+          {canKeep && base && (
+            <label className="cycle-once">
+              <input
+                type="checkbox"
+                checked={!!task.cycleBase}
+                onChange={(e) =>
+                  update({
+                    cycleBase: e.target.checked ? base : undefined,
+                    monthDay: e.target.checked ? original.monthDay : undefined,
+                  })
+                }
+              />
+              仅本次调整计划、截止和提醒
+            </label>
+          )}
+          {next ? (
+            <>
+              <strong>
+                {ruleLabel(task)} · 下期 {next}
+              </strong>
+              <small>
+                {task.cycleBase
+                  ? "后续沿用原计划 " + task.cycleBase.date + " 的节奏。"
+                  : "本次以计划日期为准，完成后只生成下一期，不补欠。"}
+              </small>
+            </>
+          ) : (
+            <small>请补全重复方式和计划日期。</small>
+          )}
+          {original?.cadence && next && skip && (
+            <details className="cycle-skip">
+              <summary>跳过本次</summary>
+              <p>保留本期附件和投入记录，不计入完成，下期安排在 {next}。</p>
+              <button type="button" className="soft" onClick={skip}>
+                确认跳过本次
+              </button>
+            </details>
+          )}
+        </div>
       )}
       {task.remind && (
         <small>
@@ -161,22 +295,47 @@ export function Reminder({
   items,
   edit,
   clear,
+  later,
 }: {
   items: Item[];
   edit: (t: Item) => void;
   clear: (t: Item) => void;
+  later: (t: Item, minutes: number) => void;
 }) {
   const first = items[0];
+  const [choosing, pick] = useState("");
   return first ? (
-    <div className="notice" role="status">
+    <div className="notice task-reminder" role="status">
       <Bell />
       <button className="title" onClick={() => edit(first)}>
         <small>
-          {items.length} 条提醒 · {first.remind?.replace("T", " ")}
+          {items.length} 条提醒 · {reminderLabel(first)}
         </small>
         {first.title}
       </button>
+      <button
+        aria-expanded={choosing === first.id}
+        onClick={() => pick(choosing === first.id ? "" : first.id)}
+      >
+        稍后提醒
+      </button>
       <button onClick={() => clear(first)}>知道了</button>
+      {choosing === first.id && (
+        <div className="inline reminder-options">
+          {[10, 30, 60].map((n) => (
+            <button
+              key={n}
+              onClick={() => {
+                pick("");
+                later(first, n);
+              }}
+            >
+              {n === 60 ? "1 小时后" : n + " 分钟后"}
+            </button>
+          ))}
+          <button onClick={() => pick("")}>取消</button>
+        </div>
+      )}
     </div>
   ) : null;
 }

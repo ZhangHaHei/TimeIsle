@@ -107,7 +107,9 @@ export function resumeList(
   blocked: Set<string>,
 ) {
   const allowed = new Set(
-    tasks.filter((t) => !t.done && !blocked.has(t.project)).map((t) => t.id),
+    tasks
+      .filter((t) => !t.done && !t.skipped && !blocked.has(t.project))
+      .map((t) => t.id),
   );
   return [...latest.values()]
     .filter((l) => l.more && allowed.has(l.tid))

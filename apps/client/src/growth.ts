@@ -112,6 +112,7 @@ export function clearSamples(data: Snapshot) {
     const t = byId.get(id);
     if (t?.project) keep.add(t.project);
     if (t?.source) keep.add(t.source);
+    if (t?.habit?.task) keep.add(t.habit.task);
     for (const link of t?.links || []) keep.add(link);
   }
   const items = data.items

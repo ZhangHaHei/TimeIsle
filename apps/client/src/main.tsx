@@ -44,14 +44,12 @@ import {
   Timer as Watch,
   Feather,
   Compass,
-  ChevronLeft,
   BatteryMedium,
   SlidersHorizontal,
   type LucideIcon,
 } from "lucide-react";
 import {
   date,
-  add,
   make,
   kinds,
   draw,
@@ -71,13 +69,19 @@ import { connect, saveFailure, type Workspace } from "./storage";
 import { Recovery } from "./Recovery";
 import { useShares } from "./shares";
 import { useDesktop } from "./desktop";
+import { Habits, HabitFields } from "./HabitViews";
+import { validHabit } from "./habits";
+import { PlanCalendar } from "./PlanCalendar";
 import { Planning, Checklist, Reminder } from "./TaskFields";
 import {
   alerts,
   complete,
-  onDay,
   status,
-  cadenceLabels,
+  ruleLabel,
+  skipOccurrence,
+  snooze,
+  reminderLabel,
+  validPlan,
   priorities,
 } from "./planning";
 import { same } from "./sync";
@@ -318,9 +322,10 @@ function App({ workspace }: { workspace: Workspace }) {
     current = new Date(now),
     hour = current.getHours();
   const of = (kind: Kind) => d.items.filter((x) => x.kind === kind);
-  const tasks = of("待办").sort(
+  const allTasks = of("待办").sort(
       (a, b) => (b.priority || 0) - (a.priority || 0),
     ),
+    tasks = allTasks.filter((t) => !t.skipped),
     blocked = blockedProjects(d.items),
     plan = dayPlan(tasks, today),
     { daily, focus } = plan,
@@ -364,7 +369,11 @@ function App({ workspace }: { workspace: Workspace }) {
   function save(item: Item) {
     if (item.demo) item = { ...item, demo: undefined };
     if (item.kind === "待办" && item.done !== byId(item.id)?.done)
-      item = { ...item, completedAt: item.done ? Date.now() : undefined };
+      item = {
+        ...item,
+        completedAt: item.done ? Date.now() : undefined,
+        snoozedUntil: item.done ? undefined : item.snoozedUntil,
+      };
     if (
       active &&
       ((item.id === active.project && (item.paused || closed(item))) ||
@@ -518,6 +527,7 @@ function App({ workspace }: { workspace: Workspace }) {
     );
   }
   function begin(item: Item) {
+    if (item.skipped) return;
     if (timer) {
       go("专注");
       if (timer.id !== item.id) toast("请先结束当前计时");
@@ -582,6 +592,8 @@ function App({ workspace }: { workspace: Workspace }) {
                       ...t,
                       demo: undefined,
                       done: !more && !t.repeat,
+                      snoozedUntil:
+                        !more && !t.repeat ? undefined : t.snoozedUntil,
                       completedAt: !more && !t.repeat ? Date.now() : undefined,
                     }
                   : t,
@@ -653,13 +665,7 @@ function App({ workspace }: { workspace: Workspace }) {
       return;
     }
     if (t.kind === "习惯") {
-      const list = t.checks || [];
-      save({
-        ...t,
-        checks: list.includes(today)
-          ? list.filter((x) => x !== today)
-          : [...list, today],
-      });
+      go("习惯");
       return;
     }
     if (t.kind === "待办" && !t.done && t.cadence) {
@@ -744,7 +750,8 @@ function App({ workspace }: { workspace: Workspace }) {
   function list(items: Item[], extra?: (t: Item) => React.ReactNode) {
     if (!items.length) return <p className="empty">这里暂时没有内容</p>;
     return items.map((t) => {
-      const checkable = ["待办", "习惯", "资料库"].includes(t.kind),
+      const checkable =
+          !t.skipped && ["待办", "习惯", "资料库"].includes(t.kind),
         checked = t.kind === "习惯" ? t.checks?.includes(today) : t.done,
         Icon = icons[t.kind];
       return (
@@ -794,8 +801,10 @@ function App({ workspace }: { workspace: Workspace }) {
                     "计划 " + t.date,
                   t.due && t.due !== today && "截止 " + t.due,
                   status(t, today),
-                  t.remind && "提醒 " + t.remind.replace("T", " "),
-                  t.cadence && cadenceLabels[t.cadence],
+                  !t.skipped &&
+                    t.remind &&
+                    (t.snoozedUntil ? "稍后提醒 " : "提醒 ") + reminderLabel(t),
+                  t.cadence && ruleLabel(t),
                   t.steps?.length
                     ? "子任务 " +
                       t.steps.filter((s) => s.done).length +
@@ -817,11 +826,14 @@ function App({ workspace }: { workspace: Workspace }) {
             <>
               {t.min > 0 && <small>{t.min} 分</small>}
               {extra?.(t)}
-              {!t.done && !blocked.has(t.project) && page !== "此刻" && (
-                <button title="开始专注" onClick={() => begin(t)}>
-                  <Play />
-                </button>
-              )}
+              {!t.done &&
+                !t.skipped &&
+                !blocked.has(t.project) &&
+                page !== "此刻" && (
+                  <button title="开始专注" onClick={() => begin(t)}>
+                    <Play />
+                  </button>
+                )}
             </>
           ) : t.kind === "习惯" ? null : (
             <button title="转为待办" onClick={() => convert(t)}>
@@ -1373,62 +1385,20 @@ function App({ workspace }: { workspace: Workspace }) {
         </section>
       );
 
-    if (page === "日历") {
-      const start = day.slice(0, 8) + "01",
-        first = add(start, -((new Date(start + "T12:00:00").getDay() + 6) % 7));
-      const stepMonth = (n: number) => {
-        const a = new Date(start + "T12:00:00");
-        a.setMonth(a.getMonth() + n);
-        pick(date(+a));
-      };
+    if (page === "日历")
       return (
-        <div className="stack">
-          <section>
-            <header>
-              <button title="上个月" onClick={() => stepMonth(-1)}>
-                <ChevronLeft />
-              </button>
-              <h2>{day.slice(0, 7)}</h2>
-              <button title="下个月" onClick={() => stepMonth(1)}>
-                <ChevronRight />
-              </button>
-            </header>
-            <div className="calendar">
-              {Array.from("一二三四五六日").map((w) => (
-                <small key={w}>{w}</small>
-              ))}
-              {Array.from({ length: 42 }, (_, i) => add(first, i)).map((a) => (
-                <button
-                  key={a}
-                  onClick={() => pick(a)}
-                  className={
-                    (a === day ? "selected " : "") +
-                    (a.slice(0, 7) !== day.slice(0, 7) ? "faint" : "")
-                  }
-                >
-                  {+a.slice(-2)}
-                  {tasks.some((t) => t.date === a) && <i />}
-                  {tasks.some((t) => !t.done && t.due === a) && (
-                    <i className="due-dot" />
-                  )}
-                  {tasks.some((t) => !t.done && t.remind?.startsWith(a)) && (
-                    <i className="remind-dot" />
-                  )}
-                </button>
-              ))}
-            </div>
-          </section>
-          <section>
-            <header>
-              <b>{day}</b>
-              {primary("添加待办", () => create("待办", { date: day }))}
-            </header>
-            <small>绿点为计划 · 橙点为截止 · 蓝点为提醒</small>
-            {list(tasks.filter((t) => onDay(t, day)))}
-          </section>
-        </div>
+        <PlanCalendar
+          items={d.items}
+          logs={d.logs}
+          save={save}
+          list={list}
+          edit={openPractice}
+          create={() => create("待办", { date: day })}
+          day={day}
+          pick={pick}
+          today={today}
+        />
       );
-    }
     if (page === "方向" || page === "任务池") {
       const isPool = page === "任务池";
       return (
@@ -1505,6 +1475,17 @@ function App({ workspace }: { workspace: Workspace }) {
         </div>
       );
     }
+    if (page === "习惯")
+      return (
+        <Habits
+          items={d.items}
+          logs={d.logs}
+          today={today}
+          save={save}
+          editor={editor}
+          create={() => create("习惯")}
+        />
+      );
     if (page === "今天")
       return (
         <Today
@@ -1548,7 +1529,11 @@ function App({ workspace }: { workspace: Workspace }) {
     const kind = page as Kind;
     const base =
       kind === "待办"
-        ? tasks
+        ? filter === "已跳过"
+          ? allTasks.filter((t) => t.skipped)
+          : filter === "全部"
+            ? allTasks
+            : tasks
         : kind === "收件箱"
           ? of(kind).filter((t) => !!t.archived === archived)
           : of(kind);
@@ -1564,7 +1549,16 @@ function App({ workspace }: { workspace: Workspace }) {
         <header>
           <div className="inline">
             {kind === "待办" ? (
-              ["全部", "待做", "待重排", "已逾期", "已完成"].map((s) => (
+              [
+                "全部",
+                "待做",
+                "待重排",
+                "已逾期",
+                "已完成",
+                ...(allTasks.some((t) => t.skipped) || filter === "已跳过"
+                  ? ["已跳过"]
+                  : []),
+              ].map((s) => (
                 <button
                   key={s}
                   className={filter === s ? "soft" : ""}
@@ -1705,6 +1699,7 @@ function App({ workspace }: { workspace: Workspace }) {
               base.filter(
                 (t) =>
                   filter === "全部" ||
+                  filter === "已跳过" ||
                   (filter === "已逾期" || filter === "待重排"
                     ? filter === "待重排"
                       ? !t.done && !!t.date && t.date < today
@@ -1717,7 +1712,10 @@ function App({ workspace }: { workspace: Workspace }) {
       </div>
     );
   }
-  const update = (a: Partial<Item>) => edit((old) => ({ ...old, ...a }));
+  const update = (a: Partial<Item>) => {
+    if (msg) toast("");
+    edit((old) => ({ ...old, ...a }));
+  };
   const savedDraft = byId(draft.id);
   const dirty = React.useMemo(
     () =>
@@ -1747,6 +1745,28 @@ function App({ workspace }: { workspace: Workspace }) {
     }
     const existing = savedDraft,
       isTask = draft.kind === "待办";
+    if (existing?.skipped)
+      return (
+        <div className="stack">
+          <h3>{existing.title}</h3>
+          <strong>已跳过 · {existing.date}</strong>
+          <small>{ruleLabel(existing)} · 本期未计入完成</small>
+          {existing.note && <p>{existing.note}</p>}
+          {existing.files && <FileList files={existing.files} />}
+          <footer>
+            <button
+              type="button"
+              aria-label="删除"
+              onClick={() => show("删除条目")}
+            >
+              <Trash2 />
+            </button>
+            <button className="soft" onClick={close}>
+              返回
+            </button>
+          </footer>
+        </div>
+      );
     const link = !existing && !source ? quickLink(draft) : undefined;
     const duplicate = link && duplicateOf(link, d.items);
     const similar =
@@ -1781,6 +1801,14 @@ function App({ workspace }: { workspace: Workspace }) {
           }
           if (isTask && draft.cadence && !draft.date) {
             toast("周期任务需要计划日期");
+            return;
+          }
+          if (!validHabit(draft)) {
+            toast("请检查习惯目标和计量单位，单位请使用 1–10 个字符");
+            return;
+          }
+          if (isTask && !validPlan(draft)) {
+            toast("请检查周期日期、自选星期或间隔天数（1–365 天）");
             return;
           }
           if (isTask && draft.pool && (!draft.dir || !draft.min)) {
@@ -2013,6 +2041,9 @@ function App({ workspace }: { workspace: Workspace }) {
             />
           </label>
         )}
+        {draft.kind === "习惯" && (
+          <HabitFields task={draft} items={d.items} update={update} />
+        )}
         <FileFields item={draft} update={update} onBusy={setFilesBusy} />
         {draft.kind === "待办" && draft.cadence && draft.files && (
           <small>附件保存在本期。后续待办可从来源或首期查看共用文件。</small>
@@ -2094,7 +2125,10 @@ function App({ workspace }: { workspace: Workspace }) {
                   type="date"
                   value={draft.date}
                   onChange={(e) =>
-                    update({ date: e.target.value, monthDay: undefined })
+                    update({
+                      date: e.target.value,
+                      monthDay: draft.cycleBase ? draft.monthDay : undefined,
+                    })
                   }
                 />
               </label>
@@ -2150,7 +2184,34 @@ function App({ workspace }: { workspace: Workspace }) {
               value={draft.devices ?? []}
               change={(x) => update({ devices: x.length ? x : undefined })}
             />
-            <Planning task={draft} update={update} />
+            <Planning
+              task={draft}
+              update={update}
+              original={existing}
+              skip={
+                existing && !existing.done && timer?.id !== existing.id
+                  ? (e) => {
+                      if (
+                        dirty ||
+                        e.currentTarget.form
+                          ?.querySelector<HTMLInputElement>(
+                            'input[name="newStep"]',
+                          )
+                          ?.value.trim()
+                      ) {
+                        toast("请先保存或取消编辑，再跳过本次");
+                        return;
+                      }
+                      const items = skipOccurrence(d.items, existing, date());
+                      if (items === d.items || !allowFiles(items)) return;
+                      patch({ items });
+                      reset();
+                      close();
+                      toast("已跳过本次，下期 " + items[0].date);
+                    }
+                  : undefined
+              }
+            />
           </>
         )}
         {draft.kind === "项目" && (
@@ -2691,11 +2752,19 @@ function App({ workspace }: { workspace: Workspace }) {
           )}
           <Reminder
             items={alerts(tasks, now)}
+            later={(t, minutes) => {
+              const later = snooze(t, Date.now(), minutes);
+              if (later === t) return;
+              patch({ items: d.items.map((i) => (i.id === t.id ? later : i)) });
+              toast("将在 " + reminderLabel(later) + " 提醒");
+            }}
             edit={editor}
             clear={(t) =>
               patch({
                 items: d.items.map((i) =>
-                  i.id === t.id ? { ...i, acknowledged: true } : i,
+                  i.id === t.id
+                    ? { ...i, acknowledged: true, snoozedUntil: undefined }
+                    : i,
                 ),
               })
             }

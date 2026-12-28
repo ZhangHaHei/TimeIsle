@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { pendingReminder, reminderAt } from "./planning";
 import type { Data } from "./model";
 
 import { readReport, reminderTime } from "./reminderReport";
@@ -44,10 +45,8 @@ export function useAndroidAlerts(saved: Data) {
     if (!native || !enabled) return;
     const t = saved.timer;
     const dates = saved.items
-      .filter(
-        (i) => i.kind === "待办" && !i.done && !i.acknowledged && i.remind,
-      )
-      .map((i) => +new Date(i.remind!))
+      .filter(pendingReminder)
+      .map(reminderAt)
       .filter(Number.isFinite);
     native.postMessage(
       JSON.stringify({

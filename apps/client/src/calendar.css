@@ -1,0 +1,177 @@
+.time-calendar {
+  max-width: 980px;
+  margin-inline: auto;
+}
+.time-calendar > section {
+  min-width: 0;
+}
+.cal-bar,
+.cal-totals,
+.cal-dates,
+.cal-actual > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cal-bar,
+.cal-actual > div {
+  justify-content: space-between;
+}
+.cal-switch {
+  display: flex;
+  gap: 2px;
+  border-radius: 12px;
+  background: var(--bg);
+  padding: 3px;
+}
+.cal-switch button {
+  min-width: 42px;
+  min-height: 37px;
+  font-size: 14px;
+  padding: 6px 12px;
+}
+.cal-switch button[aria-pressed="true"] {
+  background: var(--paper);
+  color: var(--accent);
+  box-shadow: 0 1px 4px #12271916;
+  font-weight: 650;
+}
+.cal-dates {
+  margin-top: 14px;
+  font-size: 17px;
+  gap: 6px;
+}
+.cal-dates .soft {
+  margin-left: auto;
+  font-size: 13px;
+}
+.cal-totals {
+  font-size: 13px;
+  color: var(--muted);
+  gap: 6px 22px;
+  margin-top: 8px;
+}
+.cal-totals b {
+  color: var(--ink);
+  font-size: 15px;
+}
+.calendar.calendar-grid button {
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0 8px;
+  height: 56px;
+  font-size: 12px;
+}
+.calendar.calendar-grid button b {
+  font-weight: 500;
+  font-size: 15px;
+}
+.calendar.calendar-grid button[aria-current="date"] b {
+  color: var(--accent);
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.calendar.calendar-grid button[aria-pressed="true"] {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.calendar.calendar-grid button.drop-target {
+  outline: 2px dashed var(--accent);
+  background: var(--soft);
+}
+.calendar.calendar-grid button > * {
+  pointer-events: none;
+}
+.calendar.calendar-grid[data-view="周"] button {
+  height: 102px;
+}
+.calendar.calendar-grid .date-marks {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 6px;
+  gap: 3px;
+}
+.calendar.calendar-grid .date-marks i {
+  margin: 0;
+  position: static;
+  width: 5px;
+  height: 5px;
+}
+.calendar.calendar-grid .date-marks i.plan-dot {
+  background: var(--accent);
+}
+.calendar-grid .actual-line {
+  position: absolute;
+  height: 4px;
+  bottom: 2px;
+  background: var(--accent);
+  border-radius: 4px;
+  opacity: 0.72;
+}
+.cal-key {
+  display: block;
+  font-size: 12px;
+  margin-top: 14px;
+}
+.cal-plans .row .move-date {
+  cursor: grab;
+  color: var(--accent);
+}
+.cal-move {
+  background: var(--soft);
+  overflow-wrap: anywhere;
+}
+.cal-move input {
+  max-width: 260px;
+  display: block;
+}
+.cal-move p,
+.cal-plans p[role="status"] {
+  font-size: 13px;
+  color: var(--gold);
+}
+.cal-actual > div {
+  color: var(--accent);
+  padding: 6px 4px 12px;
+}
+@media (max-width: 540px) {
+  .cal-bar {
+    gap: 6px;
+  }
+  .cal-switch button {
+    padding: 6px 8px;
+    min-width: 34px;
+    font-size: 13px;
+  }
+  .cal-dates {
+    font-size: 14px;
+    gap: 2px;
+  }
+  .cal-dates button {
+    padding: 6px;
+  }
+  .calendar.calendar-grid button {
+    height: 46px;
+  }
+  .calendar.calendar-grid {
+    gap: 3px;
+  }
+  .cal-plans .row {
+    gap: 1px;
+  }
+  .cal-plans .row > small {
+    display: none;
+  }
+  .cal-plans h2 {
+    font-size: 15px;
+  }
+  .cal-plans header {
+    flex-wrap: wrap;
+  }
+  .cal-plans header .primary {
+    padding: 7px 9px;
+  }
+}

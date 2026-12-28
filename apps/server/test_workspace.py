@@ -307,6 +307,58 @@ class WorkspaceTest(unittest.TestCase):
             self.assertEqual(server.call(server.keys[0], payload)[0], 200)
             self.assertEqual(server.call(server.keys[1])[1]["data"], data)
 
+    def test_advanced_schedule_negotiation_and_validation(self):
+        import image_parts
+        with tempfile.TemporaryDirectory() as root, Server(root) as server:
+            device, other, _ = server.keys
+            task = dict(id="t", title="练琴", kind="待办", note="", date="2026-12-28",
+                        min=15, dir="", pool="", done=False, repeat=False, energy=1, project="",
+                        created="2026-12-21", remind="2026-12-28T08:00", cadence="weekdays")
+            data = dict(items=[task], logs=[], timer=None, pools=[], dirs=[], dark=False)
+            payload = dict(space="one", revision=0, data=data)
+            accept = image_parts.PLAN_MEDIA
+            for patch in (dict(cadence="custom", weekdays=[1, 1]), dict(weekdays=[1]),
+                          dict(cadence="custom", weekdays=[0, 2]), dict(cadence="interval"),
+                          dict(cadence="interval", intervalDays=366), dict(skipped=True, done=True),
+                          dict(cycleBase=dict(date="2026-02-30", due="", remind="")),
+                          dict(acknowledged=True, snoozedUntil=123)):
+                data["items"] = [{**task, **patch}]
+                self.assertEqual(server.call(device, payload, accept=accept)[0], 422)
+            data["items"] = [
+                dict(task, cadence="custom", weekdays=[1, 5], snoozedUntil=1800000000000),
+                dict(task, id="previous", skipped=True),
+                dict(task, id="next", cadence="interval", intervalDays=3,
+                     cycleBase=dict(date="2026-12-27", due="", remind="2026-12-27T08:00")),
+            ]
+            self.assertEqual(server.call(device, payload, accept=accept)[0], 200)
+            self.assertEqual(server.call(other, accept=accept)[1]["data"], data)
+            self.assertEqual(server.call(other)[0], 426)
+            self.assertEqual(server.call(other, suffix="/history/1")[0], 426)
+            payload["revision"] = 1
+            data["items"] = []
+            self.assertEqual(server.call(other, payload)[0], 426)
+            self.assertEqual(server.call(device, accept=accept)[1]["revision"], 1)
+
+    def test_habit_entries_and_pauses(self):
+        import image_parts
+        with tempfile.TemporaryDirectory() as root, Server(root) as server:
+            task = dict(id="h", title="读书", kind="习惯", note="", date="", min=0, dir="", pool="",
+                        done=False, repeat=False, energy=1, project="", created="2026-12-21")
+            goal = dict(metric="quantity", period="week", unit="页", target=50, task="")
+            entry = dict(day="2026-12-21", metric="quantity", unit="页", value=10)
+            data = dict(items=[], logs=[], timer=None, pools=[], dirs=[], dark=False)
+            payload = dict(space="one", revision=0, data=data)
+            valid = dict(task, habit=goal, habitEntries=[entry], habitPauses=[dict(start=1000, end=0)])
+            for bad in (dict(habitEntries=[entry, entry]), dict(habitEntries=[dict(entry, value=-1)]),
+                        dict(habit=dict(goal, task="p")), dict(habit=dict(goal, metric="days", unit="天")),
+                        dict(habitPauses=[dict(start=1000, end=0), dict(start=2000, end=0)])):
+                data["items"] = [{**valid, **bad}]
+                self.assertEqual(server.call(server.keys[0], payload, accept=image_parts.PLAN_MEDIA)[0], 422)
+            data["items"] = [valid]
+            self.assertEqual(server.call(server.keys[0], payload, accept=image_parts.PLAN_MEDIA)[0], 200)
+            self.assertEqual(server.call(server.keys[1])[0], 426)
+            self.assertEqual(server.call(server.keys[1], accept=image_parts.PLAN_MEDIA)[1]["data"], data)
+
     def test_restart_revocation_and_history_limit(self):
         import sqlite3
         from contextlib import closing

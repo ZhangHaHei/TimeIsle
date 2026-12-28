@@ -1,0 +1,126 @@
+.habit-list {
+  max-width: 870px;
+  margin-inline: auto;
+}
+.habit-fields,
+.habit-card {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+.habit-fields {
+  padding: 14px;
+  background: var(--soft);
+  border-radius: 14px;
+  margin: 14px 0;
+}
+.habit-card header {
+  gap: 4px;
+}
+.habit-card .title b {
+  font-size: 17px;
+  color: var(--ink);
+}
+.habit-card .title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.habit-meter,
+.habit-period,
+.habit-record,
+.habit-record form,
+.habit-card details button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.habit-meter,
+.habit-card details button {
+  justify-content: space-between;
+}
+.habit-meter {
+  font-size: 14px;
+  color: var(--accent);
+}
+.habit-card progress {
+  max-width: 100%;
+  width: 100%;
+  display: block;
+  accent-color: var(--accent);
+  height: 9px;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.habit-card progress::-webkit-progress-bar {
+  background: var(--soft);
+}
+.habit-card progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.habit-period {
+  gap: 3px;
+  margin-left: -6px;
+  flex-wrap: wrap;
+}
+.habit-record,
+.habit-record form {
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.habit-record form {
+  flex: 1 1 176px;
+}
+.habit-record label {
+  margin: 0;
+  flex: 1 1 96px;
+  max-width: 200px;
+  color: var(--muted);
+  font-size: 13px;
+  min-width: 0;
+}
+.habit-record > label {
+  flex-basis: 152px;
+}
+.habit-record input {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin: 4px 0 0;
+  padding: 8px;
+  min-height: 42px;
+}
+.habit-record button {
+  min-height: 42px;
+}
+.habit-card details {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.habit-card summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.habit-card details button {
+  width: 100%;
+  flex-wrap: wrap;
+  text-align: left;
+}
+.habit-card details b {
+  color: var(--ink);
+}
+@media (max-width: 510px) {
+  .habit-record label {
+    max-width: none;
+  }
+  .habit-card header {
+    flex-wrap: wrap;
+  }
+  .habit-card .title {
+    flex: 1 1 135px;
+  }
+  .habit-list > header {
+    flex-wrap: wrap;
+  }
+}

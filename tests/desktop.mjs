@@ -107,6 +107,27 @@ await launch(async (p, click) => {
     await click("预览 · 3 条");
     await click("存入收件箱 · 2");
     await p.locator('main[aria-busy="false"]').waitFor();
+    await click("待办");
+    await click("新增待办");
+    const form = p.locator("dialog");
+    await form.getByLabel("标题或想法").fill("工作日 " + id);
+    await form.getByLabel("计划日期").fill("2099-01-02");
+    await form.getByLabel("重复方式").selectOption("weekdays");
+    await click("保存");
+    await p.locator('main[aria-busy="false"]').waitFor();
+    await click("日历");
+    await click("周视图");
+    assert.equal(await p.locator(".calendar-grid button").count(), 7);
+    await click("习惯");
+    await click("新增习惯");
+    await form.getByLabel("标题或想法").fill("目标 " + id);
+    await form.getByLabel("衡量方式").selectOption("quantity");
+    await form.getByLabel("目标值").fill("50");
+    await click("保存");
+    const card = p.locator(".habit-card").filter({ hasText: "目标 " + id });
+    await card.getByLabel("当天累计").fill("25");
+    await card.getByRole("button", { name: "记下" }).click();
+    await p.locator('main[aria-busy="false"]').waitFor();
     await click("设置");
     await p.locator(".attachments summary").click();
     await p.getByLabel("按需下载新附件").check();
@@ -168,8 +189,21 @@ await launch(async (p, click) => {
           "load_workspace",
           { recovered: false },
         );
-        return JSON.parse(payload)
-          .items.filter(
+        const { items } = JSON.parse(payload);
+        if (
+          !items.find(
+            (t) => t.title === "工作日 " + id && t.cadence === "weekdays",
+          )
+        )
+          throw Error("Lost weekday rule");
+        const habit = items.find((t) => t.title === "目标 " + id);
+        if (
+          habit?.habit?.target !== 50 ||
+          habit.habitEntries?.[0]?.value !== 25
+        )
+          throw Error("Lost habit progress");
+        return items
+          .filter(
             (i) =>
               i.kind === "收件箱" &&
               (i.title === "灵感 " + id ||
@@ -183,7 +217,7 @@ await launch(async (p, click) => {
     await demand.uncheck();
     await p.locator('main[aria-busy="false"]').waitFor();
     console.log(
-      "PASS: Windows batch capture and local download preference persisted after restart",
+      "PASS: Windows week calendar, recurring task, habit, batch capture and download preference persisted after restart",
     );
     const center = p.locator(".file-inventory");
     await center.getByLabel("按文件名或来源查找附件").fill("多文件 " + id);

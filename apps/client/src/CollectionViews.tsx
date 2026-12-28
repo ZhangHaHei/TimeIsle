@@ -176,7 +176,7 @@ export function ConnectionBrowser({
     .filter((l) => l.tid === current.id)
     .sort((a, b) => b.time - a.time);
   const url = originalUrl(current);
-  const openTask = current.kind === "待办" && !current.done;
+  const openTask = current.kind === "待办" && !current.done && !current.skipped;
   const canStart =
     openTask &&
     !blocked.has(current.project) &&
@@ -254,9 +254,11 @@ export function ConnectionBrowser({
                 {[
                   reason,
                   item.kind === "待办"
-                    ? item.done
-                      ? "已完成"
-                      : "待做"
+                    ? item.skipped
+                      ? "已跳过"
+                      : item.done
+                        ? "已完成"
+                        : "待做"
                     : item.kind === "资料库"
                       ? readingState(item)
                       : "",
