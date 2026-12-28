@@ -55,10 +55,8 @@ import {
   draw,
   eligible,
   seed,
-  pause,
   elapsed,
   duration,
-  clock,
   type Device,
   type Log,
   type Data,
@@ -96,6 +94,8 @@ import {
   quickLink,
   similarIdea,
 } from "./collection";
+import { FocusView, useImmersive } from "./FocusView";
+import { settle, toggleTimer, nextRound, roundDisplay } from "./focus";
 import { StudyView } from "./StudyView";
 import { positionText, studySuggestions } from "./study";
 import { Library, KnowledgeFields } from "./LibraryViews";
@@ -333,9 +333,11 @@ function App({ workspace }: { workspace: Workspace }) {
     plan = dayPlan(tasks, today),
     { daily, focus } = plan,
     done = daily.filter((t) => t.done).length;
-  const timer = d.timer,
+  const timer = d.timer ? settle(d.timer, now) : null,
     byId = (id: string) => d.items.find((t) => t.id === id),
     active = byId(timer?.id || "");
+  const immersive = useImmersive(page === "专注" && !!active, modal);
+  const round = timer ? roundDisplay(timer, now) : null;
   const secs = timer ? Math.floor(elapsed(timer, now) / 1000) : 0;
   const windowToday = reportWindow(now, 1);
   const logs = report(d.logs, windowToday.from, windowToday.to),
@@ -568,11 +570,15 @@ function App({ workspace }: { workspace: Workspace }) {
     if (!timer) return;
     const n = Date.now();
     tick(n);
-    if (!timer.start && n < (timer.spans?.at(-1)?.end ?? timer.begin)) {
-      toast("当前时间早于上一段结束时间，请检查系统时间");
-      return;
+    try {
+      patch({
+        timer: timer.focus?.finishedAt
+          ? nextRound(timer, n)
+          : toggleTimer(timer, n),
+      });
+    } catch (e) {
+      toast((e as Error).message);
     }
-    patch({ timer: timer.start ? pause(timer, n) : { ...timer, start: n } });
   }
   function end() {
     if (timer?.start) hold();
@@ -718,8 +724,21 @@ function App({ workspace }: { workspace: Workspace }) {
     };
   }, [d, workspace, retry]);
   useEffect(() => {
-    const id = setInterval(() => tick(Date.now()), timer ? 500 : 30000);
-    return () => clearInterval(id);
+    if (timer && timer !== d.timer) {
+      set((old) => (old.timer === d.timer ? { ...old, timer } : old));
+    }
+    if (page === "专注" && !active) setPage("此刻");
+  }, [timer, d.timer, page, active, set]);
+  useEffect(() => {
+    const refresh = () => tick(Date.now());
+    const id = setInterval(refresh, timer ? 500 : 30000);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
   }, [!!timer]);
   useEffect(() => {
     if (!msg) return;
@@ -1259,32 +1278,19 @@ function App({ workspace }: { workspace: Workspace }) {
     if (page === "专注" && timer && active)
       return (
         <section className="zen">
-          <Watch size={40} />
-          <h1>{active.title}</h1>
-          <div className="clock">{clock(secs)}</div>
-          <p>
-            {timer.start ? "专注中" : "已暂停"} · {active.dir || "未分类"}{" "}
-            {active.min ? " · 预计 " + active.min + " 分钟" : ""}
-          </p>
-          <footer>
-            <button className="primary" onClick={hold}>
-              {timer.start ? (
-                <>
-                  <Pause />
-                  暂停
-                </>
-              ) : (
-                <>
-                  <Play />
-                  继续
-                </>
-              )}
-            </button>
-            <button className="soft" onClick={end}>
-              <Square />
-              结束
-            </button>
-          </footer>
+          <FocusView
+            key={timer.begin + "-" + timer.id}
+            timer={timer}
+            task={active}
+            now={now}
+            change={(value) => {
+              tick(Date.now());
+              patch({ timer: value });
+            }}
+            hold={hold}
+            end={end}
+            {...immersive}
+          />
           {activeSource?.kind === "资料库" && (
             <button className="soft" onClick={() => study(activeSource)}>
               <BookOpen />
@@ -1318,7 +1324,11 @@ function App({ workspace }: { workspace: Workspace }) {
             </div>
           )}
           <footer>
-            <button onClick={() => create("收件箱")}>
+            <button
+              onClick={() =>
+                create("收件箱", { source: active.id, project: active.project })
+              }
+            >
               <Feather />
               闪念记录
             </button>
@@ -1562,6 +1572,7 @@ function App({ workspace }: { workspace: Workspace }) {
     if (page === "项目")
       return (
         <Projects
+          activeProject={active?.project}
           items={d.items}
           tasks={tasks}
           logs={d.logs}
@@ -1745,6 +1756,9 @@ function App({ workspace }: { workspace: Workspace }) {
                       onClick={() => browse(item)}
                     >
                       关联 {linked} 项<ChevronRight size={14} />
+                    </button>
+                    <button onClick={() => convert(item, "项目")}>
+                      建立项目
                     </button>
                     <button onClick={() => convert(item)}>
                       转为待办
@@ -2736,6 +2750,7 @@ function App({ workspace }: { workspace: Workspace }) {
         "app " +
         (mini ? "mini " : "") +
         (menu ? "open " : "") +
+        (immersive.full ? "immersive " : "") +
         (timer ? "timing" : "")
       }
     >
@@ -2911,11 +2926,15 @@ function App({ workspace }: { workspace: Workspace }) {
         <div className="bar">
           <button onClick={() => go("专注")}>
             <Watch />
-            <span>{active.title}</span> {clock(secs)}
+            <span>{active.title}</span>{" "}
+            {round?.finished ? round.status + " " : ""}
+            {round?.display}
           </button>
-          <button aria-label={timer.start ? "暂停" : "继续"} onClick={hold}>
-            {timer.start ? <Pause /> : <Play />}
-          </button>
+          {!round?.finished && (
+            <button aria-label={timer.start ? "暂停" : "继续"} onClick={hold}>
+              {timer.start ? <Pause /> : <Play />}
+            </button>
+          )}
           <button aria-label="结束" onClick={end}>
             <Square />
           </button>

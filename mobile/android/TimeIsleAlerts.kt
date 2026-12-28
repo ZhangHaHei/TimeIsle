@@ -157,13 +157,24 @@ object TimeIsleAlerts {
                     }
                     val start = cmd.optLong("runningSince")
                     val paused = cmd.optBoolean("paused")
-                    if (start > 0 || paused) {
+                    // A chronometer would keep counting past the deadline if the WebView sleeps.
+                    val due = cmd.optLong("focusDue")
+                    if (start > 0 || paused || due > 0) {
+                        val title = when {
+                            cmd.optBoolean("roundComplete") || due in 1L..now -> "本轮专注已结束"
+                            paused -> "专注已暂停"
+                            due > 0 -> "本轮结束时间 " + java.text.SimpleDateFormat(
+                                "MM-dd HH:mm:ss", java.util.Locale.getDefault()
+                            ).format(java.util.Date(due))
+                            else -> "正在专注"
+                        }
                         val b = notification(activity, FOCUS, "专注计时", TIMER_ID)
                             .setSmallIcon(android.R.drawable.ic_media_play)
-                            .setContentTitle(if (paused) "专注已暂停" else "正在专注")
+                            .setContentTitle(title)
                             .setContentText("点按返回时光屿")
                             .setOnlyAlertOnce(true).setOngoing(true)
-                        if (!paused) b.setShowWhen(true).setWhen(start).setUsesChronometer(true)
+                        if (!paused && start > 0 && due == 0L)
+                            b.setShowWhen(true).setWhen(start).setUsesChronometer(true)
                         manager(activity).notify(TIMER_ID, b.build())
                     } else manager(activity).cancel(TIMER_ID)
                 }

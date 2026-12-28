@@ -2,7 +2,7 @@ import { cycleTimes } from "./planning";
 import { type Item } from "./model";
 
 export const focusLimit = 3;
-export const closed = (p: Item) =>
+export const closed = (p: Pick<Item, "stage">) =>
   ["完成", "放弃", "归档"].includes(p.stage || "进行");
 export function blockedProjects(items: Item[]) {
   return new Set(
@@ -68,4 +68,25 @@ export function projectPlan(p: Item, tasks: Item[]) {
 export function projectStamp(task: Item, items: Item[]) {
   const p = items.find((i) => i.kind === "项目" && i.id === task.project);
   return p ? { project: p.id, projectTitle: p.title } : {};
+}
+
+export type ProjectStage = NonNullable<Item["stage"]>;
+export function stageChange(stage: ProjectStage): Partial<Item> {
+  return closed({ stage })
+    ? { stage, paused: false, watched: false }
+    : { stage };
+}
+export function projectLane(p: Item) {
+  return closed(p) ? "已结束" : p.stage || "进行";
+}
+export function milestoneChange(
+  steps: NonNullable<Item["steps"]>,
+  index: number,
+  by: -1 | 1,
+) {
+  const other = index + by;
+  if (!steps[index] || !steps[other]) return steps;
+  return steps.map((s, j) =>
+    j === index ? steps[other] : j === other ? steps[index] : s,
+  );
 }

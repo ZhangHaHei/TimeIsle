@@ -339,6 +339,55 @@ class WorkspaceTest(unittest.TestCase):
             self.assertEqual(server.call(other, payload)[0], 426)
             self.assertEqual(server.call(device, accept=accept)[1]["revision"], 1)
 
+    def test_focus_rounds_sync_protection_and_restored_archive(self):
+        import image_parts
+        with tempfile.TemporaryDirectory() as root, Server(root) as server:
+            a, b, _ = server.keys
+            item = dict(id="read", title="阅读", kind="待办", note="", date="", min=10, dir="", pool="",
+                        done=False, repeat=False, energy=1, project="", created="2026-12-21")
+            f = dict(mode="pomodoro", base=0, minutes=1, rest=5, round=1)
+            t = dict(id="read", begin=1000, start=1000, ms=0, spans=[], focus=f)
+            data = dict(items=[item], logs=[], timer=t, pools=[], dirs=[], dark=False)
+            payload = dict(space="one", revision=0, data=data)
+            old = ", ".join([image_parts.PLAN_MEDIA, image_parts.STUDY_MEDIA, image_parts.FILE_MEDIA])
+            accept = old + ", " + image_parts.FOCUS_MEDIA
+            for bad in (None, dict(f, base=1), dict(f, round=0), dict(f, minutes=0), dict(f, minutes=1441),
+                        dict(f, rest=0), dict(f, rest=61), dict(f, mode="countdown"),
+                        dict(f, finishedAt=61000), dict(f, overtime=True), dict(f, mode="unknown")):
+                data["timer"] = dict(t, focus=bad)
+                self.assertEqual(server.call(a, payload, accept=accept)[0], 422)
+            data["timer"] = t
+            self.assertEqual(server.call(a, payload, accept=accept)[0], 200)
+            self.assertEqual(server.call(b, accept=old)[0], 426)
+            self.assertEqual(server.call(b, suffix="/history/1", accept=old)[0], 426)
+            self.assertEqual(server.call(b, accept=accept)[1]["data"], data)
+            payload["revision"] = 1
+            data["timer"] = None
+            self.assertEqual(server.call(b, payload, accept=old)[0], 426)
+            finished = dict(t, start=0, ms=60000, spans=[dict(start=1000, end=61000)])
+            for invalid in (f, dict(f, finishedAt=61001)):
+                data["timer"] = dict(finished, focus=invalid)
+                self.assertEqual(server.call(a, payload, accept=accept)[0], 422)
+            data["timer"] = dict(finished, focus=dict(f, finishedAt=61000))
+            self.assertEqual(server.call(b, payload, accept=accept)[0], 200)
+            self.assertEqual(archive(server.path, server.path.parent), 2)
+            saved = next(server.path.parent.glob("daily-*.sqlite"))
+            with tempfile.TemporaryDirectory() as restored:
+                copy_workspace(saved, Path(restored) / "workspace.db")
+                with Server(restored) as duplicate:
+                    self.assertEqual(duplicate.call(duplicate.keys[0], accept=accept)[1]["data"], data)
+            payload["revision"] = 2
+            data["timer"] = None
+            self.assertEqual(server.call(b, payload, accept=accept)[0], 200)
+            self.assertEqual(server.call(a, accept=old)[0], 200)
+
+            payload["revision"] = 3
+            overtime = dict(f, mode="countdown", rest=0, overtime=True)
+            data["timer"] = dict(t, focus=overtime, start=0, ms=90000, spans=[dict(start=1000, end=91000)])
+            self.assertEqual(server.call(a, payload, accept=accept)[0], 200)
+            self.assertEqual(server.call(b, accept=accept)[1]["data"], data)
+            self.assertEqual(server.call(b, accept=old)[0], 426)
+
     def test_study_positions_marks_copies_and_negotiation(self):
         import image_parts
         with tempfile.TemporaryDirectory() as root, Server(root) as server:

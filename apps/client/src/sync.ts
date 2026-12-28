@@ -1,4 +1,5 @@
 import { hasStudy, positionText, maxCopies, maxMarks } from "./study";
+import { settle, roundDisplay } from "./focus";
 import { advancedPlan } from "./planning";
 import { checked, checkpoint, LIMIT, snapshot } from "./backup";
 import { fileMedia, packImages, sendImages, receiveImages } from "./imageParts";
@@ -13,7 +14,13 @@ import {
 } from "./files";
 import { noteText } from "./library";
 import { competingSessions } from "./competingSessions";
-import type { Data, Log, Snapshot, SyncPoint } from "./model";
+import {
+  elapsed,
+  type Data,
+  type Log,
+  type Snapshot,
+  type SyncPoint,
+} from "./model";
 
 export function endpointOf(input: string) {
   let u: URL;
@@ -43,6 +50,7 @@ export type Head = {
   tagsSupported?: boolean;
   planningSupported?: boolean;
   studySupported?: boolean;
+  focusSupported?: boolean;
   originalsSupported?: boolean;
   filesSupported?: boolean;
   incremental?: boolean;
@@ -58,6 +66,7 @@ type Write = {
   data: Snapshot;
   planningSupported?: boolean;
   studySupported?: boolean;
+  focusSupported?: boolean;
   originalsSupported?: boolean;
   filesSupported?: boolean;
   incremental?: boolean;
@@ -98,7 +107,7 @@ async function request(
     },
   );
   if (response.status === 426)
-    throw Error("此工作区含新版附件、计划或学习记录，请先更新客户端");
+    throw Error("此工作区含新版附件、计划、学习或专注记录，请先更新客户端");
   if (response.status === 401) throw Error("设备令牌无效或已撤销");
   if (response.status >= 500 || response.status === 429)
     throw new RetrySync("同步服务暂不可用");
@@ -141,6 +150,7 @@ async function request(
     schema,
     originalsSupported: response.headers.get("X-TimeIsle-Originals") === "1",
     filesSupported: response.headers.get("X-TimeIsle-Files") === "1",
+    focusSupported: response.headers.get("X-TimeIsle-Focus") === "1",
     studySupported: response.headers.get("X-TimeIsle-Study") === "1",
     planningSupported: response.headers.get("X-TimeIsle-Planning") === "1",
     tagsSupported: response.headers.get("X-TimeIsle-Tags") === "1",
@@ -208,6 +218,8 @@ export async function exchange(
 ): Promise<Head> {
   let payload: Record<string, unknown> | undefined;
   if (write) {
+    if (!write.focusSupported && write.data.timer?.focus)
+      throw Error(incompatibleMessage);
     if (!write.studySupported && write.data.items.some(hasStudy))
       throw Error(incompatibleMessage);
     if (!write.planningSupported && write.data.items.some(advancedPlan))
@@ -290,6 +302,7 @@ export async function exchange(
     tagsSupported: result.tagsSupported,
     planningSupported: result.planningSupported,
     studySupported: result.studySupported,
+    focusSupported: result.focusSupported,
     filesSupported: result.filesSupported,
     originalsSupported: result.originalsSupported,
     incremental: result.parts === "image-v1",
@@ -299,6 +312,7 @@ export async function exchange(
 export const incompatibleMessage =
   "服务器未声明支持新版字段，已阻止上传。请先升级服务，本机数据仍可导出。";
 export function incompatible(value: Snapshot, head: Head) {
+  if (!head.focusSupported && value.timer?.focus) return true;
   if (!head.studySupported && value.items.some(hasStudy)) return true;
   if (!head.planningSupported && value.items.some(advancedPlan)) return true;
   if (!head.originalsSupported && groupOriginals(value.items).size) return true;
@@ -860,7 +874,7 @@ export function reconcile(
         (l.time === timer.begin || l.id === session),
     )
       ? null
-      : timer;
+      : settle(timer, now);
   }
   const left = live(local.timer),
     right = live(remote.timer),
@@ -909,9 +923,18 @@ export function reconcile(
       ? (items.find((i) => i.id === t.id)?.title ?? "计时") +
         " · " +
         new Date(t.begin).toLocaleString() +
-        (t.start ? " 计时中" : " 已暂停") +
+        (t.focus
+          ? " · " +
+            roundDisplay(t, now).label +
+            " · " +
+            roundDisplay(t, now).status +
+            " " +
+            roundDisplay(t, now).display
+          : t.start
+            ? " 计时中"
+            : " 已暂停") +
         " · 累计 " +
-        Math.floor(t.ms / 1000) +
+        Math.floor(elapsed(t, now) / 1000) +
         " 秒"
       : "无计时",
   );
@@ -1120,6 +1143,7 @@ export async function syncOnce(
           originalsSupported: head.originalsSupported,
           planningSupported: head.planningSupported,
           studySupported: head.studySupported,
+          focusSupported: head.focusSupported,
           data: { ...value, dark: head.data.dark },
         },
         signal,

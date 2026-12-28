@@ -1,4 +1,5 @@
 import {
+  activeEnd,
   add,
   date,
   pad,
@@ -71,7 +72,11 @@ export function conflicts(
     const ms =
       intersections(spans, from, to) +
       (timer.start
-        ? intersections([{ start: timer.start, end: now }], from, to)
+        ? intersections(
+            [{ start: timer.start, end: activeEnd(timer, now) }],
+            from,
+            to,
+          )
         : 0);
     if (ms)
       result.unshift({

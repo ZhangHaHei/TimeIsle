@@ -130,7 +130,17 @@ export type Log = {
   more: boolean;
   demo?: boolean;
 };
+export type FocusRound = {
+  mode: "countdown" | "pomodoro";
+  minutes: number;
+  rest: number;
+  round: number;
+  base: number;
+  finishedAt?: number;
+  overtime?: true;
+};
 export type Timer = {
+  focus?: FocusRound;
   spans?: Span[];
   id: string;
   begin: number;
@@ -187,16 +197,30 @@ export const duration = (s: number) =>
       (s % 3600 >= 60 ? Math.floor((s % 3600) / 60) + "分" : "");
 export const clock = (s: number) =>
   [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(pad).join(":");
+// One limit for display, session snapshots, backups and overlap checks.
+export const targetMs = (f: FocusRound) => f.base + f.minutes * 60000;
+export const activeEnd = (t: Timer, now: number) =>
+  t.focus && !t.focus.overtime && t.start
+    ? Math.min(now, t.start + (targetMs(t.focus) - t.ms))
+    : now;
 export const elapsed = (t: Timer, now: number) =>
-  t.ms + (t.start ? Math.max(0, now - t.start) : 0);
-export const pause = (t: Timer, now: number) => ({
-  ...t,
-  start: 0,
-  ms: elapsed(t, now),
-  ...(t.spans && t.start && now > t.start
-    ? { spans: [...t.spans, { start: t.start, end: now }] }
-    : {}),
-});
+  t.ms + (t.start ? Math.max(0, activeEnd(t, now) - t.start) : 0);
+export function pause(t: Timer, now: number): Timer {
+  if (!t.start) return t;
+  const end = activeEnd(t, now),
+    ms = elapsed(t, now);
+  return {
+    ...t,
+    start: 0,
+    ms,
+    ...(t.focus && !t.focus.overtime && ms === targetMs(t.focus)
+      ? { focus: { ...t.focus, finishedAt: end } }
+      : {}),
+    ...(t.spans && end > t.start
+      ? { spans: [...t.spans, { start: t.start, end }] }
+      : {}),
+  };
+}
 export const make = (
   kind: Kind,
   title = "",

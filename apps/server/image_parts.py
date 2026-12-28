@@ -12,6 +12,7 @@ import originals
 from pydantic import BaseModel, ConfigDict, Field
 
 MEDIA = "application/vnd.timeisle.image-parts-v1+json"
+FOCUS_MEDIA = "application/vnd.timeisle.focus-v1+json"
 STUDY_MEDIA = "application/vnd.timeisle.study-v1+json"
 PLAN_MEDIA = "application/vnd.timeisle.plan-v1+json"
 FILE_MEDIA = "application/vnd.timeisle.file-parts-v1+json"
@@ -76,6 +77,8 @@ def pack(data):
 
 def check_client(data, accept):
     media = {m.strip() for m in accept.split(",")}
+    if data and FOCUS_MEDIA not in media and (data.get("timer") or {}).get("focus"):
+        raise HTTPException(426, "focus_requires_upgrade")
     if data and STUDY_MEDIA not in media and any(
             any(k in i for k in ("position", "study", "studyMarks", "readingCopies"))
             for i in data["items"]):
@@ -95,7 +98,7 @@ def check_client(data, accept):
 
 def response(head, accept):
     check_client(head["data"], accept)
-    accept = ", ".join(m.strip() for m in accept.split(",") if m.strip() not in (PLAN_MEDIA, STUDY_MEDIA))
+    accept = ", ".join(m.strip() for m in accept.split(",") if m.strip() not in (PLAN_MEDIA, STUDY_MEDIA, FOCUS_MEDIA))
     if accept not in (MEDIA, FILE_MEDIA, originals.MEDIA, FILE_MEDIA + ", " + originals.MEDIA):
         return head
     data, parts = pack(head["data"])

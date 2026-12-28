@@ -1,0 +1,260 @@
+.project-tools,
+.board-switch,
+.project-board,
+.stage-shift {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.project-tools {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.board-switch {
+  padding: 3px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  gap: 3px;
+}
+.project-tools button,
+.board-project button {
+  min-height: 38px;
+  font-size: 14px;
+}
+.project-board {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+.project-lane {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--line) 45%, var(--bg));
+  --lane: var(--accent);
+}
+.project-lane[data-lane="构思"] {
+  --lane: #8f7bb4;
+}
+.project-lane[data-lane="准备"] {
+  --lane: #c49549;
+}
+.project-lane[data-lane="已结束"] {
+  --lane: var(--muted);
+}
+.project-lane[data-over="true"] {
+  outline: 2px dashed var(--accent);
+  background: var(--soft);
+}
+.project-lane > header {
+  padding-inline: 5px;
+  min-height: 40px;
+  justify-content: flex-start;
+}
+.project-lane > header b {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.project-lane > header b:before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  background: var(--lane);
+  border-radius: 50%;
+}
+.project-lane > header button {
+  margin-left: auto;
+}
+.empty-lane {
+  display: block;
+  text-align: center;
+  margin: 16px 0;
+}
+.board-project {
+  padding: 12px;
+  margin-top: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.board-project > header {
+  cursor: grab;
+  flex-wrap: nowrap;
+  gap: 3px;
+  color: var(--muted);
+}
+.board-project > header:active {
+  cursor: grabbing;
+}
+.board-project .board-name {
+  cursor: grab;
+  min-width: 0;
+  flex: 1;
+  font-size: 16px;
+  text-align: left;
+  font-weight: 650;
+  color: var(--ink);
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+  padding-inline: 2px;
+}
+.board-project > header button[aria-pressed="true"] {
+  color: var(--gold);
+}
+.board-project p {
+  font-size: 14px;
+  margin: 4px 0 10px;
+}
+.board-project .board-source {
+  display: block;
+  text-align: left;
+  color: var(--accent);
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+.board-project > progress {
+  max-width: 100%;
+  margin: 7px 0;
+  display: block;
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+.board-project details {
+  margin: 8px 0 0;
+}
+.board-project summary {
+  list-style: none;
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 13px;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.board-project summary::after {
+  content: "＋";
+  margin-left: auto;
+}
+.board-project details[open] summary::after {
+  content: "−";
+}
+.board-project details[open] + .board-milestone {
+  display: none;
+}
+.board-project details .checklist {
+  margin: 0;
+  text-align: left;
+}
+.board-next,
+.board-break {
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 8px;
+  margin-block: 10px;
+  font-size: 14px;
+}
+.board-break {
+  background: var(--wash);
+  color: var(--gold);
+}
+.board-break svg {
+  vertical-align: middle;
+  margin-right: 4px;
+}
+.board-project select {
+  padding: 8px;
+  font-size: 14px;
+  margin: 0;
+  min-width: 0;
+}
+.board-project .stage-picker {
+  color: var(--accent);
+  margin-top: 8px;
+}
+.board-project .board-next .soft {
+  margin-top: 8px;
+  width: 100%;
+}
+.move-project h2 {
+  overflow-wrap: anywhere;
+}
+.stage-shift {
+  padding: 12px;
+  background: var(--soft);
+  color: var(--accent);
+  margin-top: 14px;
+  justify-content: center;
+  border-radius: 8px;
+}
+.checklist .row.milestone-edit {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.checklist .row.milestone-edit label {
+  flex: none;
+  margin: 0;
+}
+.milestone-edit > input {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  padding: 8px;
+}
+.milestone-edit button {
+  flex: none;
+  padding: 7px;
+}
+.milestone-edit button:disabled {
+  opacity: 0.35;
+}
+.entry header:last-child {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+@media (max-width: 1199px) {
+  .project-board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 620px) {
+  .project-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .project-tools .inline {
+    gap: 2px;
+  }
+  .project-tools button,
+  .board-project button,
+  .project-lane > header button,
+  .board-project summary {
+    min-height: 42px;
+  }
+  .project-tools .inline button {
+    padding-inline: 6px;
+  }
+  .empty-lane {
+    margin: 4px 0;
+  }
+  .project-lane {
+    padding: 8px;
+  }
+  .project-lane > header {
+    min-height: 44px;
+  }
+  .milestone-edit button {
+    padding-inline: 6px;
+  }
+  .board-project select {
+    min-height: 44px;
+  }
+}
+.board-project details .checklist > b {
+  display: none;
+}

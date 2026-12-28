@@ -328,7 +328,18 @@ class Log(Strict):
         return self
 
 
+class FocusRound(Strict):
+    mode: Literal["countdown", "pomodoro"]
+    minutes: int = Field(ge=1, le=1440)
+    rest: int = Field(ge=0, le=60)
+    round: int = Field(ge=1, le=9007199254740991)
+    base: int = Field(ge=0, le=9007199254740991)
+    finishedAt: int = Field(default=0, gt=0, le=8640000000000000)
+    overtime: bool = False
+
+
 class Timer(Strict):
+    focus: FocusRound | None = None
     spans: list[Span] = []
     id: str
     begin: int = Field(ge=0)
@@ -338,6 +349,24 @@ class Timer(Strict):
 
     @model_validator(mode="after")
     def validate_spans(self):
+        if "focus" in self.model_fields_set:
+            f = self.focus
+            if not f or (f.mode == "pomodoro") != bool(f.rest):
+                raise ValueError("invalid timer mode or break")
+            if "overtime" in f.model_fields_set and (not f.overtime or f.mode != "countdown" or f.finishedAt):
+                raise ValueError("invalid overtime mode")
+            target = f.base + f.minutes * 60000
+            if (not f.base <= self.ms <= 9007199254740991 or target > 9007199254740991
+                    or self.begin > 8640000000000000 or self.start > 8640000000000000
+                    or (not f.overtime and (self.ms > target or (self.ms == target) != bool(f.finishedAt)))):
+                raise ValueError("invalid focus duration")
+            if f.finishedAt:
+                if (self.start or f.finishedAt < self.begin + self.ms
+                        or ("spans" in self.model_fields_set
+                            and (not self.spans or self.spans[-1].end != f.finishedAt))):
+                    raise ValueError("invalid focus completion")
+            elif self.start and (self.start < self.begin or self.start + target - self.ms > 8640000000000000):
+                raise ValueError("invalid focus start")
         if "spans" in self.model_fields_set:
             last = check_spans(self.spans, self.begin, self.ms)
             if self.start and self.start < last:
@@ -478,7 +507,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         allow_methods=["GET", "PUT", "POST"],
         allow_headers=["Authorization", "Content-Type"],
         expose_headers=["X-TimeIsle-Schema", "X-TimeIsle-Tags", "X-TimeIsle-Files", "X-TimeIsle-Originals",
-                        "X-TimeIsle-Planning", "X-TimeIsle-Study"],
+                        "X-TimeIsle-Planning", "X-TimeIsle-Study", "X-TimeIsle-Focus"],
     )
 
     def owner(response: Response, auth: HTTPAuthorizationCredentials | None = Depends(bearer)):
@@ -489,6 +518,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         response.headers["X-TimeIsle-Originals"] = "1"
         response.headers["X-TimeIsle-Planning"] = "1"
         response.headers["X-TimeIsle-Study"] = "1"
+        response.headers["X-TimeIsle-Focus"] = "1"
         if auth and auth.credentials.isascii():
             name = registry.lookup(auth.credentials, touch=True)
             if name:

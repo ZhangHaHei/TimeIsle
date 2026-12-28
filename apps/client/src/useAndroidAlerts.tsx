@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { pendingReminder, reminderAt } from "./planning";
-import type { Data } from "./model";
+import { targetMs, type Data } from "./model";
 
 import { readReport, reminderTime } from "./reminderReport";
 
@@ -52,7 +52,13 @@ export function useAndroidAlerts(saved: Data) {
       JSON.stringify({
         action: "update",
         dates,
-        runningSince: t?.start ? t.start - t.ms : 0,
+        runningSince:
+          t?.start && (!t.focus || t.focus.overtime) ? t.start - t.ms : 0,
+        focusDue:
+          t?.start && t.focus && !t.focus.overtime
+            ? t.start + (targetMs(t.focus) - t.ms)
+            : 0,
+        roundComplete: !!t?.focus?.finishedAt,
         paused: !!t && !t.start,
       }),
     );

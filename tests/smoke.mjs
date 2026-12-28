@@ -129,6 +129,7 @@ try {
       postMessage(raw) {
         const { action } = JSON.parse(raw);
         window.requests.push(action);
+        if (action === "update") window.timerNotice = JSON.parse(raw);
         const data =
           action === "diagnostics"
             ? JSON.stringify({
@@ -161,8 +162,40 @@ try {
         document.documentElement.scrollWidth <= innerWidth,
     ),
   );
+  const tap = async (name) =>
+    mock.getByRole("button", { name, exact: true }).first().click();
+  await tap("菜单");
+  await mock
+    .locator("aside")
+    .getByRole("button", { name: "此刻", exact: true })
+    .click();
+  const start = Date.now();
+  await mock.clock.setFixedTime(new Date(start));
+  await tap("帮我选一件事");
+  await tap("开始专注");
+  await mock.waitForFunction(() => window.timerNotice?.runningSince > 0);
+  await tap("计时方式");
+  await tap("倒计时");
+  await mock.getByLabel("到点自动暂停").check();
+  await mock.getByLabel("专注分钟").fill("1");
+  await tap("应用设置");
+  await mock.waitForFunction(() => window.timerNotice?.focusDue > 0);
+  const notice = await mock.evaluate(() => window.timerNotice);
+  assert.equal(notice.focusDue, start + 60000);
+  assert.equal(notice.runningSince, 0);
+  assert.deepEqual(Object.keys(notice).sort(), [
+    "action",
+    "dates",
+    "focusDue",
+    "paused",
+    "roundComplete",
+    "runningSince",
+  ]);
+  await mock.clock.setFixedTime(new Date(start + 75000));
+  await mock.waitForFunction(() => window.timerNotice?.roundComplete);
+  assert.equal(await mock.evaluate(() => window.timerNotice.focusDue), 0);
   await mock.close();
-  console.log("Android reminder report with mock bridge passed");
+  console.log("Android reminder report and countdown with mock bridge passed");
   console.log(
     "IndexedDB migration, reload and concurrent window protection passed",
   );

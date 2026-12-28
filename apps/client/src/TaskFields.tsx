@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Bell, Plus, Trash2 } from "lucide-react";
+import { milestoneChange } from "./dayPlan";
+import { Bell, Plus, Trash2, ArrowUp, ArrowDown } from "lucide-react";
 import { date, type Item } from "./model";
 import {
   cadenceLabels,
@@ -34,10 +35,20 @@ export function Checklist({
         {label} · {steps.filter((x) => x.done).length}/{steps.length}
       </b>
       {steps.map((s, i) => (
-        <div className="row" key={i}>
+        <div
+          className={
+            "row" + (editing && task.kind === "项目" ? " milestone-edit" : "")
+          }
+          key={i}
+        >
           <label className="inline">
             <input
               type="checkbox"
+              aria-label={
+                editing && task.kind === "项目"
+                  ? "完成里程碑 " + s.text
+                  : undefined
+              }
               checked={s.done}
               onChange={() =>
                 update({
@@ -47,8 +58,43 @@ export function Checklist({
                 })
               }
             />
-            <span className={s.done ? "strike" : ""}>{s.text}</span>
+            {editing && task.kind === "项目" ? null : (
+              <span className={s.done ? "strike" : ""}>{s.text}</span>
+            )}
           </label>
+          {editing && task.kind === "项目" && (
+            <>
+              <input
+                aria-label={"里程碑名称 " + (i + 1)}
+                value={s.text}
+                required
+                pattern={".*\\S.*"}
+                onChange={(e) =>
+                  update({
+                    steps: steps.map((step, j) =>
+                      i === j ? { ...step, text: e.target.value } : step,
+                    ),
+                  })
+                }
+              />
+              <button
+                type="button"
+                aria-label={"上移里程碑 " + s.text}
+                disabled={i === 0}
+                onClick={() => update({ steps: milestoneChange(steps, i, -1) })}
+              >
+                <ArrowUp />
+              </button>
+              <button
+                type="button"
+                aria-label={"下移里程碑 " + s.text}
+                disabled={i === steps.length - 1}
+                onClick={() => update({ steps: milestoneChange(steps, i, 1) })}
+              >
+                <ArrowDown />
+              </button>
+            </>
+          )}
           {editing && (
             <button
               type="button"

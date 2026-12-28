@@ -1,3 +1,4 @@
+import { validRound } from "./focus";
 import { validStudy } from "./study";
 import { validHabit } from "./habits";
 import { validPlan } from "./planning";
@@ -89,6 +90,7 @@ function validate(d: Data): Data {
         number(d.timer.start) &&
         number(d.timer.ms) &&
         validSpans(d.timer.spans, d.timer.begin, d.timer.ms) &&
+        validRound(d.timer) &&
         (!d.timer.start ||
           !d.timer.spans ||
           d.timer.start >= (d.timer.spans.at(-1)?.end ?? d.timer.begin)) &&

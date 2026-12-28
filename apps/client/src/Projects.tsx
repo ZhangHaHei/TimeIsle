@@ -1,5 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { FolderOpen, Play, Plus, Star } from "lucide-react";
+import {
+  FolderOpen,
+  Play,
+  Plus,
+  Star,
+  Columns3,
+  LayoutGrid,
+} from "lucide-react";
 import {
   date,
   duration,
@@ -9,7 +16,8 @@ import {
   type Kind,
 } from "./model";
 import { Checklist } from "./TaskFields";
-import { closed, projectPlan } from "./dayPlan";
+import { closed, projectPlan, stageChange } from "./dayPlan";
+import { ProjectBoard } from "./ProjectBoard";
 
 export function ProjectFields({
   project: p,
@@ -35,11 +43,7 @@ export function ProjectFields({
             value={p.stage || "进行"}
             onChange={(e) => {
               const stage = e.target.value as Item["stage"];
-              update(
-                closed({ ...p, stage })
-                  ? { stage, paused: false, watched: false }
-                  : { stage },
-              );
+              if (stage) update(stageChange(stage));
             }}
           >
             {stages.map((s) => (
@@ -106,7 +110,8 @@ export function ProjectFields({
   );
 }
 
-type Props = {
+export type ProjectProps = {
+  activeProject?: string;
   items: Item[];
   tasks: Item[];
   logs: Log[];
@@ -116,7 +121,8 @@ type Props = {
   list: (items: Item[]) => ReactNode;
   begin: (task: Item) => void;
 };
-export function Projects(props: Props) {
+export function Projects(props: ProjectProps) {
+  const [board, showBoard] = useState(false);
   const [filter, select] = useState("全部");
   const projects = props.items
     .filter((i) => i.kind === "项目")
@@ -155,28 +161,54 @@ export function Projects(props: Props) {
           新增项目
         </button>
       </header>
-      <div className="inline">
-        {["全部", "关注", "推进中", "暂停", "已结束"].map((x) => (
+      <div className="project-tools">
+        <div className="inline">
+          {["全部", "关注", "推进中", "暂停", "已结束"].map((x) => (
+            <button
+              key={x}
+              aria-pressed={filter === x}
+              className={filter === x ? "soft" : ""}
+              onClick={() => select(x)}
+            >
+              {x}
+            </button>
+          ))}
+        </div>
+        <div className="board-switch">
           <button
-            key={x}
-            aria-pressed={filter === x}
-            className={filter === x ? "soft" : ""}
-            onClick={() => select(x)}
+            className={!board ? "soft" : ""}
+            aria-pressed={!board}
+            onClick={() => showBoard(false)}
           >
-            {x}
+            <LayoutGrid />
+            卡片
           </button>
-        ))}
+          <button
+            className={board ? "soft" : ""}
+            aria-pressed={board}
+            onClick={() => showBoard(true)}
+          >
+            <Columns3 />
+            看板
+          </button>
+        </div>
       </div>
-      <div className="project-grid">
-        {shown.map((p) => (
-          <ProjectCard key={p.id} {...props} project={p} />
-        ))}
-        {!shown.length && (
-          <section>
-            {projects.length ? "此分类下暂无项目。" : "添加一个想推进的项目。"}
-          </section>
-        )}
-      </div>
+      {board && shown.length > 0 ? (
+        <ProjectBoard {...props} projects={shown} />
+      ) : (
+        <div className="project-grid">
+          {shown.map((p) => (
+            <ProjectCard key={p.id} {...props} project={p} />
+          ))}
+          {!shown.length && (
+            <section>
+              {projects.length
+                ? "此分类下暂无项目。"
+                : "添加一个想推进的项目。"}
+            </section>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -191,7 +223,7 @@ function ProjectCard({
   save,
   editor,
   begin,
-}: Props & { project: Item }) {
+}: ProjectProps & { project: Item }) {
   const [pausing, setPausing] = useState(false);
   const [condition, write] = useState("");
   const { linked, open, next, progress } = projectPlan(p, tasks);
@@ -370,6 +402,19 @@ function ProjectCard({
           >
             添加笔记
           </button>
+          {(["问题", "复盘", "作品"] as const).map((name) => (
+            <button
+              key={name}
+              onClick={() =>
+                create(name === "作品" ? "资料库" : "笔记", {
+                  project: p.id,
+                  tags: [name],
+                })
+              }
+            >
+              记录{name}
+            </button>
+          ))}
         </div>
         {related.length > 0 && list(related)}
       </details>

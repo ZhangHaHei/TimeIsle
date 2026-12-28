@@ -321,6 +321,7 @@ export function Transfer({
           originalsSupported: head.originalsSupported,
           planningSupported: head.planningSupported,
           studySupported: head.studySupported,
+          focusSupported: head.focusSupported,
           data: { ...value, dark: head.data?.dark ?? value.dark },
         },
         undefined,

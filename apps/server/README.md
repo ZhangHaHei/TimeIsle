@@ -4,6 +4,10 @@
 
 ## 版本兼容与本地验收
 
+0.5 增加 `Accept` 值 `application/vnd.timeisle.focus-v1+json` 和响应头 `X-TimeIsle-Focus: 1`。代理需保留此前各能力声明和新响应头。含 `timer.focus` 的当前版本、历史版本及覆盖请求对缺少该声明的客户端返回 426。普通正计时和已结束后的日志不依赖此声明。历史版本仍按各自内容校验。
+
+上线前先保留可恢复的备份，同时更新服务、归档和恢复校验工具，再更新各端。回退前用新版结束限时会话、同步并导出。历史中若仍含新版字段，保留新版读取工具，旧环境从兼容快照另行恢复。构建客户端后运行 `python -B apps/server/upgrade_smoke.py --project-focus`，使用临时数据库验证项目移动和计时接续。
+
 0.4 学习记录增加 `Accept` 值 `application/vnd.timeisle.study-v1+json` 和响应头 `X-TimeIsle-Study: 1`。代理需要同时保留下方已有声明。含 `position`、`study`、`studyMarks` 或 `readingCopies` 的版本拒绝未声明能力的客户端读取及覆盖，返回 426。正文副本保存在普通工作区快照内，与原件分开计量。先备份，升级服务、归档和异地备份验证工具，再更新各端。运行 `python -B apps/server/upgrade_smoke.py --study` 在本地验收。
 
 0.3 开发分支在 `Accept` 中追加 `application/vnd.timeisle.plan-v1+json`，服务器响应 `X-TimeIsle-Planning: 1`。代理应保留这两项。含高级周期、跳过、仅本次改期、推迟提醒或习惯目标的版本拒绝旧端读写，返回 426。先备份，再一起更新 `workspace.py`、`image_parts.py`、依赖相同数据校验的备份工具和所有客户端。隔离验证可在项目根目录构建后运行 `python -B apps/server/upgrade_smoke.py --recurring`。

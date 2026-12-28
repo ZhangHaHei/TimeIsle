@@ -182,6 +182,18 @@ await launch(async (p, click) => {
   await click("此刻");
   await click("帮我选一件事");
   await click("开始专注");
+  if (!process.env.SMOKE_URL) {
+    await click("计时方式");
+    await click("番茄钟");
+    await p.getByLabel("专注分钟").fill("12");
+    await click("应用设置");
+    await click("闪念记录");
+    await p
+      .locator("dialog")
+      .getByLabel("标题或想法")
+      .fill("闪念 " + id);
+    await click("保存");
+  }
   await wait(1200);
   await click("暂停");
   await p.getByText(/已暂停/).waitFor();
@@ -206,7 +218,15 @@ await launch(async (p, click) => {
           "load_workspace",
           { recovered: false },
         );
-        const { items } = JSON.parse(payload);
+        const { items, timer } = JSON.parse(payload);
+        if (
+          timer?.focus?.mode !== "pomodoro" ||
+          timer.focus.minutes !== 12 ||
+          timer.start !== 0 ||
+          timer.ms < 1000 ||
+          !items.some((i) => i.title === "闪念 " + id && i.source === timer.id)
+        )
+          throw Error("Lost paused focus round or linked thought");
         if (
           !items.find(
             (t) => t.title === "工作日 " + id && t.cadence === "weekdays",
@@ -242,7 +262,7 @@ await launch(async (p, click) => {
     await demand.uncheck();
     await p.locator('main[aria-busy="false"]').waitFor();
     console.log(
-      "PASS: Windows week calendar, recurring task, habit, learning queue, reading copy, batch capture and download preference persisted after restart",
+      "PASS: Windows paused focus, linked thought, week calendar, recurring task, habit, learning queue, reading copy, batch capture and download preference persisted after restart",
     );
     const center = p.locator(".file-inventory");
     await center.getByLabel("按文件名或来源查找附件").fill("多文件 " + id);
