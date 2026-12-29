@@ -1,4 +1,5 @@
-import { useMemo, useState, useRef } from "react";
+import { useTextSearch } from "./ReadingControls";
+import { useMemo, useState, useRef, useEffect } from "react";
 import { ArrowUpRight, Search, SlidersHorizontal, X } from "lucide-react";
 import { kinds, type Data, type Item, type Log } from "./model";
 import {
@@ -134,9 +135,14 @@ export function SearchView({
   const [cursor, point] = useState(-1);
   const [limit, extend] = useState(40);
   const results = useRef<HTMLDivElement>(null);
+  const { control, bodies } = useTextSearch(data);
+  useEffect(() => {
+    point(-1);
+    extend(40);
+  }, [bodies]);
   const index = useMemo(
-    () => buildIndex(data.items, data.logs),
-    [data.items, data.logs],
+    () => buildIndex(data.items, data.logs, bodies),
+    [data.items, data.logs, bodies],
   );
   const catalog = useMemo(() => tagList(data.items), [data.items]);
   const directions = useMemo(
@@ -235,6 +241,7 @@ export function SearchView({
           </button>
         ))}
       </div>
+      {control}
       {expanded && (
         <div className="find-filters">
           <div>

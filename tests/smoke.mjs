@@ -1,3 +1,4 @@
+import { readingSmoke } from "./readingSmoke.mjs";
 import { momentSmoke } from "./momentSmoke.mjs";
 import { chromium } from "playwright-core";
 import { resolve } from "node:path";
@@ -92,6 +93,7 @@ try {
   const context = await browser.newContext();
   const url = pathToFileURL(resolve("TimeIsle.html")).href;
   await momentSmoke(browser, url);
+  await readingSmoke(browser, url);
   const first = await context.newPage();
   first.setDefaultTimeout(5000);
   const legacy = {

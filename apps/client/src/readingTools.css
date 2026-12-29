@@ -1,0 +1,61 @@
+.web-preview {
+  padding: 12px;
+  margin: 12px 0;
+  background: var(--bg);
+  border-radius: 12px;
+}
+.web-preview p,
+.web-preview pre,
+.file-search small {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.web-preview p {
+  font-size: 13px;
+  margin: 8px 0;
+}
+.web-preview summary,
+.file-search summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.web-preview pre {
+  font: inherit;
+  font-size: 14px;
+  max-height: 25vh;
+  overflow: auto;
+  background: var(--paper);
+  padding: 10px;
+  border-radius: 8px;
+  user-select: text;
+}
+.web-preview .inline,
+.file-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 6px 0;
+}
+.file-search button,
+.file-search summary {
+  font-size: 13px;
+  color: var(--accent);
+  padding: 6px 4px;
+}
+.file-search details[open] {
+  width: 100%;
+}
+.file-search details div {
+  max-height: 16vh;
+  overflow: auto;
+}
+.file-search details small {
+  display: block;
+}
+.study-view .open-position {
+  display: block;
+  font-size: 14px;
+  padding: 6px 0;
+  color: var(--accent);
+}

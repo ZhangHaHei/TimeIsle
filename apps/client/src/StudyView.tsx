@@ -27,6 +27,8 @@ import {
   validStudy,
   questionCount,
 } from "./study";
+import { WebPreview } from "./ReadingControls";
+import { positionedUrl } from "./readingTools";
 import "./study.css";
 
 function field(p?: ReadingPosition, n = p?.value) {
@@ -107,6 +109,7 @@ export function StudyView({
   const href = originalUrl(item);
   const time = unit === "time",
     pos = parsePosition(unit, value, total);
+  const jump = positionedUrl(href, pos);
   const updatePlan = (patch: Partial<StudyPlan>) =>
     configure({ ...plan, ...patch });
   function restore(p?: ReadingPosition) {
@@ -283,6 +286,16 @@ export function StudyView({
               </button>
             )}
           </div>
+          {jump && (
+            <a
+              className="open-position"
+              href={jump}
+              rel="noreferrer"
+              target="_blank"
+            >
+              从{positionText(pos)}打开原文 ↗（需阅读器支持）
+            </a>
+          )}
           <label>
             随手记
             <textarea
@@ -376,9 +389,19 @@ export function StudyView({
       {section === sections[1] && (
         <>
           <small>
-            仅保存你粘贴的纯文字，供离线阅读和搜索。副本随工作区同步及导出。每版最多
+            可粘贴或从原文获取文字，供离线阅读和搜索。副本随工作区同步及导出。每版最多
             10 万字，保留至多 10 版。
           </small>
+          <WebPreview
+            key={href}
+            href={href}
+            occupied={!!copy}
+            accept={(value) => {
+              changed();
+              fail("");
+              setCopy(value);
+            }}
+          />
           <label>
             新增文字副本
             <textarea

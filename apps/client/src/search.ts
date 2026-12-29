@@ -31,13 +31,18 @@ export function stateOf(i: Item) {
     return i.done ? "已完成" : "未完成";
   return "";
 }
-export function buildIndex(items: Item[], logs: Log[]): Hit[] {
+export function buildIndex(
+  items: Item[],
+  logs: Log[],
+  fileBodies?: Map<string, string>,
+): Hit[] {
   const names = new Map(items.map((i) => [i.id, i.title]));
   const byId = new Map(items.map((i) => [i.id, i]));
   const list: Hit[] = items.map((i) => {
     const state = stateOf(i);
     const body = noteText(i.note);
     const labels = i.tags ?? [];
+    const files = fileBodies?.get(i.id);
     return {
       key: "i/" + i.id,
       record: i,
@@ -47,9 +52,13 @@ export function buildIndex(items: Item[], logs: Log[]): Hit[] {
       labels,
       tags: labels.map(fold),
       title: fold(i.title),
-      text: itemText(i, names, body) + " " + state,
+      text:
+        itemText(i, names, body) +
+        " " +
+        state +
+        (files ? " " + fold(files) : ""),
       body:
-        [body, studyText(i)].filter(Boolean).join(" ") ||
+        [body, studyText(i), files].filter(Boolean).join(" ") ||
         i.goal ||
         i.url ||
         i.steps?.map((s) => s.text).join(" · ") ||
