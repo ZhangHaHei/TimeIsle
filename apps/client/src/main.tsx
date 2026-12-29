@@ -52,18 +52,27 @@ import {
   date,
   make,
   kinds,
-  draw,
-  eligible,
   seed,
   elapsed,
   duration,
-  type Device,
   type Log,
   type Data,
   type Item,
   type Kind,
 } from "./model";
 import { connect, saveFailure, type Workspace } from "./storage";
+import {
+  candidates,
+  defaults,
+  discoverable,
+  durations,
+  locationTag,
+  missingField,
+  placeOptions,
+  recommend,
+  type Scene,
+} from "./moment";
+import { Revisit, SceneControls, useVisits } from "./MomentViews";
 import { Recovery } from "./Recovery";
 import { useShares } from "./shares";
 import { useDesktop } from "./desktop";
@@ -285,15 +294,15 @@ function App({ workspace }: { workspace: Workspace }) {
     [msg, toast] = useState(""),
     [error, fail] = useState(""),
     [retry, tryAgain] = useState(0);
-  const [minutes, limit] = useState(30),
-    [custom, setCustom] = useState<string | null>(null),
-    [available, setAvailable] = useState<Device[] | undefined>(),
+  const [visits, saveVisits] = useVisits(toast);
+  const [scene, setScene] = useState<Scene>(defaults);
+  const { minutes, pool, available, energy } = scene;
+  const exploring = scene.mode === "灵感探索";
+  const [custom, setCustom] = useState<string | null>(null),
     [editingLog, setEditingLog] = useState<Log | undefined>(),
-    [energy, level] = useState(3),
-    [pool, select] = useState(""),
+    [reason, explain] = useState(""),
     [seen, remember] = useState<string[]>([]),
     [choice, choose] = useState(""),
-    [idea, roll] = useState(0),
     [note, write] = useState(""),
     [next, step] = useState(""),
     [day, pick] = useState(date()),
@@ -344,8 +353,11 @@ function App({ workspace }: { workspace: Workspace }) {
   const windowToday = reportWindow(now, 1);
   const logs = report(d.logs, windowToday.from, windowToday.to),
     total = logs.reduce((sum, r) => sum + r.seconds, 0);
-  const ideas = of("灵感"),
-    inspire = ideas[idea % ideas.length];
+  const ideas = React.useMemo(
+    () => d.items.filter((i) => i.kind === "灵感" && !i.archived),
+    [d.items],
+  );
+  const places = React.useMemo(() => placeOptions(d.items), [d.items]);
   const latest = recentPractice(d.logs);
   const resumes = resumeList(latest, tasks, blocked);
   const previous = active ? latest.get(active.id) : undefined;
@@ -357,14 +369,14 @@ function App({ workspace }: { workspace: Workspace }) {
       ),
     [d.items, d.pools, d.dirs],
   );
-  const options = eligible(
-      tasks.filter((t) => !blocked.has(t.project)),
-      minutes,
-      pool,
-      energy,
-      available,
-      suggestions,
-    ),
+  const options = exploring
+      ? discoverable(ideas, visits, today)
+      : candidates(
+          scene,
+          tasks.filter((t) => !blocked.has(t.project)),
+          suggestions,
+          latest,
+        ),
     selected = options.find((t) => t.id === choice);
   const patch = (a: Partial<Data>) => set((old) => ({ ...old, ...a }));
   function allowFiles(items: Item[]) {
@@ -635,9 +647,16 @@ function App({ workspace }: { workspace: Workspace }) {
     toast("已记录 " + duration(sec));
   }
   function random() {
-    const t = draw(options, seen);
-    choose(t?.id || "none");
-    remember(t ? [...(seen.length >= options.length ? [] : seen), t.id] : []);
+    const pick = recommend(scene, options, seen, d.logs, now);
+    choose(pick?.id || "none");
+    explain(pick?.why ?? "");
+    remember(pick?.seen ?? []);
+  }
+  function applyScene(next: Scene, preset = true) {
+    setScene(next);
+    if (preset)
+      setCustom(durations.includes(next.minutes) ? null : String(next.minutes));
+    reset();
   }
   const [offer, offerUsed] = useState(firstInvite);
   useEffect(() => {
@@ -895,6 +914,20 @@ function App({ workspace }: { workspace: Workspace }) {
     </button>
   );
   function picker() {
+    const invalid =
+      custom !== null && (!Number.isSafeInteger(minutes) || minutes <= 0);
+    const stale = !!missingField(scene, d.pools, d.dirs);
+    const rest = (
+      <button
+        onClick={() => {
+          reset();
+          toast("休息一下，享受留白");
+        }}
+      >
+        <Coffee />
+        休息
+      </button>
+    );
     return (
       <section className="picker">
         <header>
@@ -911,127 +944,178 @@ function App({ workspace }: { workspace: Workspace }) {
         </header>
         {!choice ? (
           <>
-            <div className="times">
-              {[15, 30, 60, 0].map((n) => (
-                <button
-                  key={n}
-                  className={custom === null && minutes === n ? "selected" : ""}
-                  onClick={() => {
-                    setCustom(null);
-                    limit(n);
-                    reset();
-                  }}
-                >
-                  {n ? n + " 分钟" : "不限时"}
-                </button>
-              ))}
-            </div>
-            <div className="custom-time inline">
-              <label>
-                自定义
-                <input
-                  aria-label="自定义分钟"
-                  type="number"
-                  inputMode="numeric"
-                  min="1"
-                  step="1"
-                  placeholder="25"
-                  value={custom ?? ""}
-                  onChange={(e) => {
-                    setCustom(e.target.value);
-                    limit(Number(e.target.value));
-                    reset();
-                  }}
-                />
-                分钟
-              </label>
-              <button
-                type="button"
-                aria-pressed={available !== undefined}
-                className={available ? "soft" : ""}
-                onClick={() => {
-                  setAvailable(available ? undefined : []);
-                  reset();
-                }}
-              >
-                <SlidersHorizontal />
-                设备{available ? " · " + available.length : "不限"}
-              </button>
-            </div>
-            {available && (
+            {!exploring && (
               <>
-                <DeviceChoices
-                  available
-                  value={available}
-                  change={(x) => {
-                    setAvailable(x);
-                    reset();
-                  }}
-                />
-                {!available.length && (
-                  <small>
-                    只选无需设备的任务。再次点击设备按钮可取消限制。
-                  </small>
+                {" "}
+                <div className="times">
+                  {durations.map((n) => (
+                    <button
+                      key={n}
+                      className={
+                        custom === null && minutes === n ? "selected" : ""
+                      }
+                      onClick={() => {
+                        setCustom(null);
+                        setScene({ ...scene, minutes: n });
+                        reset();
+                      }}
+                    >
+                      {n ? n + " 分钟" : "不限时"}
+                    </button>
+                  ))}
+                </div>
+                <div className="custom-time inline">
+                  <label>
+                    自定义
+                    <input
+                      aria-label="自定义分钟"
+                      type="number"
+                      inputMode="numeric"
+                      min="1"
+                      step="1"
+                      placeholder="25"
+                      value={custom ?? ""}
+                      onChange={(e) => {
+                        setCustom(e.target.value);
+                        setScene({ ...scene, minutes: Number(e.target.value) });
+                        reset();
+                      }}
+                    />
+                    分钟
+                  </label>
+                  <button
+                    type="button"
+                    aria-pressed={available !== undefined}
+                    className={available ? "soft" : ""}
+                    onClick={() => {
+                      setScene({
+                        ...scene,
+                        available: available ? undefined : [],
+                      });
+                      reset();
+                    }}
+                  >
+                    <SlidersHorizontal />
+                    设备{available ? " · " + available.length : "不限"}
+                  </button>
+                </div>
+                {available && (
+                  <>
+                    <DeviceChoices
+                      available
+                      value={available}
+                      change={(x) => {
+                        setScene({ ...scene, available: x });
+                        reset();
+                      }}
+                    />
+                    {!available.length && (
+                      <small>
+                        只选无需设备的任务。再次点击设备按钮可取消限制。
+                      </small>
+                    )}
+                  </>
+                )}
+                <div className="fields">
+                  <label>
+                    <Layers />
+                    <select
+                      aria-label="任务池"
+                      value={pool}
+                      onChange={(e) => {
+                        setScene({ ...scene, pool: e.target.value });
+                        reset();
+                      }}
+                    >
+                      <option value="">全部任务池</option>
+                      {pool && !d.pools.includes(pool) && (
+                        <option disabled value={pool}>
+                          {pool}（已移除）
+                        </option>
+                      )}
+                      {d.pools.map((p) => (
+                        <option key={p}>{p}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <BatteryMedium />
+                    <select
+                      aria-label="当前精力"
+                      value={energy}
+                      onChange={(e) => {
+                        setScene({ ...scene, energy: +e.target.value });
+                        reset();
+                      }}
+                    >
+                      {levels.map((l, i) => (
+                        <option key={l} value={i + 1}>
+                          精力{l}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                {invalid && (
+                  <small role="alert">请填写正整数分钟，或选择上方预设。</small>
                 )}
               </>
             )}
-            <div className="fields">
-              <label>
-                <Layers />
-                <select
-                  aria-label="任务池"
-                  value={pool}
-                  onChange={(e) => {
-                    select(e.target.value);
-                    reset();
-                  }}
-                >
-                  <option value="">全部任务池</option>
-                  {d.pools.map((p) => (
-                    <option key={p}>{p}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <BatteryMedium />
-                <select
-                  aria-label="当前精力"
-                  value={energy}
-                  onChange={(e) => {
-                    level(+e.target.value);
-                    reset();
-                  }}
-                >
-                  {levels.map((l, i) => (
-                    <option key={l} value={i + 1}>
-                      精力{l}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {custom !== null &&
-              (!Number.isSafeInteger(minutes) || minutes <= 0) && (
-                <small role="alert">请填写正整数分钟，或选择上方预设。</small>
-              )}
+            <SceneControls
+              scene={scene}
+              places={places}
+              dirs={d.dirs}
+              pools={d.pools}
+              change={(next, preset) => applyScene(next, !!preset)}
+              invalid={invalid}
+              toast={toast}
+            />
             <button
-              disabled={
-                custom !== null &&
-                (!Number.isSafeInteger(minutes) || minutes <= 0)
-              }
+              disabled={!exploring && (invalid || stale)}
               className="primary wide"
               onClick={random}
             >
               <Shuffle />
-              帮我选一件事
+              {exploring ? "探索一条灵感" : "帮我选一件事"}
             </button>
+            <div className="picker-shortcuts">
+              <button onClick={() => go(exploring ? "灵感" : "待办")}>
+                {exploring ? "浏览全部灵感" : "自己选待办"}
+              </button>
+              {rest}
+            </div>
           </>
+        ) : selected?.kind === "灵感" ? (
+          <div className="result">
+            <small>{reason}</small>
+            <h2>{selected.title}</h2>
+            <p>{noteText(selected.note)}</p>
+            <footer>
+              <button className="primary" onClick={() => convert(selected)}>
+                转为待办
+              </button>
+              <button onClick={() => editor(selected)}>查看灵感</button>
+              {options.length > 1 && (
+                <button onClick={random}>
+                  <RefreshCw />
+                  换一个
+                </button>
+              )}
+              {rest}
+            </footer>
+          </div>
         ) : selected ? (
           <div className="result">
             <small>
               {selected.dir} · {selected.pool} · {selected.min} 分钟
             </small>
             <h2>{selected.title}</h2>
+            <div className="moment-why">{reason}</div>
+            {scene.mode === "续做" && (
+              <p>
+                {latest.get(selected.id)?.next || latest.get(selected.id)?.note}
+              </p>
+            )}
             {selected.kind === "资料库" && (
               <p>
                 学习队列 · {positionText(selected.position) || "未记位置"} ·
@@ -1084,28 +1168,36 @@ function App({ workspace }: { workspace: Workspace }) {
                   换一个
                 </button>
               )}
-              <button
-                onClick={() => {
-                  reset();
-                  toast("休息一下，享受留白");
-                }}
-              >
-                <Coffee />
-                休息
-              </button>
+              {rest}
             </footer>
           </div>
         ) : (
           <div className="result">
-            <p>当前条件下没有合适的任务。</p>
-            {primary("添加任务", () =>
-              create("待办", {
-                min: minutes || 15,
-                energy,
-                dir: d.dirs[0],
-                pool: pool || d.pools[0],
-              }),
+            {exploring ? (
+              <>
+                <p>当前没有可探索的灵感。可以浏览全部，或记下新想法。</p>
+                <button onClick={() => go("灵感")}>浏览全部灵感</button>
+                {primary("添加灵感", () => create("灵感"))}
+              </>
+            ) : (
+              <>
+                <p>
+                  {scene.mode === "续做"
+                    ? "当前条件下没有标为「下次继续」的任务。"
+                    : "当前条件下没有合适的任务。"}
+                </p>
+                {primary("添加任务", () =>
+                  create("待办", {
+                    min: minutes || 15,
+                    energy,
+                    dir: scene.dir || d.dirs[0],
+                    pool: pool || d.pools[0],
+                    tags: scene.place ? [locationTag(scene.place)] : undefined,
+                  }),
+                )}
+              </>
             )}
+            {rest}
           </div>
         )}
       </section>
@@ -1233,29 +1325,15 @@ function App({ workspace }: { workspace: Workspace }) {
               {list(focus.length ? focus : daily.slice(0, 3))}
             </section>
             <HomeTime logs={d.logs} now={now} open={viewRecords} />
-            <section className="idea">
-              <header>
-                <h2>
-                  <Lightbulb />
-                  灵感漫游
-                </h2>
-                <button
-                  aria-label="换条灵感"
-                  onClick={() => roll((i) => i + 1)}
-                >
-                  <RefreshCw size={17} />
-                </button>
-              </header>
-              {inspire ? (
-                <button className="title" onClick={() => editor(inspire)}>
-                  <b>{inspire.title}</b>
-                  <span>{inspire.note}</span>
-                  <small>{inspire.created} 收藏　→</small>
-                </button>
-              ) : (
-                primary("添加灵感", () => create("灵感"))
-              )}
-            </section>
+            <Revisit
+              ideas={ideas}
+              visits={visits}
+              save={saveVisits}
+              today={today}
+              open={editor}
+              browse={() => go("灵感")}
+              create={() => create("灵感")}
+            />
           </div>
         </div>
       </>
@@ -1401,9 +1479,7 @@ function App({ workspace }: { workspace: Workspace }) {
               rememberUndo(null);
               set(next);
               tick(Date.now());
-              reset();
-              select("");
-              roll(0);
+              applyScene(defaults);
             }}
           />
           {(d.items.some((i) => i.demo) || d.logs.some((l) => l.demo)) && (
@@ -2608,7 +2684,6 @@ function App({ workspace }: { workspace: Workspace }) {
               onClick={() => {
                 rememberUndo(null);
                 set(checkpoint(d, cleaned, d.local?.sync));
-                roll(0);
                 reset();
                 close();
                 toast("已清除示例");
@@ -2715,8 +2790,7 @@ function App({ workspace }: { workspace: Workspace }) {
                 auto.stop();
                 rememberUndo(null);
                 set(checkpoint(d, seed()));
-                select("");
-                roll(0);
+                applyScene(defaults);
                 go("此刻");
               }
               if (modal === "删除条目") {

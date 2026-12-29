@@ -11,6 +11,7 @@ import {
   type Hit,
 } from "./search";
 import { parseTags, fold, tagList, validTags } from "./tags";
+import { locationTag, placeOptions } from "./moment";
 import "./search.css";
 
 export function TagField({
@@ -44,6 +45,38 @@ export function TagField({
           onChange={(e) => update(e.target.value)}
         />
       </label>
+      {(item.kind === "待办" || item.kind === "资料库") && (
+        <details>
+          <summary>适用地点 · 可多选</summary>
+          <small>
+            留空表示地点不限，也可以输入「地点-图书馆」这样的自定义标签。
+          </small>
+          <div className="tag-options">
+            {placeOptions(items).map((place) => {
+              const tag = locationTag(place);
+              const active = tags.some((t) => fold(tag) === fold(t));
+              return (
+                <button
+                  type="button"
+                  key={place}
+                  aria-pressed={active}
+                  disabled={!active && tags.length >= 12}
+                  onClick={() =>
+                    update(
+                      (active
+                        ? tags.filter((t) => fold(t) !== fold(tag))
+                        : [...tags, tag]
+                      ).join(" "),
+                    )
+                  }
+                >
+                  {place}
+                </button>
+              );
+            })}
+          </div>
+        </details>
+      )}
       {!validTags(tags) && (
         <small role="alert">最多 12 个标签，每个不超过 24 个字符。</small>
       )}

@@ -1,0 +1,87 @@
+.picker .times {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin: 16px 0 10px;
+}
+.picker .times button {
+  min-height: 40px;
+  padding: 6px 3px;
+}
+.picker .moment-style {
+  margin-top: 10px;
+}
+.scene-tools,
+.idea details,
+.tag-field details {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.scene-tools summary,
+.idea summary,
+.tag-field summary {
+  cursor: pointer;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.scene-pills,
+.scene-edit,
+.picker-shortcuts,
+.idea .inline {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 10px;
+}
+.scene-edit input {
+  flex: 1 1 120px;
+  margin: 0;
+}
+.picker-shortcuts {
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 4px;
+}
+.scene-pills button {
+  background: var(--soft);
+  color: var(--accent);
+  border-radius: 20px;
+  padding: 7px 14px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.moment-why {
+  background: var(--soft);
+  color: var(--accent);
+  padding: 10px 14px;
+  font-size: 14px;
+  border-radius: 10px;
+  margin: 10px 0;
+}
+.idea .title span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.idea .inline button {
+  font-size: 14px;
+}
+.idea .inline button:first-child {
+  padding-left: 0;
+}
+.picker .result,
+.picker .result h2,
+.idea .title {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1250px) {
+  .picker .times {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .picker .times button {
+    font-size: 14px;
+  }
+}
