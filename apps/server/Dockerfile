@@ -6,6 +6,7 @@ RUN npm ci --no-audit --no-fund
 COPY tsconfig.json bundle.mjs ./
 COPY apps/client/index.html apps/client/
 COPY apps/client/src/ apps/client/src/
+COPY apps/client/src-tauri/tauri.conf.json apps/client/src-tauri/
 RUN npm run build
 
 FROM python:3.11-slim

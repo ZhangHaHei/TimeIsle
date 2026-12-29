@@ -9,6 +9,9 @@
 !apps/client/package.json
 !apps/client/src/
 !apps/client/src/**
+!apps/client/src-tauri/
+apps/client/src-tauri/**
+!apps/client/src-tauri/tauri.conf.json
 !apps/server/
 !apps/server/requirements.txt
 !apps/server/workspace.py
