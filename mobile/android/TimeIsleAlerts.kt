@@ -117,6 +117,14 @@ object TimeIsleAlerts {
                         .toString())
                     return@addWebMessageListener
                 }
+                "focusChannel" -> if (Build.VERSION.SDK_INT >= 26 && store.getBoolean("enabled", false)) {
+                    bellChannel(activity)
+                    runCatching {
+                        activity.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                            .putExtra(Settings.EXTRA_CHANNEL_ID, BELL))
+                    }
+                }
                 "channel" -> if (Build.VERSION.SDK_INT >= 26 && store.getBoolean("enabled", false)) {
                     runCatching {
                         manager(activity).createNotificationChannel(
@@ -140,6 +148,7 @@ object TimeIsleAlerts {
                 }
                 "disable" -> {
                     cancelCheck()
+                    clearBell(activity)
                     store.edit().clear().apply()
                     alarm(activity).cancel(pending(activity))
                     manager(activity).cancel(REMINDER_ID)
@@ -155,6 +164,7 @@ object TimeIsleAlerts {
                         fire(activity)
                         schedule(activity, upcoming)
                     }
+                    updateBell(activity, cmd)
                     val start = cmd.optLong("runningSince")
                     val paused = cmd.optBoolean("paused")
                     // A chronometer would keep counting past the deadline if the WebView sleeps.
@@ -182,6 +192,100 @@ object TimeIsleAlerts {
             reply.postMessage(if (!store.getBoolean("enabled", false)) "off" else if (!allowed(activity)) "blocked" else if (precise(activity)) "exact" else "on")
         }
     }
+    // Separate PendingIntent and channel: a break must never replace a task alarm.
+    private const val BELL = "timeisle.round"
+    private const val BELL_ID = 4203
+    private var roundCheck: Runnable? = null
+
+    private fun bellIntent(c: Context) = PendingIntent.getBroadcast(
+        c, BELL_ID, Intent(c, ReminderReceiver::class.java).setAction("timeisle.ROUND"),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    private fun clearBell(c: Context) {
+        roundCheck?.let { handler.removeCallbacks(it) }
+        roundCheck = null
+        alarm(c).cancel(bellIntent(c))
+        manager(c).cancel(BELL_ID)
+        prefs(c).edit().remove("roundEnd").remove("restEnd").remove("over").remove("consumed").apply()
+    }
+    private fun bellChannel(c: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
+        val channel = NotificationChannel(BELL, "专注到点", NotificationManager.IMPORTANCE_HIGH)
+        channel.enableVibration(true)
+        channel.setSound(Settings.System.DEFAULT_NOTIFICATION_URI,
+            android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).build())
+        manager(c).createNotificationChannel(channel)
+    }
+    private fun updateBell(c: Context, cmd: JSONObject) {
+        val now = System.currentTimeMillis()
+        val end = cmd.optLong("signalEnd")
+        val rest = cmd.optLong("signalRest")
+        val over = cmd.optBoolean("signalOvertime")
+        val store = prefs(c)
+        if (end <= 0L || end > now + 86400000L || (rest != 0L && (over || rest <= end || rest - end > 3600000L))) {
+            if (store.contains("roundEnd")) clearBell(c)
+            return
+        }
+        if (end != store.getLong("roundEnd", 0L) || rest != store.getLong("restEnd", 0L) ||
+            over != store.getBoolean("over", false)) {
+            clearBell(c)
+            // Importing an old timer or enabling notifications later must not replay an alert.
+            val past = if (rest in 1..now) rest else if (end <= now) end else 0L
+            store.edit().putLong("roundEnd", end).putLong("restEnd", rest)
+                .putBoolean("over", over).putLong("consumed", past).apply()
+        }
+        fireBell(c)
+    }
+    fun fireBell(c: Context) {
+        val store = prefs(c)
+        val end = store.getLong("roundEnd", 0L)
+        if (end <= 0L) return
+        if (!store.getBoolean("enabled", false) || !allowed(c)) return clearBell(c)
+        val rest = store.getLong("restEnd", 0L)
+        val now = System.currentTimeMillis()
+        val due = if (rest in 1..now) rest else if (end <= now) end else 0L
+        var consumed = store.getLong("consumed", 0L)
+        if (due > consumed) {
+            // The receiver, native foreground callback and WebView share the main thread.
+            consumed = due
+            store.edit().putLong("consumed", due).apply()
+            if (now - due < 60000L) {
+                val title = when {
+                    due == rest -> "休息结束，可以开始下一轮"
+                    store.getBoolean("over", false) -> "倒计时结束，仍在计时"
+                    rest > 0L -> "专注结束，休息一下"
+                    else -> "倒计时结束，已暂停"
+                }
+                bellChannel(c)
+                val b = notification(c, BELL, "专注到点", BELL_ID)
+                    .setSmallIcon(android.R.drawable.ic_popup_reminder)
+                    .setContentTitle(title).setContentText("点按返回时光屿")
+                    .setAutoCancel(true)
+                if (Build.VERSION.SDK_INT < 26) b.setDefaults(Notification.DEFAULT_SOUND or Notification.DEFAULT_VIBRATE)
+                manager(c).notify(BELL_ID, b.build())
+            }
+        }
+        roundCheck?.let { handler.removeCallbacks(it) }
+        roundCheck = null
+        val next = if (end > consumed) end else if (rest > consumed) rest else 0L
+        val intent = bellIntent(c)
+        if (next == 0L) {
+            alarm(c).cancel(intent)
+            return
+        }
+        val app = c.applicationContext
+        val check = Runnable { fireBell(app) }
+        roundCheck = check
+        handler.postDelayed(check, (next - now).coerceAtLeast(1L))
+        if (precise(c)) {
+            try {
+                alarm(c).setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, intent)
+                return
+            } catch (_: SecurityException) { /* Permission changed. Fall back to a regular alarm. */ }
+        }
+        alarm(c).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, intent)
+    }
+
     private fun pending(c: Context) = PendingIntent.getBroadcast(c, REMINDER_ID, Intent(c, ReminderReceiver::class.java),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     private fun alarm(c: Context) = requireNotNull(c.getSystemService(AlarmManager::class.java))
@@ -217,7 +321,7 @@ object TimeIsleAlerts {
     private fun notification(c: Context, channel: String, label: String, id: Int): Notification.Builder {
         val b = if (Build.VERSION.SDK_INT >= 26) {
             val level = if (channel == FOCUS) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_DEFAULT
-            manager(c).createNotificationChannel(NotificationChannel(channel, label, level))
+            if (channel != BELL) manager(c).createNotificationChannel(NotificationChannel(channel, label, level))
             Notification.Builder(c, channel)
         } else Notification.Builder(c)
         val launch = c.packageManager.getLaunchIntentForPackage(c.packageName)
@@ -247,5 +351,8 @@ object TimeIsleAlerts {
 // BOOT_COMPLETED and exact-access grants use the same drain as the alarm.
 // Only opted-in users with pending timestamps can produce a notification.
 class ReminderReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = TimeIsleAlerts.fire(context)
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != "timeisle.ROUND") TimeIsleAlerts.fire(context)
+        TimeIsleAlerts.fireBell(context)
+    }
 }

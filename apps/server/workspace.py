@@ -507,7 +507,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         allow_methods=["GET", "PUT", "POST"],
         allow_headers=["Authorization", "Content-Type"],
         expose_headers=["X-TimeIsle-Schema", "X-TimeIsle-Tags", "X-TimeIsle-Files", "X-TimeIsle-Originals",
-                        "X-TimeIsle-Planning", "X-TimeIsle-Study", "X-TimeIsle-Focus"],
+                        "X-TimeIsle-Planning", "X-TimeIsle-Study", "X-TimeIsle-Focus", "X-TimeIsle-Version"],
     )
 
     def owner(response: Response, auth: HTTPAuthorizationCredentials | None = Depends(bearer)):
@@ -519,6 +519,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         response.headers["X-TimeIsle-Planning"] = "1"
         response.headers["X-TimeIsle-Study"] = "1"
         response.headers["X-TimeIsle-Focus"] = "1"
+        response.headers["X-TimeIsle-Version"] = "0.5.0"
         if auth and auth.credentials.isascii():
             name = registry.lookup(auth.credentials, touch=True)
             if name:

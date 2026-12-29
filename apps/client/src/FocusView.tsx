@@ -61,6 +61,7 @@ export function useImmersive(active: boolean, modal: string) {
 }
 
 export function FocusView({
+  signalControl,
   timer,
   task,
   now,
@@ -70,6 +71,7 @@ export function FocusView({
   full,
   toggle,
 }: {
+  signalControl: React.ReactNode;
   timer: Timer;
   task: Item;
   now: number;
@@ -214,8 +216,9 @@ export function FocusView({
                   ? "到点自动暂停，休息后手动开始下一轮。"
                   : autoPause
                     ? "到点自动暂停，等待时间不计入投入。"
-                    : "到点只在应用内提示，超出时长继续计入投入。")}
+                    : "到点后继续计入投入。")}
           </small>
+          {mode !== "open" && signalControl}
           {error && <p role="alert">{error}</p>}
           <footer>
             <button type="button" onClick={() => open(false)}>

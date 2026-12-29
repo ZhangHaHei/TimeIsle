@@ -190,10 +190,48 @@ try {
     "paused",
     "roundComplete",
     "runningSince",
+    "signalEnd",
+    "signalOvertime",
+    "signalRest",
   ]);
+  assert.equal(notice.signalEnd, start + 60000);
+  assert.equal(notice.signalRest, 0);
+  assert.equal(notice.signalOvertime, false);
   await mock.clock.setFixedTime(new Date(start + 75000));
   await mock.waitForFunction(() => window.timerNotice?.roundComplete);
   assert.equal(await mock.evaluate(() => window.timerNotice.focusDue), 0);
+  assert.equal(
+    await mock.evaluate(() => window.timerNotice.signalEnd),
+    start + 60000,
+  );
+  await tap("计时方式");
+  await tap("番茄钟");
+  await mock.getByLabel("专注分钟").fill("1");
+  await mock.getByLabel("休息分钟").fill("1");
+  await tap("应用设置");
+  await mock.waitForFunction(() => !window.timerNotice.signalEnd);
+  await tap("继续");
+  await mock.waitForFunction(() => window.timerNotice.signalRest > 0);
+  const { signalEnd, signalRest } = await mock.evaluate(
+    () => window.timerNotice,
+  );
+  assert.equal(signalEnd, start + 135000);
+  assert.equal(signalRest, signalEnd + 60000);
+  await tap("暂停");
+  await mock.waitForFunction(
+    () => !window.timerNotice.signalEnd && !window.timerNotice.signalRest,
+  );
+  await tap("继续");
+  await mock.waitForFunction(() => window.timerNotice.signalRest > 0);
+  await tap("计时方式");
+  await mock.getByLabel("专注与休息到点提醒").uncheck();
+  await mock.waitForFunction(
+    () => !window.timerNotice.signalEnd && !window.timerNotice.signalRest,
+  );
+  await tap("取消");
+  await mock.reload();
+  await mock.waitForFunction(() => window.timerNotice?.focusDue > 0);
+  assert.equal(await mock.evaluate(() => window.timerNotice.signalEnd), 0);
   await mock.close();
   console.log("Android reminder report and countdown with mock bridge passed");
   console.log(

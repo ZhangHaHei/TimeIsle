@@ -109,6 +109,8 @@ import {
   webUrl,
   readingState,
 } from "./library";
+import { version as appVersion } from "../src-tauri/tauri.conf.json";
+import { useFocusSignals } from "./useFocusSignals";
 import { useAndroidAlerts } from "./useAndroidAlerts";
 import { useAutoSync } from "./useAutoSync";
 import { takeInvitation } from "./pairing";
@@ -663,7 +665,8 @@ function App({ workspace }: { workspace: Workspace }) {
     receive();
     return () => window.removeEventListener("hashchange", receive);
   }, [modal, page]);
-  const androidAlerts = useAndroidAlerts(persisted);
+  const signals = useFocusSignals(timer, now, toast);
+  const androidAlerts = useAndroidAlerts(persisted, signals.enabled);
   const [transferring, transfer] = useState(false);
   const auto = useAutoSync(
     d,
@@ -1279,6 +1282,7 @@ function App({ workspace }: { workspace: Workspace }) {
       return (
         <section className="zen">
           <FocusView
+            signalControl={signals.control}
             key={timer.begin + "-" + timer.id}
             timer={timer}
             task={active}
@@ -1353,7 +1357,9 @@ function App({ workspace }: { workspace: Workspace }) {
       return (
         <section>
           {controls.settings}
+          <small>时光屿 · v{appVersion}</small>
           {androidAlerts}
+          {signals.control}
           {hosted && (
             <button className="soft center-link" onClick={() => go("管理中心")}>
               <QrCode size={18} />

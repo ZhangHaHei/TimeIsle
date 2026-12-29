@@ -215,3 +215,33 @@ test("A04b 非法轮次、总量、休息和完成时间不允许写入", () => 
   assert.throws(() => configureRound(before, 1000, "pomodoro", 1, 0));
   assert.throws(() => configureRound(before, 1000, "countdown", 0, 0));
 });
+
+import { signalPlan, dueSignal } from "../apps/client/src/focusSignals.ts";
+test("A04c 专注和休息分别提示，重开、过期、暂停和换模式不补响", () => {
+  const plan = signalPlan(round);
+  assert.deepEqual(plan, { end: 601000, rest: 901000, overtime: false });
+  assert.deepEqual(signalPlan(settle(round, 650000)), plan);
+  assert.equal(dueSignal(plan, 600000, 601000).text, "专注结束，休息一下");
+  assert.equal(dueSignal(plan, 601000, 602000), undefined);
+  assert.equal(dueSignal(plan, 600000, 661000), undefined);
+  assert.equal(
+    dueSignal(plan, 600000, 904000).text,
+    "休息结束，可以开始下一轮",
+  );
+  assert.equal(dueSignal(plan, 901000, 902000), undefined);
+  const paused = pause(round, 21000);
+  assert.ok(!signalPlan(paused).end);
+  assert.equal(signalPlan(toggleTimer(paused, 28000)).end, 608000);
+  const early = nextRound(settle(round, 602000), 651000);
+  assert.equal(signalPlan(early).end, 1251000);
+  for (const t of [null, before, configureRound(round, 3000, "open", 0, 0)])
+    assert.deepEqual(signalPlan(t), { end: 0, rest: 0, overtime: false });
+});
+test("A04c 倒计时超时后暂停再继续不再次安排到点提示", () => {
+  const t = configureRound(before, 1000, "countdown", 1, 0, true);
+  assert.equal(
+    dueSignal(signalPlan(t), 60000, 61000).text,
+    "倒计时结束，仍在计时",
+  );
+  assert.equal(signalPlan(toggleTimer(pause(t, 71000), 81000)).end, 0);
+});

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { signalPlan } from "./focusSignals";
 import { pendingReminder, reminderAt } from "./planning";
 import { targetMs, type Data } from "./model";
 
@@ -14,7 +15,7 @@ declare global {
   }
 }
 
-export function useAndroidAlerts(saved: Data) {
+export function useAndroidAlerts(saved: Data, signals: boolean) {
   const [status, update] = useState("");
   const [report, setReport] = useState<ReturnType<typeof readReport>>(null);
   const enabled = status === "on" || status === "exact";
@@ -44,6 +45,7 @@ export function useAndroidAlerts(saved: Data) {
   useEffect(() => {
     if (!native || !enabled) return;
     const t = saved.timer;
+    const plan = signalPlan(t);
     const dates = saved.items
       .filter(pendingReminder)
       .map(reminderAt)
@@ -58,11 +60,14 @@ export function useAndroidAlerts(saved: Data) {
           t?.start && t.focus && !t.focus.overtime
             ? t.start + (targetMs(t.focus) - t.ms)
             : 0,
+        signalEnd: signals ? plan.end : 0,
+        signalRest: signals ? plan.rest : 0,
+        signalOvertime: plan.overtime,
         roundComplete: !!t?.focus?.finishedAt,
         paused: !!t && !t.start,
       }),
     );
-  }, [native, status, saved]);
+  }, [native, status, saved, signals]);
   useEffect(() => {
     if (!native || !enabled) return;
     const refresh = () =>
@@ -170,6 +175,16 @@ export function useAndroidAlerts(saved: Data) {
               )}
             </div>
           </details>
+          {report.channelSettings && signals && (
+            <button
+              className="soft"
+              onClick={() =>
+                native.postMessage(JSON.stringify({ action: "focusChannel" }))
+              }
+            >
+              专注到点通知设置
+            </button>
+          )}
         </>
       )}
       {status === "exact" && (

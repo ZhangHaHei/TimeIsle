@@ -58,6 +58,7 @@ for (const file of [
 for (const permission of [
   "ACCESS_NETWORK_STATE",
   "POST_NOTIFICATIONS",
+  "VIBRATE",
   "RECEIVE_BOOT_COMPLETED",
   "SCHEDULE_EXACT_ALARM",
 ]) {
