@@ -519,7 +519,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         response.headers["X-TimeIsle-Planning"] = "1"
         response.headers["X-TimeIsle-Study"] = "1"
         response.headers["X-TimeIsle-Focus"] = "1"
-        response.headers["X-TimeIsle-Version"] = "0.5.0"
+        response.headers["X-TimeIsle-Version"] = "0.5.1"
         if auth and auth.credentials.isascii():
             name = registry.lookup(auth.credentials, touch=True)
             if name:

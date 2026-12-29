@@ -374,6 +374,34 @@ await launch(async (p, click) => {
   await click("下次继续");
   await click("统计");
   await p.getByText(id + " 练习成果", { exact: true }).waitFor();
+  if (!process.env.SMOKE_URL) {
+    await click("此刻");
+    const picker = p.locator(".picker");
+    await picker.getByLabel("自定义分钟").fill("23");
+    await picker.getByLabel("当前地点").selectOption("通勤");
+    await picker.locator(".scene-tools summary").click();
+    await picker.getByLabel("场景名称").fill("验证 " + batchId.slice(0, 8));
+    await click("保存场景");
+    await p.reload();
+    await click("验证 " + batchId.slice(0, 8));
+    assert.equal(await picker.getByLabel("自定义分钟").inputValue(), "23");
+    assert.equal(await picker.getByLabel("当前地点").inputValue(), "通勤");
+    await picker.locator(".scene-tools summary").click();
+    await click("删除场景");
+    await click("搜索");
+    const dialog = p.locator("dialog");
+    await dialog.getByLabel("全局搜索").fill("共享笔记");
+    await click("搜索本机附件正文");
+    await dialog
+      .locator(".find-results b")
+      .getByText("多文件 " + id, { exact: true })
+      .waitFor();
+    await click("关闭附件正文搜索");
+    await click("关闭");
+    console.log(
+      "PASS: Windows moment preset after reload and on-demand local Markdown file search",
+    );
+  }
 });
 console.log(
   "WebView2 + SQLite: close, restart, shortcut registration, tray, capture and paused timer passed",
