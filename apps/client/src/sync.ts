@@ -59,6 +59,7 @@ export type Head = {
   data: Snapshot | null;
 };
 export class RetrySync extends Error {}
+export class SyncConflict extends Error {}
 
 type Write = {
   space: string;
@@ -1122,9 +1123,11 @@ export async function syncOnce(
   else if (!same(remote, { ...base, dark: local.dark })) {
     const merged = reconcile(local, remote, base);
     if (merged.conflicts.some((c) => c.competing))
-      throw Error("两端计时或投入时间冲突，请在设置中预览并选择保留的投入");
+      throw new SyncConflict(
+        "两端计时或投入时间冲突，请在设置中预览并选择保留的投入",
+      );
     if (merged.conflicts.length || merged.detached.length)
-      throw Error("两端修改冲突，请在设置中预览同步");
+      throw new SyncConflict("两端修改冲突，请在设置中预览同步");
     value = checked(merged.data);
   }
   if (!same(value, remote) && incompatible(value, head))

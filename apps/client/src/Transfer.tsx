@@ -4,6 +4,8 @@ import { FileList } from "./FileFields";
 import { keepCandidates } from "./competingSessions";
 import { JoinDevice, ManageDevices } from "./Devices";
 import type { Invitation } from "./pairing";
+import { delta } from "./syncQueue";
+import { SyncProgress } from "./SyncProgress";
 import type { AutoSync } from "./useAutoSync";
 import { Cloud, Download, Upload, History } from "lucide-react";
 import { duration, uid, type Data, type Snapshot } from "./model";
@@ -66,24 +68,6 @@ function Summary({ value, label }: { value: Snapshot; label: string }) {
       </span>
     </div>
   );
-}
-function delta(current: Snapshot, next: Snapshot) {
-  const changes: string[] = [];
-  for (const field of ["items", "logs"] as const) {
-    const before = new Map(current[field].map((x) => [x.id, x] as const));
-    for (const x of next[field]) {
-      const y = before.get(x.id);
-      if (!same(x, y)) changes.push((y ? "修改" : "新增") + " · " + x.title);
-      before.delete(x.id);
-    }
-    for (const x of before.values()) changes.push("移除 · " + x.title);
-  }
-  if (!same(current.timer, next.timer)) changes.push("变更活动计时");
-  if (!same(current.growth, next.growth))
-    changes.push("更新方向目标、成果或下一步");
-  if (!same(current.dirs, next.dirs)) changes.push("更新方向列表");
-  if (!same(current.pools, next.pools)) changes.push("更新任务池");
-  return changes;
 }
 export function Transfer({
   manageSync,
@@ -283,7 +267,14 @@ export function Transfer({
   }
   const requested = useRef(false);
   useEffect(() => {
-    if (manageSync == null || requested.current || !details.current || !saved)
+    // Local status must be visible on save failure. A preview with a token
+    // still has to wait for a durable workspace.
+    if (
+      manageSync == null ||
+      requested.current ||
+      !details.current ||
+      (!!manageSync && !saved)
+    )
       return;
     requested.current = true;
     details.current.open = true;
@@ -351,6 +342,7 @@ export function Transfer({
     if (!remote) auto.stop();
     else if (automatic && next.local?.sync) auto.start(secret, next.local.sync);
     else if (auto.session) auto.stop();
+    if (remote && next.local?.sync) auto.confirmed(next.local.sync);
     stage(null);
     next = keepCandidates(next, plan.candidates);
     wait(next);
@@ -432,6 +424,7 @@ export function Transfer({
             上次同步 · {previous.sync.space} · 版本 {previous.sync.revision}
           </small>
         )}
+        <SyncProgress auto={auto} />
         {auto.enabled ? (
           <>
             <p>{previous?.sync?.endpoint}</p>
