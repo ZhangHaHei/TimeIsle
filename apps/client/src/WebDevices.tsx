@@ -3,6 +3,7 @@ import { Cloud, MonitorCheck, QrCode, ShieldCheck } from "lucide-react";
 import { ManageDevices, describe, newInvite, type GrantList } from "./Devices";
 import { deviceRequest, type Overview } from "./pairing";
 import { forgetManager, loadManager, saveManager } from "./deviceVault";
+import { SyncProgress } from "./SyncProgress";
 import type { AutoSync } from "./useAutoSync";
 import "./webDevices.css";
 
@@ -157,10 +158,11 @@ export function WebDevices({
               <p>
                 {!usable
                   ? "本机工作区已绑定其他服务器，请在设置中核对。"
-                  : auto.enabled
-                    ? auto.status
+                  : auto.pending
+                    ? auto.badge
                     : "配对只授予设备访问权限。要让手机看到网页里的内容，请先预览并确认同步。"}
               </p>
+              {usable && <SyncProgress auto={auto} />}
             </div>
             <button className="soft" disabled={busy} onClick={openTrash}>
               本机回收站与批量管理

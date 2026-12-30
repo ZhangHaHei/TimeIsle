@@ -99,6 +99,11 @@ try {
   await nav(a, "管理中心");
   await panel.getByText(/版本 1 · 保留 1 个版本/).waitFor();
   await panel
+    .locator(".sync-progress")
+    .getByText("本机已保存 · 待同步 0 项")
+    .waitFor();
+  await panel.locator(".sync-progress time").waitFor();
+  await panel
     .locator(".device-seen")
     .filter({ hasText: /最近请求/ })
     .waitFor();

@@ -1,0 +1,43 @@
+.sync-progress {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  padding: 12px 14px;
+  margin: 10px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+.sync-progress strong {
+  font-size: 14px;
+}
+.sync-progress p,
+.sync-progress small {
+  font-size: 13px;
+  margin: 0;
+  color: var(--muted);
+}
+.sync-progress button.sync-explain {
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--accent);
+  padding: 5px 0;
+}
+.sync-progress button {
+  justify-self: start;
+}
+.sync-badge .sync-count {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.sync-badge[data-state="本机未保存"] {
+  background: var(--wash);
+  color: var(--gold);
+}
+@media (max-width: 360px) {
+  .sync-badge .sync-count {
+    display: none;
+  }
+}

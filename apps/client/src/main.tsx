@@ -691,6 +691,7 @@ function App({ workspace }: { workspace: Workspace }) {
     d,
     d === persisted && !modal && !error && !transferring,
     set,
+    error ? "failed" : d === persisted ? "saved" : "saving",
   );
   const shares = useShares(
     persisted,
@@ -2879,8 +2880,13 @@ function App({ workspace }: { workspace: Workspace }) {
             <button
               className="sync-badge"
               data-state={auto.badge}
-              title={auto.warning || auto.status || auto.badge}
+              title={auto.warning || auto.detail}
               aria-label={"同步设置 · " + auto.badge}
+              aria-description={
+                auto.pending
+                  ? auto.detail + " 本机变化 " + auto.pending.total + " 项"
+                  : undefined
+              }
               onClick={() => {
                 if (page === "设置") {
                   const box =
@@ -2901,6 +2907,11 @@ function App({ workspace }: { workspace: Workspace }) {
                 <Cloud size={15} />
               )}
               {auto.badge}
+              {!!auto.pending?.total && (
+                <span className="sync-count" aria-hidden="true">
+                  {auto.pending.total > 99 ? "99+" : auto.pending.total}
+                </span>
+              )}
             </button>
           )}
           <button

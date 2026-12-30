@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { changesSince, delta, progress } from "../apps/client/src/syncQueue.ts";
 import { seed, make } from "../apps/client/src/model.ts";
 import {
   checked,
@@ -179,4 +180,118 @@ test("未声明支持扩展字段的旧服务不会收到新版上传", async (t
     /阻止上传/,
   );
   assert.deepEqual(methods, ["GET"]);
+});
+
+test("S01 本机净变化按条目和记录的编号统计，修改多次仅记一次，撤销后消除", () => {
+  const a = make("笔记", "夜读"),
+    b = make("资料库", "导读"),
+    c = make("待办", "比较");
+  const before = {
+    ...simple(),
+    items: [a, b],
+    logs: [{ id: "l", title: "练习", sec: 60 }],
+  };
+  const next = structuredClone(before);
+  next.items[0].note = "第一次";
+  next.items[0].note = "第二次";
+  next.items[0].files = [{ name: "笔记.txt", body: "YQ==" }];
+  next.items.pop();
+  next.items.unshift(c);
+  next.logs[0].sec = 61;
+  next.logs.push({ id: "l2", title: "阅读", sec: 120 });
+  assert.deepEqual(changesSince(before, next), {
+    added: 2,
+    edited: 2,
+    removed: 1,
+    other: 0,
+    total: 5,
+  });
+  assert.deepEqual(delta(before, next), [
+    "新增 · 比较",
+    "修改 · 夜读",
+    "移除 · 导读",
+    "修改 · 练习",
+    "新增 · 阅读",
+  ]);
+  assert.equal(changesSince(before, structuredClone(before)).total, 0);
+  assert.equal(changesSince(before, { ...before, logs: [] }).removed, 1);
+  assert.equal(
+    changesSince(before, { ...before, items: [c, a, b].slice(1) }).total,
+    0,
+  );
+});
+test("S01 预览与计数一致，插入和移除不误报排序，活动计时和方向按组计数", () => {
+  const a = make("笔记", "a"),
+    b = make("待办", "b"),
+    c = make("资料库", "c");
+  const before = {
+    ...simple(),
+    items: [a, b, c],
+    logs: [
+      { id: "1", title: "first" },
+      { id: "2", title: "second" },
+    ],
+  };
+  const after = {
+    ...before,
+    items: [b, a, c],
+    logs: [...before.logs].reverse(),
+    dirs: ["绘画"],
+    pools: ["周末"],
+    timer: { id: b.id, begin: 1000, ms: 0, start: 1000 },
+    growth: [{ dir: "绘画", next: "画正方形", outcomes: [] }],
+  };
+  assert.deepEqual(changesSince(before, after), {
+    added: 0,
+    edited: 0,
+    removed: 0,
+    other: 6,
+    total: 6,
+  });
+  assert.equal(delta(before, after).length, 6);
+  assert.equal(changesSince(before, { ...before, items: [b, c] }).other, 0);
+});
+test("S01 主题、回收站、设备偏好和本机恢复点不计入同步，也不读取未上传的私有原文", () => {
+  const before = fixture();
+  const after = {
+    ...structuredClone(before),
+    dark: !before.dark,
+    get cache() {
+      throw Error("Unexpected cache read");
+    },
+    get trash() {
+      throw Error("Unexpected trash read");
+    },
+    get local() {
+      throw Error("Unexpected recovery read");
+    },
+  };
+  assert.equal(changesSince(before, after).total, 0);
+  assert.deepEqual(delta(before, after), []);
+});
+test("P04 先提示本机保存失败，再区分冲突、手动暂停、离线、等待重试和本轮已核对", () => {
+  const live = {
+    save: "saved",
+    paused: false,
+    offline: false,
+    active: true,
+    retrying: false,
+    ready: true,
+    synced: true,
+  };
+  const detail = (patch) => progress({ ...live, ...patch });
+  assert.match(
+    detail({ save: "failed", paused: "conflict", offline: true }),
+    /本机保存失败/,
+  );
+  assert.match(detail({ save: "saving", retrying: true }), /正在保存到本机/);
+  assert.match(detail({ paused: "conflict", retrying: true }), /冲突/);
+  assert.match(detail({ paused: "attention", offline: true }), /核对连接/);
+  assert.match(detail({ paused: "manual" }), /手动暂停/);
+  assert.match(detail({ active: false }), /手动同步/);
+  assert.match(detail({ offline: true, retrying: true }), /离线/);
+  assert.match(detail({ retrying: true }), /重试/);
+  assert.match(detail({ ready: false }), /操作完成后/);
+  assert.match(detail({ synced: false }), /等待服务器确认/);
+  assert.match(detail({}), /两端一致/);
 });
