@@ -69,6 +69,22 @@ try {
   ].sort();
   const count = (p) => p.locator(".sync-badge .sync-count").innerText();
   assert.equal(await count(b), "10");
+  // A hidden counter still has innerText. Check actual visibility on phones.
+  const original = b.viewportSize();
+  for (const width of [320, 360, 369, 390, 440, 735]) {
+    await b.setViewportSize({ width, height: 821 });
+    assert.ok(
+      await b.locator(".sync-badge .sync-count").isVisible(),
+      "counter at " + width,
+    );
+    assert.ok(
+      await b
+        .locator(".top")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      "top bar at " + width,
+    );
+  }
+  await b.setViewportSize(original);
   assert.equal(await count(a), "5");
   await preview(a, key);
   await confirm(a);

@@ -36,8 +36,3 @@
   background: var(--wash);
   color: var(--gold);
 }
-@media (max-width: 360px) {
-  .sync-badge .sync-count {
-    display: none;
-  }
-}
