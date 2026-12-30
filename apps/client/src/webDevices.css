@@ -175,8 +175,41 @@
   background: var(--wash);
   color: var(--gold);
 }
-.web-devices .balance br {
-  display: none;
+.grant-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+.grant-filters input,
+.grant-filters select {
+  margin: 0;
+  min-height: 42px;
+  font-size: 14px;
+}
+.grant-filters input {
+  flex: 1 1 162px;
+}
+.grant-filters select {
+  flex: 1 1 150px;
+}
+.grant-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.grant-result button {
+  font-size: 14px;
+  color: var(--accent);
+}
+.web-devices .balance > div {
+  flex: 1 1 166px;
+}
+.web-devices .balance button {
+  flex: none;
+}
+.web-devices .balance bdi {
+  overflow-wrap: anywhere;
 }
 .web-devices .pair-qr {
   width: min(245px, 100%);

@@ -20,6 +20,98 @@ const version = async () => {
   if (process.env.QA_NAME) assert.ok(data.space === process.env.QA_NAME);
   return data.revision;
 };
+// Add display-only fixtures to the real list. No extra grants are issued.
+async function checkDeviceFilters(page, panel) {
+  const listUrl = "**/api/v1/devices/list";
+  const now = Math.floor(Date.now() / 1000);
+  const created = now - 10 * 86400;
+  const samples = [
+    { id: "OLD123hidden", label: "手机 · 验收", created, lastSeen: created },
+    {
+      id: "NONE42hidden",
+      label: "随身阅读设备".repeat(6),
+      created,
+      lastSeen: null,
+    },
+    { id: "LEG120hidden", label: "Legacy Desk", created },
+  ];
+  await page.route(listUrl, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.devices.push(...samples);
+    await route.fulfill({ response, json: body });
+  });
+  await click(panel, "刷新列表");
+  await panel.getByText("已配对设备 · 4").waitFor();
+  const pane = panel.locator(".grant-pane");
+  const input = pane.getByLabel("查找已配对设备");
+  const select = pane.getByLabel("按工作区请求筛选");
+  const rows = pane.locator(".balance");
+  const revoke = pane.getByRole("button", { name: "撤销授权", exact: true });
+  assert.equal(await rows.count(), 4);
+  assert.ok(!(await pane.innerText()).includes("hidden"));
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+  assert.ok(
+    await pane.evaluate(
+      (el) =>
+        el.scrollWidth <= el.clientWidth &&
+        document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.setViewportSize({ width: 320, height: 1180 });
+  await pane.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await pane.screenshot({ path: "test-output/grants-320.png" });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await input.fill("验收");
+  assert.equal(await rows.count(), 2);
+  await input.press("Tab");
+  assert.ok(await select.evaluate((el) => el === document.activeElement));
+  await select.selectOption("recent");
+  assert.equal(await rows.count(), 1);
+  assert.ok(!(await rows.innerText()).includes("OLD123"));
+  await select.selectOption("older");
+  await rows.getByText("OLD123").waitFor();
+  await input.fill("手  ｏｌｄ１２３");
+  assert.equal(await rows.count(), 1);
+  let cancelled;
+  page.once("dialog", async (dialog) => {
+    cancelled = dialog.message();
+    await dialog.dismiss();
+  });
+  await revoke.press("Enter");
+  assert.match(
+    cancelled,
+    /手机 · 验收.*\n短编号 OLD123 · 配对于 .*\n最近请求 .*/,
+  );
+  assert.ok(!cancelled.includes("hidden") && !cancelled.includes(secret));
+  assert.equal(await rows.count(), 1);
+  await select.selectOption("none");
+  await pane.getByText("没有匹配的设备").waitFor();
+  await input.fill("");
+  await rows.getByText("暂无工作区请求记录").waitFor();
+  await select.selectOption("unknown");
+  await rows.getByText("服务器未提供请求时间").waitFor();
+  await input.fill("hidden");
+  await pane.getByText("没有匹配的设备").waitFor();
+  await click(pane, "清除筛选");
+  assert.equal(await rows.count(), 4);
+  await input.fill("LEG120");
+  await click(panel, "刷新概览");
+  await panel.locator(".overview-heading button:enabled").waitFor();
+  assert.equal(await input.inputValue(), "LEG120");
+  await page.unroute(listUrl);
+  await click(panel, "刷新列表");
+  await panel.getByText("已配对设备 · 1").waitFor();
+  await pane.getByText("没有匹配的设备").waitFor();
+  await click(pane, "清除筛选");
+  assert.equal(await rows.count(), 1);
+  await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  console.log(
+    "PASS S02b: device names, short codes, 4 activity groups, keyboard cancellation, 320px dark and refresh",
+  );
+}
 try {
   await mkdir("test-output", { recursive: true });
   assert.equal(await version(), 0);
@@ -116,6 +208,7 @@ try {
     .locator(".manager-overview")
     .screenshot({ path: "test-output/manager-overview.png" });
   await a.setViewportSize({ width: 1280, height: 900 });
+  await checkDeviceFilters(a, panel);
   await a.route(
     "**/api/v1/devices/list",
     (route) => route.fulfill({ status: 503 }),
@@ -124,14 +217,25 @@ try {
   await click(panel, "刷新概览");
   await panel.getByText(/刷新失败，概览/).waitFor();
   assert.equal(await panel.locator(".manager-backup").count(), 0);
+  assert.ok(await panel.getByRole("button", { name: "撤销授权" }).isDisabled());
   await click(panel, "刷新概览");
   await panel.locator(".manager-backup").waitFor();
   assert.equal(await version(), 1);
   await click(panel, "刷新列表");
-  await a.waitForTimeout(700);
+  await panel.locator(".grant-pane .balance button:enabled").waitFor();
+  // A confirmed change survives a failure of the *subsequent* list request.
+  await a.route(
+    "**/api/v1/devices/list",
+    (route) => route.fulfill({ status: 503 }),
+    { times: 1 },
+  );
   a.once("dialog", (d) => d.accept());
   await click(panel, "撤销授权");
+  await panel.getByText("请刷新列表以核对当前授权。").waitFor();
   await panel.getByText("已撤销授权", { exact: true }).waitFor();
+  assert.equal(await panel.locator(".grant-pane .balance").count(), 0);
+  await click(panel, "刷新列表");
+  await panel.getByText("暂无已配对设备").waitFor();
   await click(b, "确认同步");
   await b.getByText(/设备令牌无效或已撤销/).waitFor();
   assert.equal(await b.locator(".sync-badge").count(), 0);
