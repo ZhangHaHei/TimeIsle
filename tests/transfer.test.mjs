@@ -11,6 +11,7 @@ import {
 } from "../apps/client/src/backup.ts";
 import {
   syncOnce,
+  exchange,
   anchor,
   reconcile,
   endpointOf,
@@ -656,4 +657,94 @@ test("S04h 同空间已核对的版本支持编号引用，旧服务保留全量
   mismatch = true;
   await assert.rejects(run(), /回执/);
   assert.equal(local.local.sync.revision, 7);
+});
+
+test("S04i 仅向已确认的端点提示版本，旧服务和首次同步仍接收普通快照", async (t) => {
+  const base = seed();
+  const endpoint = "https://sync.example.com";
+  const point = { endpoint, space: "private-space", revision: 7, base };
+  const device = checkpoint(base, structuredClone(base), point);
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push(url);
+    assert.equal(init.method, "GET");
+    return Response.json({ space: point.space, revision: 8, data: base });
+  });
+  for (const [host, opts] of [
+    [endpoint, {}],
+    ["https://different.example.com", { device }],
+    [endpoint, { device }],
+  ]) {
+    const head = await exchange(host, "token", undefined, undefined, opts);
+    assert.equal(head.revision, 8);
+    assert.equal(head.recordsSupported, false);
+    assert.deepEqual(head.data, JSON.parse(JSON.stringify(base)));
+  }
+  assert.deepEqual(calls, [
+    endpoint + "/api/v1/workspace",
+    "https://different.example.com/api/v1/workspace",
+    endpoint + "/api/v1/workspace?recordsFrom=7",
+  ]);
+});
+
+test("S04i 未知、重复、跨类型、跨空间或错误版本的引用只回退一次，未经确认的回复绝不覆盖本机", async (t) => {
+  const base = seed();
+  const endpoint = "https://sync.example.com",
+    space = "one";
+  const device = checkpoint(base, structuredClone(base), {
+    endpoint,
+    space,
+    revision: 3,
+    base,
+  });
+  device.items[0].title = "保持本机内容";
+  const valid = { space, revision: 4, data: base };
+  const ids = {
+    ...base,
+    items: base.items.map((i) => i.id),
+    logs: base.logs.map((l) => l.id),
+  };
+  const bad = {
+    ...valid,
+    records: "id-v1",
+    baseRevision: 3,
+    data: ids,
+    sha256: "0".repeat(64),
+  };
+  const reply = (data) =>
+    Response.json(data, { headers: { "X-TimeIsle-Records": "1" } });
+  const path = endpoint + "/api/v1/workspace";
+  const calls = [];
+  let manifest,
+    fallback = valid;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push(url);
+    assert.equal(init.method, "GET");
+    return reply(url === path ? fallback : manifest);
+  });
+  const read = () =>
+    exchange(endpoint, "token", undefined, undefined, {
+      local: device,
+      device,
+    });
+  for (manifest of [
+    bad,
+    { ...bad, records: "id-v2" },
+    { ...bad, space: "other" },
+    { ...bad, baseRevision: 2 },
+    { ...bad, revision: 2 },
+    { ...bad, data: { ...ids, items: ["unknown"] } },
+    { ...bad, data: { ...ids, logs: [ids.items[0]] } },
+    { ...bad, data: { ...ids, items: [ids.items[0], base.items[0]] } },
+    { ...bad, data: { ...ids, items: [null] } },
+  ]) {
+    const result = await read();
+    assert.equal(result.data.items[0].title, base.items[0].title);
+    assert.deepEqual(calls.splice(0), [path + "?recordsFrom=3", path]);
+  }
+  fallback = bad;
+  await assert.rejects(read, /未请求的增量记录/);
+  assert.deepEqual(calls, [path + "?recordsFrom=3", path]);
+  assert.equal(device.items[0].title, "保持本机内容");
+  assert.equal(device.local.sync.revision, 3);
 });

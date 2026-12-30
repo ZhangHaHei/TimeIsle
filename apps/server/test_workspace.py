@@ -102,6 +102,51 @@ class WorkspaceTest(unittest.TestCase):
             self.assertEqual(s.call(key, suffix="/history/2")[1]["data"], expected)
             self.assertEqual(s.call(other)[1]["data"], private)
 
+    def test_record_download_owner_history_order_and_parts(self):
+        import image_parts
+        with tempfile.TemporaryDirectory() as root, Server(root) as s:
+            key, second, other = s.keys
+            def item(ident, note):
+                return dict(id=ident, kind="笔记", title=ident, note=note, date="", min=0,
+                            dir="", pool="", done=False, repeat=False, energy=1, project="",
+                            created="2026-12-28")
+            row = item("same", "共享编号，独立内容" * 100)
+            private = item("same", "空间二的私有正文" * 100)
+            attachment = item("file", "data:image/png;base64,YQ==")
+            log = dict(id="same", tid="", title="计时", dir="", time=1000, sec=20,
+                       note="时间原文", next="", more=False)
+            first = dict(items=[row, item("old", "旧行"), attachment], logs=[log],
+                         timer=None, dirs=[], pools=[], dark=False)
+            next_data = dict(first, items=[item("new", "新行"), attachment, row],
+                             logs=[dict(log, id="new-log"), log])
+            self.assertEqual(s.call(key, dict(space="one", revision=0, data=first))[0], 200)
+            self.assertEqual(s.call(key, dict(space="one", revision=1, data=next_data))[0], 200)
+            self.assertEqual(s.call(other, dict(space="two", revision=0,
+                                             data=dict(first, items=[private])))[0], 200)
+            code, delta = s.call(second, suffix="?recordsFrom=1", accept=image_parts.FILE_MEDIA)
+            self.assertEqual(code, 200)
+            self.assertEqual((delta["space"], delta["revision"], delta["baseRevision"]), ("one", 2, 1))
+            self.assertEqual((delta["parts"], delta["records"]), ("image-v1", "id-v1"))
+            self.assertEqual(delta["data"]["items"][0], next_data["items"][0])
+            self.assertIsInstance(delta["data"]["items"][1]["note"], list)
+            self.assertEqual(delta["data"]["items"][2], "same")
+            self.assertEqual(delta["data"]["logs"], [dict(log, id="new-log"), "same"])
+            self.assertNotIn("空间二", json.dumps(delta, ensure_ascii=False))
+            self.assertRegex(delta["sha256"], r"^[a-f0-9]{64}$")
+            for hint in ("", "0", "-1", "x", "3", "9"*80):
+                self.assertEqual(s.call(key, suffix="?recordsFrom=" + hint), s.call(key))
+            self.assertEqual(s.call("invalid", suffix="?recordsFrom=1")[0], 401)
+            self.assertEqual(s.call(other, suffix="?recordsFrom=2"), s.call(other))
+            self.assertEqual(s.call(second, suffix="/history/1?recordsFrom=1")[1]["data"], first)
+            # The older version is unavailable for this owner even though the
+            # other owner's row with the same number and ID is still present.
+            for rev in range(2, 11):
+                changed = dict(next_data, pools=[str(rev)])
+                self.assertEqual(s.call(key, dict(space="one", revision=rev, data=changed))[0], 200)
+            self.assertEqual(s.call(second, suffix="?recordsFrom=1"), s.call(second))
+            self.assertEqual(s.call(second, suffix="/history/1")[0], 404)
+            self.assertEqual(s.call(other, suffix="?recordsFrom=1")[1]["data"]["items"], ["same"])
+
     def test_timer_race_and_finished_session(self):
         with tempfile.TemporaryDirectory() as root, Server(root) as s:
             items = [dict(id=name, kind="待办", title=name, note="", date="", min=15,
