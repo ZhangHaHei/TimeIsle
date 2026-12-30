@@ -8,7 +8,8 @@ import {
   type Invitation,
   type Overview,
 } from "./pairing";
-import { WorkspaceOverview, localTime } from "./WorkspaceOverview";
+import { WorkspaceOverview } from "./WorkspaceOverview";
+import { DeviceGrants } from "./DeviceGrants";
 import { endpointOf } from "./sync";
 
 export function describe(e: unknown) {
@@ -79,6 +80,7 @@ export function ManageDevices({
   }
   const [overview, summarize] = useState(center?.overview);
   const [outdated, mark] = useState(false);
+  const [approved, resetFilters] = useState(0);
   const generation = useRef(0);
   const managed = !!center;
   const refresh = useCallback(async () => {
@@ -119,13 +121,27 @@ export function ManageDevices({
       document.removeEventListener("visibilitychange", check);
     };
   }, [visible, busy, refresh]);
+  async function refreshAfterChange(message: string) {
+    say(message);
+    await refresh().catch(() => {
+      // The web overview reports stale data separately from a confirmed action.
+      if (!managed) say(message + "。设备列表刷新失败，请重新获取。");
+    });
+  }
   async function finish(action: "approve" | "cancel") {
     if (!active) return;
     await deviceRequest(server, action, token, { invite: active.invite, code });
     set(null);
     enter("");
-    say(action === "approve" ? "已授权，请在新设备上确认同步" : "邀请已取消");
-    if (action === "approve") await refresh();
+    if (action === "cancel") return say("邀请已取消");
+    resetFilters((n) => n + 1);
+    await refreshAfterChange("已授权，请在新设备上确认同步");
+  }
+  async function revoke(id: string) {
+    await deviceRequest(server, "revoke", token, { id });
+    // A failed list refresh must not re-display a confirmed revocation.
+    update((previous) => previous?.filter((item) => item.id !== id) ?? null);
+    await refreshAfterChange("已撤销授权");
   }
   return (
     <>
@@ -226,53 +242,16 @@ export function ManageDevices({
               </button>
             </header>
           )}
-          {center && !!list?.length && (
-            <small>
-              最近请求指设备访问工作区的时间，不代表同步成功或仍在线。
-            </small>
+          {list && (
+            <DeviceGrants
+              key={approved}
+              devices={list}
+              managed={managed}
+              busy={busy}
+              outdated={outdated}
+              revoke={(id) => void run(() => revoke(id))}
+            />
           )}
-          {list?.length === 0 && <small>暂无已配对设备</small>}
-          {list?.map((device) => (
-            <div className="balance" key={device.id}>
-              <div>
-                <b>{device.label}</b>
-                <br />
-                <small>
-                  {center && device.lastSeen !== undefined && (
-                    <span className="device-seen">
-                      {device.lastSeen
-                        ? "最近请求 " + localTime(device.lastSeen * 1000)
-                        : "暂无工作区请求记录"}
-                    </span>
-                  )}
-                  配对于 {localTime(device.created * 1000)} ·{" "}
-                  {device.id.slice(0, 6)}
-                </small>
-              </div>
-              <button
-                className="soft"
-                disabled={busy}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "撤销「" +
-                        device.label +
-                        "」的同步权限？设备上的本地内容会保留。",
-                    )
-                  )
-                    void run(async () => {
-                      await deviceRequest(server, "revoke", token, {
-                        id: device.id,
-                      });
-                      await refresh();
-                      say("已撤销授权");
-                    });
-                }}
-              >
-                撤销授权
-              </button>
-            </div>
-          ))}
         </div>
       </div>
     </>
