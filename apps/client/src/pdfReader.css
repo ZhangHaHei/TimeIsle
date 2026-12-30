@@ -1,0 +1,94 @@
+.pdf-reader {
+  margin-top: 12px;
+  background: var(--bg);
+  padding: 12px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.pdf-reader small {
+  display: block;
+  margin: 5px 0;
+  color: var(--muted);
+}
+.pdf-reader button {
+  color: var(--accent);
+  padding: 8px;
+  min-height: 40px;
+}
+.pdf-reader button:disabled {
+  opacity: 0.5;
+}
+.pdf-reader bdi,
+.pdf-results span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.pdf-head,
+.pdf-pager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.pdf-head button,
+.pdf-pager button,
+.pdf-results b {
+  flex: none;
+}
+.pdf-pager select {
+  max-width: 140px;
+  text-align: center;
+  margin: 4px 0;
+}
+.pdf-reader canvas {
+  display: block;
+  width: 100%;
+  background: white;
+}
+.pdf-text,
+.pdf-results {
+  max-height: 28vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.pdf-results {
+  max-height: 19vh;
+}
+.pdf-results button {
+  width: 100%;
+  justify-content: flex-start;
+}
+.pdf-results [aria-current] {
+  background: var(--soft);
+}
+.pdf-text {
+  position: relative;
+  padding: 12px;
+  background: var(--paper);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  user-select: text;
+  line-height: 1.7;
+}
+.pdf-reader mark {
+  background: #ffe19b;
+  color: #51380b;
+}
+
+.pdf-reader pre {
+  white-space: pre-wrap;
+  max-height: 24vh;
+  overflow: auto;
+  font-size: 12px;
+}
+.pdf-reader summary {
+  cursor: pointer;
+  padding: 8px 0;
+}
+.pdf-reader .pdf-text {
+  overflow-wrap: anywhere;
+}
+.pdf-reader > button {
+  max-width: 100%;
+}

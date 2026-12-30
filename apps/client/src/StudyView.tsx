@@ -29,6 +29,7 @@ import {
 } from "./study";
 import { WebPreview } from "./ReadingControls";
 import { positionedUrl } from "./readingTools";
+import { PdfReader } from "./PdfReader";
 import "./study.css";
 
 function field(p?: ReadingPosition, n = p?.value) {
@@ -214,6 +215,15 @@ export function StudyView({
           <FileList files={item.files} />
         </details>
       )}
+      <PdfReader
+        files={item.files ?? []}
+        position={pos}
+        remember={(p) => {
+          restore(p);
+          setSection(sections[0]);
+          fail("");
+        }}
+      />
       <div className="study-tabs">
         {sections.map((s) => (
           <button
