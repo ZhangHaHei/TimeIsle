@@ -601,7 +601,7 @@ test("S03 选边不能复活此前删除且无改动的历史记录", () => {
   assert.doesNotMatch(plan.conflicts[0].remote, /deleted/);
 });
 
-test("S04e 同空间已核对的版本支持编号引用，旧服务保留全量上传，回执仍按原文核对", async (t) => {
+test("S04h 同空间已核对的版本支持编号引用，旧服务保留全量上传，回执仍按原文核对", async (t) => {
   const base = seed();
   base.items.push(
     make("笔记", "固定原文", { note: "不重复上传".repeat(14000) }),

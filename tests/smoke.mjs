@@ -96,6 +96,7 @@ try {
   await momentSmoke(browser, url);
   await readingSmoke(browser, url);
   await pdfSmoke(browser, url);
+  await pdfSmoke(browser, "https://preview.invalid/");
   const first = await context.newPage();
   first.setDefaultTimeout(5000);
   const legacy = {

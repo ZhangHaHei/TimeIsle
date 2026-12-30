@@ -1,9 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import {
-  AnnotationMode,
-  type PDFDocumentProxy,
-  type RenderTask,
-} from "pdfjs-dist";
+import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { ItemFile } from "./files";
 import type { ReadingPosition } from "./model";
 import { useFileCache } from "./FileCache";
@@ -22,6 +18,7 @@ function PagePreview({ pdf, page }: { pdf: PDFDocumentProxy; page: number }) {
     void pdf
       .getPage(page)
       .then(async (p) => {
+        const { AnnotationMode } = await import("./pdfEngine");
         if (!active) return;
         const original = p.getViewport({ scale: 1 });
         const scale = Math.min(1440 / original.width, 1920 / original.height);

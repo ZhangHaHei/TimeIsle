@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 // Synthetic three-page document, with a vector-only final page. Map QXYZ to Chinese glyphs.
-function sample() {
+export function samplePdf() {
   const stream = (body) =>
     "<< /Length " +
     Buffer.byteLength(body) +
@@ -76,11 +76,26 @@ end`),
 export async function pdfSmoke(browser, url) {
   const p = await browser.newPage({ viewport: { width: 375, height: 820 } });
   p.setDefaultTimeout(8000);
+  const hosted = url === "https://preview.invalid/";
   const calls = [],
-    errors = [];
+    errors = [],
+    engines = [];
 
   p.on("pageerror", (e) => errors.push(e.message));
   await p.route(/^https?:/, (route) => {
+    const resource = new URL(route.request().url());
+    if (
+      hosted &&
+      resource.origin === new URL(url).origin &&
+      (resource.pathname === "/" ||
+        /^\/assets\/[\w-]+\.(js|css)$/.test(resource.pathname))
+    ) {
+      if (resource.pathname.startsWith("/assets/pdfEngine-"))
+        engines.push(resource.pathname);
+      const name =
+        resource.pathname === "/" ? "/index.html" : resource.pathname;
+      return route.fulfill({ path: "apps/client/dist" + name });
+    }
     calls.push(route.request().url());
     return route.abort();
   });
@@ -99,7 +114,7 @@ export async function pdfSmoke(browser, url) {
     project: "",
     created: "2020-01-01",
     files: [
-      { name: "synth.PDF", body: sample() },
+      { name: "synth.PDF", body: samplePdf() },
       { name: "invalid.pdf", body: Buffer.from("%PDF-1.7").toString("base64") },
     ],
   };
@@ -123,6 +138,7 @@ export async function pdfSmoke(browser, url) {
     await p.locator(".shelf-entry .progress-line").click();
   };
   await visit();
+  assert.deepEqual(engines, [], "reader loaded before choosing a PDF");
   assert.equal(await d.locator(".pdf-text,canvas").count(), 0);
   await press("阅读 synth.PDF");
   await press("关闭阅读");
@@ -143,6 +159,7 @@ export async function pdfSmoke(browser, url) {
     console.log(await d.locator(".pdf-reader").innerText(), errors);
     throw e;
   }
+  assert.equal(engines.length, hosted ? 1 : 0);
   await field.fill("阻抗匹配");
   await d.getByText("1 页匹配", { exact: false }).waitFor();
   await d.locator(".pdf-results button").click();
@@ -182,6 +199,8 @@ export async function pdfSmoke(browser, url) {
   assert.deepEqual(errors, []);
   await p.close();
   console.log(
-    "PASS standalone offline PDF, cancel, malformed input, search, highlight, vector preview, progress, restart",
+    "PASS " +
+      (hosted ? "on-demand web" : "standalone offline") +
+      " PDF, cancel, malformed input, search, highlight, vector preview, progress, restart",
   );
 }

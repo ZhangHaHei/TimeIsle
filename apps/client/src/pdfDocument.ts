@@ -1,6 +1,5 @@
 /// <reference types="vite/client" />
-import { getDocument, PDFWorker, type PDFDocumentProxy } from "pdfjs-dist";
-import InlineWorker from "pdfjs-dist/build/pdf.worker.min.mjs?worker&inline";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import { pdfBytes, pdfLimits, pageBuffer } from "./pdfText";
 import type { ItemFile } from "./files";
 
@@ -13,6 +12,14 @@ export async function readPdf(
   progress: (status: string) => void,
 ): Promise<Book> {
   const data = await pdfBytes(file, remote);
+  signal.throwIfAborted();
+  progress("正在加载 PDF 阅读器…");
+  const { getDocument, PDFWorker, InlineWorker } =
+    await import("./pdfEngine").catch(() => {
+      throw Error(
+        "无法加载 PDF 阅读器。请检查网络后刷新页面，或使用离线单文件版。",
+      );
+    });
   signal.throwIfAborted();
   // An explicit worker port also works from file:// without loading a second file.
   const port = new InlineWorker();

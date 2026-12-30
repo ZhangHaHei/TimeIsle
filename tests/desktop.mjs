@@ -4,6 +4,8 @@ import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { launch } from "./windowsDriver.mjs";
+import { samplePdf } from "./pdfSmoke.mjs";
+import { docx, pptx, xlsx } from "./officeSamples.mjs";
 const id = "跨进程练琴 " + Date.now();
 
 // Throwaway profiles can contain a link to a prior loopback port.
@@ -131,6 +133,20 @@ await launch(async (p, click) => {
     await click("资料库");
     await click("新增资料");
     await form.getByLabel("标题或想法").fill("资料 " + id);
+    await form.getByLabel("选择附件").setInputFiles([
+      {
+        name: "样书.pdf",
+        mimeType: "application/pdf",
+        buffer: Buffer.from(samplePdf(), "base64"),
+      },
+      ...Object.entries({ docx, pptx, xlsx }).map(([ext, buffer]) => ({
+        name: "样本." + ext,
+        mimeType: "application/octet-stream",
+        buffer,
+      })),
+    ]);
+    for (const ext of ["docx", "pptx", "xlsx"])
+      await form.getByText("样本." + ext, { exact: true }).waitFor();
     await click("保存");
     await p
       .locator(".shelf-entry")
@@ -396,8 +412,45 @@ await launch(async (p, click) => {
       .locator(".find-results b")
       .getByText("多文件 " + id, { exact: true })
       .waitFor();
+    await dialog.getByLabel("全局搜索").fill("极光 上弦月 日食");
+    const result = dialog
+      .locator(".find-results")
+      .getByText("资料 " + id, { exact: true });
+    await result.waitFor();
     await click("关闭附件正文搜索");
+    await result.waitFor({ state: "hidden" });
     await click("关闭");
+    await click("资料库");
+    await p
+      .locator(".shelf-entry")
+      .filter({ hasText: "资料 " + id })
+      .locator(".progress-line")
+      .click();
+    await click("阅读 样书.pdf");
+    const field = dialog.getByLabel("在这份 PDF 中查找");
+    await field.fill("阻抗匹配");
+    await dialog.locator(".pdf-results button").click();
+    assert.equal(
+      await dialog.locator(".pdf-text mark").innerText(),
+      "阻抗匹配",
+    );
+    await click("填入第 2 页进度");
+    assert.equal(await dialog.getByLabel("当前位置").inputValue(), "2");
+    await click("保存学习记录");
+    await dialog.waitFor({ state: "hidden" });
+    await p.locator('main[aria-busy="false"]').waitFor();
+    await p.reload();
+    await click("资料库");
+    await p
+      .locator(".shelf-entry")
+      .filter({ hasText: "资料 " + id })
+      .locator(".progress-line")
+      .click();
+    assert.equal(await dialog.getByLabel("当前位置").inputValue(), "2");
+    await click("取消");
+    console.log(
+      "PASS: WebView2 native Office originals and PDF search, highlight, saved page after reload",
+    );
     console.log(
       "PASS: Windows moment preset after reload and on-demand local Markdown file search",
     );

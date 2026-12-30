@@ -2,6 +2,8 @@
 
 把突然想到的一件事记下来，在有空时动手做，下次从上次停下的地方继续。
 
+**当前为基于 0.5.1 的开发预览。** 稳定体验版见 [main](https://github.com/ZhangHaHei/TimeIsle/tree/main)。本分支可试用单份 PDF 阅读与搜索、Office 附件正文检索、本机待同步状态和记录增量上传。选择 PDF 后网页才加载阅读器，离线 HTML 已内置阅读器。增量上传需要支持该功能的服务器，旧服务继续使用已有传输方式。建议用独立浏览器配置和合成资料试用。
+
 **0.5.1 体验版支持 Windows、Android QA 与 Web。** 克隆仓库后，在项目根目录依次运行 `npm ci` 和 `npm run build`，再双击生成的 `TimeIsle.html` 即可离线体验。
 
 ![时光屿桌面端](docs/preview/1440.png)

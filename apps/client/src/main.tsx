@@ -1436,7 +1436,7 @@ function App({ workspace }: { workspace: Workspace }) {
       return (
         <section>
           {controls.settings}
-          <small>时光屿 · v{appVersion}</small>
+          <small>时光屿 · 开发预览（基于 v{appVersion}）</small>
           {androidAlerts}
           {signals.control}
           {hosted && (
