@@ -17,6 +17,7 @@ import { competingSessions } from "./competingSessions";
 import {
   elapsed,
   type Data,
+  type Item,
   type Log,
   type Snapshot,
   type SyncPoint,
@@ -189,6 +190,7 @@ async function decodeHead(
   opts: Options,
   defer?: (key: string) => boolean,
 ) {
+  if (result.records !== undefined) throw Error("服务器返回了未请求的增量记录");
   if (result.parts !== undefined && result.parts !== "image-v1")
     throw Error("图片传输格式不兼容");
   const value = result.parts
@@ -228,6 +230,54 @@ function recordManifest(data: Snapshot, base: Snapshot) {
   };
 }
 const wireSize = (v: unknown) => new Blob([JSON.stringify(v)]).size;
+
+// Never resolve a reference against unsaved edits or against another workspace.
+// Verify the complete ordered wire snapshot before fetching any referenced files.
+async function restoreRecords(
+  result: Awaited<ReturnType<typeof request>>,
+  point: SyncPoint,
+) {
+  const { space, revision, data, parts } = result;
+  if (
+    !result.recordsSupported ||
+    result.records !== "id-v1" ||
+    result.baseRevision !== point.revision ||
+    space !== point.space ||
+    revision < point.revision ||
+    (parts !== undefined && parts !== "image-v1") ||
+    !data ||
+    typeof data !== "object" ||
+    Array.isArray(data) ||
+    typeof result.sha256 !== "string" ||
+    !/^[0-9a-f]{64}$/.test(result.sha256)
+  )
+    return;
+  const rows = { ...data };
+  for (const key of ["items", "logs"] as const) {
+    const base = point.base[key];
+    if (!Array.isArray(rows[key]) || !Array.isArray(base)) return;
+    const known = new Map<string, Item | Log>();
+    for (const row of base) known.set(row.id, row);
+    if (known.size !== base.length) return;
+    const seen = new Set<string>();
+    const expanded = [];
+    for (const value of rows[key]) {
+      const row = typeof value === "string" ? known.get(value) : value;
+      if (typeof row?.id !== "string" || seen.has(row.id)) return;
+      seen.add(row.id);
+      expanded.push(row);
+    }
+    rows[key] = expanded;
+  }
+  const encoded = new TextEncoder().encode(
+    canonical({ space, revision, data: rows, parts }),
+  );
+  const hash = await crypto.subtle.digest("SHA-256", encoded);
+  const hex = Array.from(new Uint8Array(hash), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  if (hex === result.sha256) return rows;
+}
 
 export async function exchange(
   endpoint: string,
@@ -297,7 +347,30 @@ export async function exchange(
       if (Object.keys(uploads).length) payload.originals = uploads;
     }
   }
-  const result = await request(endpoint, token, payload, signal);
+  const point = !write && opts.device?.local?.sync;
+  const base =
+    point &&
+    point.endpoint === endpoint &&
+    Number.isSafeInteger(point.revision) &&
+    point.revision > 0 &&
+    globalThis.crypto?.subtle
+      ? point
+      : undefined;
+  let result = await request(
+    endpoint,
+    token,
+    payload,
+    signal,
+    base ? "?recordsFrom=" + base.revision : "",
+  );
+  if (base && result.records !== undefined) {
+    const data = await restoreRecords(result, base).catch(() => undefined);
+    signal?.throwIfAborted();
+    // Retry once without the hint. A second manifest must never be trusted.
+    result = data
+      ? { ...result, data, records: undefined }
+      : await request(endpoint, token, undefined, signal);
+  }
   if ((result.data === null) !== (result.revision === 0))
     throw Error("服务器返回的工作区格式无效");
   const device = opts.device;

@@ -444,6 +444,43 @@ def expand_records(envelope: dict, current: dict | None) -> None:
             seen.add(key)
 
 
+def record_download(head: dict, previous: dict, base: int) -> dict:
+    """Compact the wire rows, retaining the ordinary image and file transport."""
+    data = head["data"]
+    reduced = dict(data)
+    saved = 0
+    for field in ("items", "logs"):
+        rows = previous[field]
+        known = {row["id"]: row for row in rows}
+        if len(known) != len(rows):
+            return head
+        out = []
+        for row in data[field]:
+            key = row["id"]
+            # Packed images are intentionally sent as ordinary part descriptors.
+            # Only exact matches with the prior *unpacked* row may use a reference.
+            if row == known.get(key):
+                out.append(key)
+                if saved < 160:
+                    encoded = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+                    saved += len(encoded.encode()) - len(json.dumps(key, ensure_ascii=False).encode())
+            else:
+                out.append(row)
+        reduced[field] = out
+
+    # The fields below add < 150 bytes, even for the largest supported revision.
+    if saved < 160:
+        return head
+    # Item metrics may be 1.0 in Python but JSON.stringify encodes them as 1.
+    # Any other disagreement in canonical encodings causes a full read on the client.
+    items = [{k: int(v) if isinstance(v, float) and v.is_integer() else v
+              for k, v in row.items()} for row in data["items"]]
+    canonical = json.dumps({**head, "data": {**data, "items": items}}, sort_keys=True,
+                           ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return {**head, "data": reduced, "records": "id-v1", "baseRevision": base,
+            "sha256": hashlib.sha256(canonical.encode()).hexdigest()}
+
+
 class Commit(Strict):
     space: str
     revision: int = Field(ge=0)
@@ -553,7 +590,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
                 return name
         raise HTTPException(401, "unauthorized")
 
-    def transact(name: str, accept: str, body: bytearray | None = None):
+    def transact(name: str, accept: str, body: bytearray | None = None, base: int = 0):
         with closing(sqlite3.connect(path, timeout=10)) as db, db:
             if body is not None:
                 db.execute("BEGIN IMMEDIATE")
@@ -622,9 +659,26 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
                         (SELECT sum(length(cast(payload AS blob))) FROM versions) FROM originals""").fetchone()
                     if total > ARCHIVE_BUDGET:
                         raise HTTPException(413, "archive_capacity")
-        return image_parts.response(
+            prior = None
+            if body is None and 0 < base <= revision:
+                if base == revision:
+                    prior = raw
+                else:
+                    row = db.execute("SELECT payload FROM versions WHERE owner=? AND revision=?",
+                                     (name, base)).fetchone()
+                    if row:
+                        prior = row[0]
+        head = image_parts.response(
             {"space": name, "revision": revision, "data": current}, accept
         )
+        if prior is not None:
+            try:
+                previous = current if base == revision else json.loads(prior)
+                return record_download(head, previous, base)
+            except (ValueError, TypeError, KeyError, RecursionError, OverflowError):
+                # Missing or unusable history must not block a valid ordinary read.
+                pass
+        return head
 
     @api.get("/api/v1/workspace/history")
     def history(name: str = Depends(owner)):
@@ -666,7 +720,10 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
 
     @api.get("/api/v1/workspace")
     def read(request: Request, name: str = Depends(owner)):
-        return transact(name, request.headers.get("accept", ""))
+        # Query only the revision. The owner always comes from the verified token.
+        hint = request.query_params.get("recordsFrom", "")
+        base = int(hint) if 0 < len(hint) <= 16 and hint.isascii() and hint.isdecimal() else 0
+        return transact(name, request.headers.get("accept", ""), base=base)
 
     async def bounded(request: Request, limit: int):
         buffer = bytearray()
