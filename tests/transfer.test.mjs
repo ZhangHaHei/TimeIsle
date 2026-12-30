@@ -600,3 +600,60 @@ test("S03 选边不能复活此前删除且无改动的历史记录", () => {
   assert.deepEqual(plan.candidates, [moved]);
   assert.doesNotMatch(plan.conflicts[0].remote, /deleted/);
 });
+
+test("S04e 同空间已核对的版本支持编号引用，旧服务保留全量上传，回执仍按原文核对", async (t) => {
+  const base = seed();
+  base.items.push(
+    make("笔记", "固定原文", { note: "不重复上传".repeat(14000) }),
+  );
+  const endpoint = "https://example.org",
+    point = { endpoint, space: "one", revision: 7, base };
+  const updated = structuredClone(base);
+  updated.items[0].title = "更改一条任务";
+  updated.items.splice(1, 1);
+  updated.items.push(make("笔记", "本次新增"));
+  updated.logs.reverse();
+  const local = checkpoint(base, updated, point);
+  let support = false,
+    mismatch = false;
+  const bodies = [];
+  t.mock.method(globalThis, "fetch", async (_, opts) => {
+    const put = opts.method === "PUT";
+    if (put) bodies.push(opts.body);
+    const headers = {
+      "X-TimeIsle-Schema": "2",
+      "X-TimeIsle-Planning": "1",
+      "X-TimeIsle-Tags": "1",
+      ...(support ? { "X-TimeIsle-Records": "1" } : {}),
+    };
+    return Response.json(
+      {
+        space: "one",
+        revision: put ? 8 : 7,
+        data: put && !mismatch ? updated : base,
+      },
+      { headers },
+    );
+  });
+  const run = () => syncOnce(local, "token", new AbortController().signal);
+  await run();
+  assert.deepEqual(
+    JSON.parse(bodies[0]).data,
+    JSON.parse(JSON.stringify(updated)),
+  );
+  support = true;
+  const saved = await run();
+  const reduced = JSON.parse(bodies[1]);
+  assert.equal(reduced.records, "id-v1");
+  assert.equal(reduced.data.items[0].title, updated.items[0].title);
+  assert.equal(reduced.data.items.at(-2), base.items.at(-1).id);
+  assert.deepEqual(
+    reduced.data.logs,
+    updated.logs.map((l) => l.id),
+  );
+  assert.ok(Buffer.byteLength(bodies[1]) < Buffer.byteLength(bodies[0]) / 10);
+  assert.equal(saved.local.sync.revision, 8);
+  mismatch = true;
+  await assert.rejects(run(), /回执/);
+  assert.equal(local.local.sync.revision, 7);
+});

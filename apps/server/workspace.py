@@ -419,6 +419,31 @@ class Snapshot(Strict):
         return self
 
 
+def expand_records(envelope: dict, current: dict | None) -> None:
+    """Resolve only top-level row IDs against the locked revision for this owner."""
+    data = envelope.get("data")
+    if (envelope.pop("records") != "id-v1" or "parts" in envelope
+            or not current or not isinstance(data, dict)):
+        raise ValueError("invalid record manifest")
+    for field in ("items", "logs"):
+        rows = data.get(field)
+        if not isinstance(rows, list):
+            raise ValueError("missing record list")
+        known = {row["id"]: row for row in current[field]}
+        if len(known) != len(current[field]):
+            raise ValueError("ambiguous base")
+        seen = set()
+        for index, row in enumerate(rows):
+            if isinstance(row, str):
+                if row not in known:
+                    raise ValueError("unknown record")
+                row = rows[index] = known[row]
+            key = row.get("id") if isinstance(row, dict) else None
+            if not isinstance(key, str) or key in seen:
+                raise ValueError("invalid or duplicate record")
+            seen.add(key)
+
+
 class Commit(Strict):
     space: str
     revision: int = Field(ge=0)
@@ -507,12 +532,14 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         allow_methods=["GET", "PUT", "POST"],
         allow_headers=["Authorization", "Content-Type"],
         expose_headers=["X-TimeIsle-Schema", "X-TimeIsle-Tags", "X-TimeIsle-Files", "X-TimeIsle-Originals",
-                        "X-TimeIsle-Planning", "X-TimeIsle-Study", "X-TimeIsle-Focus", "X-TimeIsle-Version"],
+                        "X-TimeIsle-Planning", "X-TimeIsle-Study", "X-TimeIsle-Focus", "X-TimeIsle-Version",
+                        "X-TimeIsle-Records"],
     )
 
     def owner(response: Response, auth: HTTPAuthorizationCredentials | None = Depends(bearer)):
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-TimeIsle-Schema"] = "2"
+        response.headers["X-TimeIsle-Records"] = "1"
         response.headers["X-TimeIsle-Tags"] = "1"
         response.headers["X-TimeIsle-Files"] = "1"
         response.headers["X-TimeIsle-Originals"] = "1"
@@ -543,10 +570,13 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
                     uploads = value.pop("originals", {})
                     if uploads:
                         image_parts.purge(db)
-                    if "parts" in value:
+                    if "parts" in value or "records" in value:
                         if value.get("space") != name or value.get("revision") != revision:
                             raise HTTPException(409, "revision_changed")
-                        value = image_parts.unpack(db, name, current, value, used)
+                        if "records" in value:
+                            expand_records(value, current)
+                        else:
+                            value = image_parts.unpack(db, name, current, value, used)
                     commit = Commit.model_validate(value)
                 except (ValueError, RecursionError, OverflowError):
                     raise HTTPException(422, "invalid_workspace") from None

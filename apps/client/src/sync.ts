@@ -45,6 +45,7 @@ export function endpointOf(input: string) {
   return u.origin;
 }
 export type Head = {
+  recordsSupported?: boolean;
   deferred?: string[];
   schema?: number;
   tagsSupported?: boolean;
@@ -61,6 +62,8 @@ export type Head = {
 export class RetrySync extends Error {}
 
 type Write = {
+  // Only the just-read, matching server head may supply references.
+  recordBase?: Snapshot;
   space: string;
   revision: number;
   data: Snapshot;
@@ -148,6 +151,7 @@ async function request(
   return {
     ...result,
     schema,
+    recordsSupported: response.headers.get("X-TimeIsle-Records") === "1",
     originalsSupported: response.headers.get("X-TimeIsle-Originals") === "1",
     filesSupported: response.headers.get("X-TimeIsle-Files") === "1",
     focusSupported: response.headers.get("X-TimeIsle-Focus") === "1",
@@ -209,6 +213,21 @@ async function decodeHead(
   return data;
 }
 
+// Entries are ordered exactly as in a full snapshot. Missing IDs are removals.
+// Use whole rows for edits so clearing an optional field also round-trips.
+function recordManifest(data: Snapshot, base: Snapshot) {
+  function compact<T extends { id: string }>(rows: T[], prior: T[]) {
+    const byId = new Map(prior.map((row) => [row.id, row]));
+    return rows.map((row) => (same(row, byId.get(row.id)) ? row.id : row));
+  }
+  return {
+    ...data,
+    items: compact(data.items, base.items),
+    logs: compact(data.logs, base.logs),
+  };
+}
+const wireSize = (v: unknown) => new Blob([JSON.stringify(v)]).size;
+
 export async function exchange(
   endpoint: string,
   token: string,
@@ -234,9 +253,22 @@ export async function exchange(
     const { space, revision } = write;
     const raw = { space, revision, data: snapshot(write.data) };
     payload = raw;
+    let size = wireSize(raw);
+    if (size > LIMIT) throw Error("工作区超过 32 MiB，无法同步");
+    if (write.recordBase && revision > 0) {
+      const reduced = {
+        space,
+        revision,
+        records: "id-v1",
+        data: recordManifest(raw.data, write.recordBase),
+      };
+      const bytes = wireSize(reduced);
+      if (bytes < size) {
+        payload = reduced;
+        size = bytes;
+      }
+    }
     if (write.incremental) {
-      if (new Blob([JSON.stringify(raw)]).size > LIMIT)
-        throw Error("工作区超过 32 MiB，无法同步");
       const packed = await packImages(raw.data);
       if (packed.parts.size && packed.parts.size <= 2048) {
         const manifest = {
@@ -245,7 +277,7 @@ export async function exchange(
           data: packed.data,
           parts: "image-v1",
         };
-        if (new Blob([JSON.stringify(manifest)]).size <= LIMIT) {
+        if (wireSize(manifest) < size) {
           await sendImages(
             packed.parts,
             partClient(endpoint, token, write, signal),
@@ -299,6 +331,7 @@ export async function exchange(
     data,
     ...(deferred.length ? { deferred } : {}),
     schema: result.schema,
+    recordsSupported: result.recordsSupported,
     tagsSupported: result.tagsSupported,
     planningSupported: result.planningSupported,
     studySupported: result.studySupported,
@@ -1138,6 +1171,7 @@ export async function syncOnce(
         {
           space,
           revision: head.revision,
+          recordBase: head.recordsSupported ? head.data : undefined,
           incremental: head.incremental,
           filesSupported: head.filesSupported,
           originalsSupported: head.originalsSupported,

@@ -70,6 +70,38 @@ class Server:
 
 
 class WorkspaceTest(unittest.TestCase):
+    def test_ordered_record_delta_is_revision_scoped_and_history_stays_complete(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as s:
+            key, other = s.keys[0], s.keys[2]
+            def item(name):
+                return dict(id=name, kind="笔记", title=name, note="完整正文", date="", min=0,
+                            dir="", pool="", done=False, repeat=False, energy=1, project="",
+                            created="2026-12-28")
+            payload = dict(items=[item("a"), item("b"), item("c")], logs=[], timer=None,
+                           dirs=[], pools=[], dark=False)
+            self.assertEqual(s.call(key, dict(space="one", revision=0, data=payload))[0], 200)
+            private = dict(payload, items=[item("private")])
+            self.assertEqual(s.call(other, dict(space="two", revision=0, data=private))[0], 200)
+            edit = dict(item("a"), title="已修改")
+            body = dict(space="one", revision=1, records="id-v1",
+                        data=dict(payload, items=["c", edit, item("d")]))
+            for rows in (["private"], ["a", "a"], [edit, "a"], ["missing"], [None]):
+                bad = dict(body, data=dict(payload, items=rows))
+                self.assertEqual(s.call(key, bad)[0], 422)
+            for bad in (dict(body, records="v99"), dict(body, parts="image-v1"),
+                        dict(body, data=dict(payload, logs=["a"]))):
+                self.assertEqual(s.call(key, bad)[0], 422)
+            self.assertEqual(s.call(key, dict(body, space="two"))[0], 409)
+            self.assertEqual(s.call(key)[1]["data"], payload)
+            result = s.call(key, body)
+            expected = dict(payload, items=[item("c"), edit, item("d")])
+            self.assertEqual(result, (200, dict(space="one", revision=2, data=expected)))
+            self.assertEqual(s.call(key, body)[0], 409)
+            self.assertEqual(s.call(key, dict(body, revision=2)), result)
+            self.assertEqual(s.call(key, suffix="/history/1")[1]["data"], payload)
+            self.assertEqual(s.call(key, suffix="/history/2")[1]["data"], expected)
+            self.assertEqual(s.call(other)[1]["data"], private)
+
     def test_timer_race_and_finished_session(self):
         with tempfile.TemporaryDirectory() as root, Server(root) as s:
             items = [dict(id=name, kind="待办", title=name, note="", date="", min=15,

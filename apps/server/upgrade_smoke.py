@@ -17,6 +17,7 @@ if __name__ == "__main__":
     parser.add_argument("--capture-cache", action="store_true")
     parser.add_argument("--project-focus", action="store_true")
     parser.add_argument("--study", action="store_true")
+    parser.add_argument("--record-delta", action="store_true")
     parser.add_argument("--recurring", action="store_true")
     parser.add_argument("--manager", action="store_true")
     parser.add_argument("--trash", action="store_true")
@@ -61,6 +62,8 @@ if __name__ == "__main__":
                 os.environ, SMOKE_URL=server.url, SMOKE_KEY=server.keys[0], OTHER_KEY=server.keys[1]
             )
             command = ["node", script]
+            if options.record_delta:
+                command = ["node", "--import", "tsx", "tests/recordDelta.mjs"]
             if options.windows_timers:
                 if script != "tests/timerConflict.mjs":
                     parser.error("--windows-timers requires the dedicated timer scenario")

@@ -316,6 +316,9 @@ export function Transfer({
         {
           space: head.space,
           revision: head.revision,
+          recordBase: head.recordsSupported
+            ? (head.data ?? undefined)
+            : undefined,
           incremental: head.incremental,
           filesSupported: head.filesSupported,
           originalsSupported: head.originalsSupported,
