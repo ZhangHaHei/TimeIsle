@@ -159,10 +159,13 @@ export function useTextSearch(data: Data) {
       ) : (
         <>
           <button onClick={scan}>搜索本机附件正文</button>
-          <small>仅本次 · TXT / MD · 单件 1 MiB，合计 8 MiB</small>
+          <small>
+            仅本次 · TXT / MD / DOCX / PPTX / XLSX · 单件 1 MiB，合计 8
+            MiB。Office 文档中的隐藏页和单元格也可能被检索。
+          </small>
         </>
       )}
     </div>
   ) : null;
-  return { control, bodies: ready?.bodies };
+  return { control, bodies: ready?.bodies, sources: ready?.sources };
 }

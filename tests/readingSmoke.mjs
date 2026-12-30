@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { docx, pptx, xlsx } from "./officeSamples.mjs";
 
 export async function readingSmoke(browser, url) {
   const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -38,6 +39,9 @@ export async function readingSmoke(browser, url) {
     url: href,
     tags: ["天文"],
     files: [
+      { name: "观测计划.docx", body: docx.toString("base64") },
+      { name: "课件.pptx", body: pptx.toString("base64") },
+      { name: "资料.xlsx", body: xlsx.toString("base64") },
       { name: "notes.md", body: Buffer.from("蓝色星团").toString("base64") },
       { name: "guide.pdf", body: Buffer.from("%PDF-1.7").toString("base64") },
     ],
@@ -121,15 +125,50 @@ export async function readingSmoke(browser, url) {
   assert.equal(await dialog.locator(".find-results b").count(), 0);
   await press("搜索本机附件正文");
   await dialog.locator(".find-results b").getByText("夜读").waitFor();
+  await dialog.getByText("正文命中 · notes.md", { exact: true }).waitFor();
+  await search.fill("极光 上弦月 日食 #天文");
+  await dialog
+    .getByText("正文命中 · 观测计划.docx、课件.pptx、资料.xlsx", {
+      exact: true,
+    })
+    .waitFor();
+  await dialog.locator(".find-results b").getByText("夜读").waitFor();
+  await dialog.getByText("已读 4 个").waitFor();
   await dialog.getByText("跳过 1 个").click();
   await dialog.getByText("guide.pdf · 不支持").waitFor();
   assert.ok(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
   await press("关闭附件正文搜索");
   assert.equal(await dialog.locator(".find-results b").count(), 0);
+  // New originals are kept in IndexedDB separately from the legacy inline bytes.
+  await press("关闭");
+  await p.keyboard.press("Control+k");
+  await press("快速记录");
+  await dialog.getByLabel("标题或想法").fill("本机独立课件");
+  await dialog.getByLabel("选择附件").setInputFiles({
+    name: "月相.pptx",
+    mimeType:
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    buffer: pptx,
+  });
+  await dialog.locator(".file-list li").first().waitFor();
+  await press("保存");
+  await p.locator('main[aria-busy="false"]').waitFor();
+  await p.reload();
+  await p.locator("h1").waitFor();
+  await p.keyboard.press("Control+k");
+  await search.fill("下弦月");
+  assert.equal(await dialog.locator(".find-results b").count(), 0);
+  await press("搜索本机附件正文");
+  await dialog.getByText("正文命中 · 月相.pptx", { exact: true }).waitFor();
+  await dialog.locator(".find-results b").getByText("本机独立课件").waitFor();
+  await press("关闭");
+  await p.keyboard.press("Control+k");
+  await search.fill("下弦月");
+  assert.equal(await dialog.locator(".find-results b").count(), 0);
   assert.deepEqual(calls, [href, href]);
   assert.deepEqual(errors, []);
   await p.close();
   console.log(
-    "PASS opt-in text preview, no subresource requests, discard, draft protection, PDF location, reload and scoped file search",
+    "PASS opt-in text preview, no subresource requests, discard, draft protection, PDF location, reload, Office body matches and scoped file search",
   );
 }

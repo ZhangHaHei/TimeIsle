@@ -11,7 +11,7 @@ import {
   type Filters,
   type Hit,
 } from "./search";
-import { parseTags, fold, tagList, validTags } from "./tags";
+import { parseTags, fold, tagList, validTags, termsOf } from "./tags";
 import { locationTag, placeOptions } from "./moment";
 import "./search.css";
 
@@ -135,7 +135,7 @@ export function SearchView({
   const [cursor, point] = useState(-1);
   const [limit, extend] = useState(40);
   const results = useRef<HTMLDivElement>(null);
-  const { control, bodies } = useTextSearch(data);
+  const { control, bodies, sources } = useTextSearch(data);
   useEffect(() => {
     point(-1);
     extend(40);
@@ -158,6 +158,21 @@ export function SearchView({
     [index, filter, recent, today],
   );
   const visible = hits.slice(0, limit);
+  const matchedFiles = useMemo(() => {
+    const matched = new Map<string, string>();
+    const { terms } = termsOf(filter.query);
+    if (!sources || !terms.length) return matched;
+    for (const h of hits.slice(0, limit)) {
+      if (!("kind" in h.record)) continue;
+      const files = sources.get(h.record.id);
+      if (!files) continue;
+      const names = files
+        .filter((file) => terms.some((t) => file.text.includes(t)))
+        .map((f) => f.name);
+      if (names.length) matched.set(h.key, names.join("、"));
+    }
+    return matched;
+  }, [filter.query, hits, limit, sources]);
   const { query, kind, state, dir, tags, period, shortcut } = filter;
   const count = [kind, state, dir, period, ...tags].filter(Boolean).length;
   const empty = !count && !query && !shortcut;
@@ -347,6 +362,11 @@ export function SearchView({
             <span>{h.kind}</span>
             <div>
               <b>{h.record.title}</b>
+              {matchedFiles.has(h.key) && (
+                <small className="find-meta">
+                  正文命中 · {matchedFiles.get(h.key)}
+                </small>
+              )}
               {h.body && <small>{excerpt(h.body, query)}</small>}
               <small className="find-meta">
                 {[
