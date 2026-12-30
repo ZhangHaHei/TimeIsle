@@ -1,3 +1,6 @@
+import { officeText, isOffice } from "./officeText";
+import { officeBudget, OfficeError, type OfficeReason } from "./officeArchive";
+import { fold } from "./tags";
 import type { Item, ReadingPosition } from "./model";
 import { originalBlob, bytesOf } from "./files";
 import { webUrl } from "./library";
@@ -110,10 +113,11 @@ export async function fetchPreview(href: string, signal: AbortSignal) {
   }
 }
 
-type SkipReason = "仅云端" | "不支持" | "超出上限" | "读取失败";
+type SkipReason = "仅云端" | OfficeReason | "读取失败";
 export type TextScan = {
   items: Item[];
   bodies: Map<string, string>;
+  sources: Map<string, { name: string; text: string }[]>;
   count: number;
   skipped: { name: string; reason: SkipReason }[];
 };
@@ -122,17 +126,31 @@ export async function scanTextFiles(
   remote: Record<string, number>,
   signal: AbortSignal,
 ) {
-  const result: TextScan = { items, bodies: new Map(), count: 0, skipped: [] };
-  let remaining = sessionLimit;
+  const result: TextScan = {
+    items,
+    bodies: new Map(),
+    sources: new Map(),
+    count: 0,
+    skipped: [],
+  };
+  let remaining = sessionLimit,
+    output = sessionLimit;
+  const budget = officeBudget();
   const decoder = new TextDecoder("utf-8", { fatal: true });
+  let lastYield = performance.now();
   for (const item of items) {
     const content: string[] = [];
     for (const file of item.files ?? []) {
+      if (performance.now() - lastYield > 24) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        lastYield = performance.now();
+      }
       signal.throwIfAborted();
       const { name } = file;
       const skip = (reason: SkipReason) =>
         result.skipped.push({ name, reason });
-      if (!/\.(md|txt)$/i.test(name)) {
+      const office = isOffice(name);
+      if (!office && !/\.(md|txt)$/i.test(name)) {
         skip("不支持");
         continue;
       }
@@ -154,13 +172,20 @@ export async function scanTextFiles(
         const bytes =
           "body" in file
             ? bytesOf(atob(file.body))
-            : await (await originalBlob([file])).arrayBuffer();
-        const text = decoder.decode(bytes);
+            : new Uint8Array(await (await originalBlob([file])).arrayBuffer());
+        const text = office
+          ? await officeText(name, bytes, budget, signal)
+          : decoder.decode(bytes);
+        if (text.length > output) throw new OfficeError("超出上限");
+        output -= text.length;
         if (text.includes("\0")) throw Error();
         content.push(name + " · " + text);
+        const files = result.sources.get(item.id) ?? [];
+        files.push({ name, text: fold(text) });
+        result.sources.set(item.id, files);
         result.count++;
-      } catch {
-        skip("读取失败");
+      } catch (e) {
+        skip(e instanceof OfficeError ? e.reason : "读取失败");
       }
       signal.throwIfAborted();
     }
