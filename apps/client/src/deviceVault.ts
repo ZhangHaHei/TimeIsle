@@ -14,9 +14,13 @@ function context(point: Pick<Session, "endpoint" | "space">) {
   return encoder.encode(JSON.stringify([point.endpoint, point.space]));
 }
 
+// Prevent a late encryption callback or an old sign-out from modifying the
+// next user's saved logins. A new page starts a new module instance.
+let signedOut = false;
+
 // This database never enters the workspace, recovery points, exports or sync.
 async function transact(
-  update?: Entry | null,
+  update?: Entry | null | "exit",
   slot = 1,
 ): Promise<Entry | undefined> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -26,13 +30,17 @@ async function transact(
     req.onerror = () => reject(req.error);
   });
   try {
+    // Check after opening the database. All earlier transactions on this
+    // store finish before the exclusive login clear, including pending writes.
+    if (signedOut && update !== "exit") throw Error("此页面已退出");
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(
         "login",
         update === undefined ? "readonly" : "readwrite",
       );
       const store = tx.objectStore("login");
-      if (update) store.put(update, slot);
+      if (update === "exit") store.clear();
+      else if (update) store.put(update, slot);
       if (update === null) store.delete(slot);
       const request = store.get(slot);
       tx.oncomplete = () => resolve(request.result);
@@ -40,6 +48,17 @@ async function transact(
     });
   } finally {
     db.close();
+  }
+}
+
+export async function clearBrowserLogins() {
+  if (signedOut) throw Error("此页面已退出");
+  signedOut = true;
+  try {
+    await transact("exit");
+  } catch (error) {
+    signedOut = false;
+    throw error;
   }
 }
 

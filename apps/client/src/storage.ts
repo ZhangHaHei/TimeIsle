@@ -10,13 +10,26 @@ import {
 import { decode } from "./validate";
 import { seed, type Data } from "./model";
 
-export const legacyKey = "timeisle-prototype-v1";
+import {
+  browserLease,
+  BrowserExitError,
+  exitBrowserStore,
+  legacyKey,
+  revisionFloor,
+  type BrowserExitMode,
+} from "./browserExit";
+export { BrowserExitError, legacyKey };
 export const stale = "stale_revision";
 type Snapshot = [revision: number, payload: string];
 
 export interface Store {
   name: string;
   load(): Promise<Snapshot | null>;
+  exitBrowser?(
+    mode: BrowserExitMode,
+    revision: number,
+    saved: string,
+  ): Promise<void>;
   original?(key: string, share?: string): Promise<Blob | undefined>;
   originalSizes?(keys: string[]): Promise<Map<string, number>>;
   recover?(
@@ -188,6 +201,7 @@ export function saveFailure(reason: unknown) {
 }
 
 async function browserStore(): Promise<Store> {
+  const lease = await browserLease();
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open("timeisle", 1);
     req.onupgradeneeded = () => req.result.createObjectStore("workspace");
@@ -204,6 +218,10 @@ async function browserStore(): Promise<Store> {
   });
   const key = recovered ? recoveryKey : 1;
   return {
+    exitBrowser: lease
+      ? (mode, revision, saved) =>
+          lease(() => exitBrowserStore(db, recovered, mode, revision, saved))
+      : undefined,
     recover: recovered
       ? undefined
       : (_, payload, files) => recoverBrowser(db, payload, files),
@@ -261,6 +279,8 @@ async function browserStore(): Promise<Store> {
         const tx = db.transaction("workspace", "readwrite");
         const table = tx.objectStore("workspace");
         const active = table.count(recoveryKey);
+        const floor = expected === 0 ? table.get(revisionFloor) : null;
+        let next = expected + 1;
         const req = table.get(key);
         req.onsuccess = () => {
           if (
@@ -272,14 +292,19 @@ async function browserStore(): Promise<Store> {
             return;
           }
           try {
+            if (floor?.result !== undefined) {
+              next = floor.result + 1;
+              if (!Number.isSafeInteger(next) || next <= 1) throw stale;
+              table.delete(revisionFloor);
+            }
             saveOriginals(table, recovered, files);
-            table.put([expected + 1, payload], key);
+            table.put([next, payload], key);
           } catch (error) {
             reject(error);
             tx.abort();
           }
         };
-        tx.oncomplete = () => resolve(expected + 1);
+        tx.oncomplete = () => resolve(next);
         tx.onabort = () => reject(tx.error);
       }),
   };
@@ -319,8 +344,28 @@ export async function openWorkspace(store: Store, legacy: () => string | null) {
   }
   let pending = Promise.resolve();
   let dirty = false;
+  let exiting = false;
   return {
     name: store.name,
+    async exitBrowser(mode: BrowserExitMode) {
+      if (!store.exitBrowser)
+        throw new BrowserExitError(
+          "此环境无法安全清理。请分别退出管理与同步登录，关闭所有时光屿页面后检查站点数据。",
+        );
+      if (dirty)
+        throw new BrowserExitError("还有未保存的更改。请先保存到本机。");
+      if (exiting) throw new BrowserExitError("此页面正在退出或已经退出。");
+      exiting = true;
+      try {
+        await store.exitBrowser(mode, revision, saved);
+      } catch (e) {
+        exiting = e instanceof BrowserExitError && e.signedOut;
+        if (e instanceof BrowserExitError) throw e;
+        throw new BrowserExitError(
+          "退出未完成，请检查浏览器的存储权限后重试。",
+        );
+      }
+    },
     async originalSizes(keys: string[]) {
       if (!store.originalSizes) throw Error("本机存储不支持检查附件");
       return store.originalSizes(keys);
@@ -328,6 +373,7 @@ export async function openWorkspace(store: Store, legacy: () => string | null) {
     fresh,
     initial,
     save(data: Data) {
+      if (exiting) return Promise.reject(stale);
       const payload = JSON.stringify(data);
       dirty = true;
       // Sequence rapid edits. After a failed write the next full snapshot
