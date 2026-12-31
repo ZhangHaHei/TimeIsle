@@ -3,6 +3,27 @@ import { type Timer } from "./model";
 import { dueSignal, signalPlan } from "./focusSignals";
 
 const storageKey = "timeisle.focusSignals.v1";
+const privacyKey = "timeisle.notificationPrivacy.v1";
+function hideDetails() {
+  try {
+    return localStorage.getItem(privacyKey) === "on";
+  } catch {
+    return true;
+  }
+}
+let notification: Notification | null = null;
+
+// Only close the notification created by this document.
+export function closeFocusNotification() {
+  const active = notification;
+  notification = null;
+  try {
+    active?.close();
+  } catch {
+    // A revoked permission or unavailable desktop bridge must not block sign-out.
+  }
+}
+
 let audio: AudioContext | undefined;
 function prepare() {
   try {
@@ -46,7 +67,30 @@ export function useFocusSignals(
     null,
   );
   const last = useRef(0);
-  const notification = useRef<Notification | null>(null);
+  const [hidden, setHidden] = useState(hideDetails);
+  useEffect(() => {
+    if (native) return;
+    function onChange(event: StorageEvent) {
+      if (
+        event.key === null ||
+        (event.key === storageKey && event.newValue !== "on")
+      ) {
+        // A shared browser was cleared or another tab disabled these signals.
+        closeFocusNotification();
+        set(false);
+      }
+      if (event.key !== privacyKey) return;
+      closeFocusNotification();
+      setHidden(hideDetails());
+    }
+    window.addEventListener("storage", onChange);
+    window.addEventListener("pagehide", closeFocusNotification);
+    return () => {
+      window.removeEventListener("storage", onChange);
+      window.removeEventListener("pagehide", closeFocusNotification);
+      closeFocusNotification();
+    };
+  }, [native]);
   useEffect(() => {
     if (native || !enabled) return;
     window.addEventListener("pointerdown", prepare);
@@ -58,8 +102,7 @@ export function useFocusSignals(
   }, [enabled, native]);
   const { end, rest, overtime } = signalPlan(timer);
   useEffect(() => {
-    notification.current?.close();
-    notification.current = null;
+    closeFocusNotification();
     previous.current = null;
   }, [end, rest, enabled]);
   useEffect(() => {
@@ -80,8 +123,9 @@ export function useFocusSignals(
       Notification.permission === "granted"
     ) {
       try {
-        notification.current = new Notification("时光屿", {
-          body: event.text,
+        closeFocusNotification();
+        notification = new Notification("时光屿", {
+          body: hidden || hideDetails() ? "打开应用查看提醒" : event.text,
           tag: "timeisle-focus",
           silent: true,
         });
@@ -89,7 +133,17 @@ export function useFocusSignals(
         /* Not all webviews implement desktop notifications. */
       }
     }
-  }, [now, end, rest, overtime, enabled, native, toast]);
+  }, [now, end, rest, overtime, enabled, native, hidden, toast]);
+  function changePrivacy(value: boolean) {
+    closeFocusNotification();
+    try {
+      localStorage.setItem(privacyKey, value ? "on" : "off");
+      setHidden(value);
+    } catch {
+      setHidden(true);
+      toast("本次隐藏通知详情，未能保存设置");
+    }
+  }
   function change(value: boolean) {
     set(value);
     if (value && !native) prepare();
@@ -117,6 +171,21 @@ export function useFocusSignals(
               ? "请在设置开启系统通知。响铃与振动由「专注到点」通知类别控制。"
               : "仅本机生效。保持应用打开，浏览器可能限制后台提示音或通知。"}
           </small>
+        )}
+        {!native && permission !== null && (
+          <>
+            <label className="inline">
+              <input
+                type="checkbox"
+                checked={hidden}
+                onChange={(event) => changePrivacy(event.target.checked)}
+              />
+              隐藏通知详情
+            </label>
+            <small>
+              仅本机。开启后，后台通知只提示「打开应用查看提醒」，应用内仍显示专注与休息状态。
+            </small>
+          </>
         )}
         {enabled && !native && (
           <div className="inline">
