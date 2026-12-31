@@ -57,28 +57,32 @@ export async function browserLease() {
   return async (exit: () => Promise<void>) => {
     // Serialize upgrades. Two tabs trying to leave simultaneously must never
     // both surrender their shared lease and each think the other has closed.
-    await locks.request("timeisle-exit", { ifAvailable: true }, async (gate) => {
-      if (!gate) throw blocked();
-      await release();
-      try {
-        await locks.request(pageKey, { ifAvailable: true }, async (lock) => {
-          if (!lock) throw blocked();
-          await exit();
-        });
-      } catch (error) {
-        if (!(error instanceof BrowserExitError && error.signedOut)) {
-          try {
-            release = await holdPage(locks);
-          } catch {
-            throw new BrowserExitError(
-              "无法确认退出状态，请关闭其他页面，重新打开时光屿后检查登录与本机数据。",
-              true,
-            );
+    await locks.request(
+      "timeisle-exit",
+      { ifAvailable: true },
+      async (gate) => {
+        if (!gate) throw blocked();
+        await release();
+        try {
+          await locks.request(pageKey, { ifAvailable: true }, async (lock) => {
+            if (!lock) throw blocked();
+            await exit();
+          });
+        } catch (error) {
+          if (!(error instanceof BrowserExitError && error.signedOut)) {
+            try {
+              release = await holdPage(locks);
+            } catch {
+              throw new BrowserExitError(
+                "无法确认退出状态，请关闭其他页面，重新打开时光屿后检查登录与本机数据。",
+                true,
+              );
+            }
           }
+          throw error;
         }
-        throw error;
-      }
-    });
+      },
+    );
   };
 }
 

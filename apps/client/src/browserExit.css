@@ -1,0 +1,125 @@
+.browser-exit-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent);
+  font-size: 14px;
+  min-height: 40px;
+}
+.browser-exit-link:hover {
+  background: var(--soft);
+}
+.manager-status .exit-links {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.manager-status .exit-links svg {
+  width: 17px;
+  height: 17px;
+}
+.browser-exit {
+  display: grid;
+  gap: 14px;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.browser-exit p,
+.browser-exit label,
+.exit-receipt h1 {
+  margin: 0;
+}
+.browser-exit fieldset {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.browser-exit legend {
+  padding: 0 0 6px;
+  font-weight: 600;
+}
+.browser-exit fieldset label,
+.browser-exit .exit-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.browser-exit fieldset label {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 12px;
+}
+.browser-exit fieldset label:has(input:checked) {
+  background: var(--soft);
+  border-color: var(--accent);
+}
+.browser-exit input:is([type="radio"], [type="checkbox"]) {
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  padding: 0;
+  margin: 3px 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.browser-exit small {
+  color: var(--muted);
+  font-size: 13px;
+  display: block;
+  margin: 2px 0 0;
+}
+.browser-exit .exit-review,
+.browser-exit p[role="alert"] {
+  display: grid;
+  gap: 5px;
+  background: var(--wash);
+  border-radius: 11px;
+  padding: 12px;
+}
+.browser-exit .exit-review strong {
+  color: var(--gold);
+}
+.browser-exit .exit-export {
+  justify-self: start;
+  color: var(--accent);
+  background: var(--paper);
+  padding: 7px 10px;
+  gap: 6px;
+}
+.browser-exit .exit-phrase input {
+  margin: 6px 0 0;
+}
+button.exit-remove {
+  color: white;
+  background: #9a3f30;
+  padding: 10px 14px;
+  font-size: 14px;
+  min-height: 40px;
+}
+.exit-receipt {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+}
+.exit-receipt section {
+  max-width: 400px;
+  background: var(--paper);
+  padding: 26px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.exit-receipt svg {
+  color: var(--accent);
+}
+.exit-receipt h1 {
+  font-size: 22px;
+  margin-top: 12px;
+}
+.exit-receipt p {
+  color: var(--muted);
+  margin: 12px 0 24px;
+}

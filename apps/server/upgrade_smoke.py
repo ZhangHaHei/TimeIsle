@@ -20,6 +20,7 @@ if __name__ == "__main__":
     parser.add_argument("--record-delta", action="store_true")
     parser.add_argument("--recurring", action="store_true")
     parser.add_argument("--manager", action="store_true")
+    parser.add_argument("--shared-browser", action="store_true")
     parser.add_argument("--trash", action="store_true")
     parser.add_argument("--search", action="store_true")
     parser.add_argument("--collection", action="store_true")
@@ -30,6 +31,8 @@ if __name__ == "__main__":
     script = "tests/manager.mjs" if options.manager else (
         "tests/images.mjs" if options.images else "tests/upgrade.mjs"
     )
+    if options.shared_browser:
+        script = "tests/sharedBrowser.mjs"
     if options.timers or options.windows_timers:
         script = "tests/timerConflict.mjs"
     if options.background_timers:

@@ -60,7 +60,18 @@ import {
   type Item,
   type Kind,
 } from "./model";
-import { connect, saveFailure, type Workspace } from "./storage";
+import {
+  BrowserExitError,
+  connect,
+  saveFailure,
+  type Workspace,
+} from "./storage";
+import {
+  BrowserExit,
+  ExitButton,
+  ExitReceipt,
+  type ExitMode,
+} from "./SharedBrowser";
 import {
   candidates,
   defaults,
@@ -294,6 +305,26 @@ function App({ workspace }: { workspace: Workspace }) {
     [msg, toast] = useState(""),
     [error, fail] = useState(""),
     [retry, tryAgain] = useState(0);
+  const [managerBusy, managerWait] = useState(false);
+  const [transferBusy, transferWait] = useState(false);
+  const exitBusy = useRef(false);
+  const exitTitle = "退出此浏览器";
+  function requestExit() {
+    toast("");
+    show(exitTitle);
+  }
+  async function finishExit(mode: ExitMode) {
+    let failure: string | undefined;
+    try {
+      await workspace.exitBrowser(mode);
+    } catch (error) {
+      if (!(error instanceof BrowserExitError && error.signedOut)) throw error;
+      failure = error.message;
+    }
+    // Discard all in-memory tokens, drafts and search caches. Also works offline.
+    root.render(<ExitReceipt mode={mode} failure={failure} />);
+    window.history.replaceState(null, "", location.pathname);
+  }
   const [visits, saveVisits] = useVisits(toast);
   const [scene, setScene] = useState<Scene>(defaults);
   const { minutes, pool, available, energy } = scene;
@@ -457,6 +488,7 @@ function App({ workspace }: { workspace: Workspace }) {
     editor(make(kind, "", attrs));
   }
   function close() {
+    if (exitBusy.current) return;
     setFilesBusy(false);
     reviewTrash(null);
     focusOrigin(null);
@@ -661,6 +693,7 @@ function App({ workspace }: { workspace: Workspace }) {
   const [offer, offerUsed] = useState(firstInvite);
   useEffect(() => {
     function receive() {
+      if (exitBusy.current) return;
       if (
         hosted &&
         location.hash === "#devices" &&
@@ -1440,10 +1473,16 @@ function App({ workspace }: { workspace: Workspace }) {
           {androidAlerts}
           {signals.control}
           {hosted && (
-            <button className="soft center-link" onClick={() => go("管理中心")}>
-              <QrCode size={18} />
-              管理中心与设备配对
-            </button>
+            <div className="row">
+              <button
+                className="soft center-link"
+                onClick={() => go("管理中心")}
+              >
+                <QrCode size={18} />
+                管理中心与设备配对
+              </button>
+              <ExitButton open={requestExit} />
+            </div>
           )}
           <div className="row">
             深色模式
@@ -1469,6 +1508,7 @@ function App({ workspace }: { workspace: Workspace }) {
             }}
           />
           <Transfer
+            onBusy={transferWait}
             manageSync={manageSync}
             fresh={workspace.fresh && d === workspace.initial}
             initial={offer}
@@ -2517,6 +2557,19 @@ function App({ workspace }: { workspace: Workspace }) {
     } else close();
   }
   function panel() {
+    if (hosted && modal === exitTitle)
+      return (
+        <BrowserExit
+          data={d}
+          auto={auto}
+          waiting={transferBusy || managerBusy || transferring}
+          lock={(busy) => {
+            exitBusy.current = busy;
+          }}
+          close={close}
+          finish={finishExit}
+        />
+      );
     if (modal === "批量收件")
       return (
         <BatchCapture
@@ -2999,7 +3052,9 @@ function App({ workspace }: { workspace: Workspace }) {
           {hosted && visited && (
             <div hidden={page !== "管理中心"}>
               <WebDevices
-                visible={page === "管理中心"}
+                visible={page === "管理中心" && modal !== exitTitle}
+                exit={requestExit}
+                onBusy={managerWait}
                 openTrash={() => go("回收站")}
                 auto={auto}
                 linked={d.local?.sync?.endpoint}

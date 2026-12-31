@@ -5,6 +5,7 @@ import { deviceRequest, type Overview } from "./pairing";
 import { forgetManager, loadManager, saveManager } from "./deviceVault";
 import { SyncProgress } from "./SyncProgress";
 import type { AutoSync } from "./useAutoSync";
+import { ExitButton } from "./SharedBrowser";
 import "./webDevices.css";
 
 export const hosted =
@@ -22,12 +23,16 @@ type Access = {
 
 export function WebDevices({
   visible,
+  exit,
+  onBusy,
   openTrash,
   auto,
   sync,
   linked,
 }: {
   visible: boolean;
+  exit: () => void;
+  onBusy: (busy: boolean) => void;
   openTrash: () => void;
   auto: AutoSync;
   sync: (token: string) => void;
@@ -39,6 +44,10 @@ export function WebDevices({
   const [keep, remember] = useState(false);
   const [busy, wait] = useState(true);
   const [message, say] = useState("");
+  useEffect(() => {
+    onBusy(busy);
+    return () => onBusy(false);
+  }, [busy, onBusy]);
   const submit = useRef<HTMLInputElement>(null);
   const active =
     auto.session?.endpoint === server &&
@@ -130,11 +139,14 @@ export function WebDevices({
             </small>
           </div>
         </div>
-        {access && (
-          <button disabled={busy} onClick={() => void logout()}>
-            退出设备管理
-          </button>
-        )}
+        <div className="exit-links">
+          {access && (
+            <button disabled={busy} onClick={() => void logout()}>
+              退出设备管理
+            </button>
+          )}
+          <ExitButton open={exit} />
+        </div>
       </div>
       {message && (
         <p className="manager-notice" role="status">
@@ -185,7 +197,7 @@ export function WebDevices({
             </h3>
             <p>
               {active
-                ? "当前同步登录仍可管理设备。要彻底退出，请在同步设置中选择「停止同步并忘记此设备」或「停止自动同步」。"
+                ? "当前同步登录仍可管理设备。请点「退出此浏览器」同时退出管理与同步登录。"
                 : "首次使用时，请输入这台服务器的原始设备令牌。六位确认码在新设备扫码后才会出现。"}
             </p>
             <form
