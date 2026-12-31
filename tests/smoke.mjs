@@ -1,3 +1,4 @@
+import { reviewDraft, reviewHosted } from "./reviewDraft.mjs";
 import { notificationPrivacy } from "./notificationPrivacy.mjs";
 import { pdfSmoke } from "./pdfSmoke.mjs";
 import { readingSmoke } from "./readingSmoke.mjs";
@@ -95,6 +96,8 @@ try {
   const context = await browser.newContext();
   const url = pathToFileURL(resolve("TimeIsle.html")).href;
   await notificationPrivacy(browser, url);
+  await reviewDraft(browser, url);
+  await reviewHosted(browser);
   await momentSmoke(browser, url);
   await readingSmoke(browser, url);
   await pdfSmoke(browser, url);

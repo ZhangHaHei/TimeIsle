@@ -165,6 +165,8 @@ import { blockedProjects, closed, dayPlan, projectStamp } from "./dayPlan";
 import "./style.css";
 import "./planner.css";
 import { DirectionCard, GrowthForm, Review, HomeTime } from "./GrowthViews";
+import { ReviewDraft, type DraftGuard } from "./ReviewDraft";
+import type { ReviewScope } from "./reviewFacts";
 import { WEEK, clearSamples } from "./growth";
 import { PracticeEditor, DeviceChoices } from "./PracticeViews";
 import { report, reportWindow, recentPractice, resumeList } from "./practice";
@@ -354,6 +356,8 @@ function App({ workspace }: { workspace: Workspace }) {
   }
   const [pastedLinks, setPastedLinks] = useState("");
   const studyDirty = useRef(false);
+  const [reviewScope, setReviewScope] = useState<ReviewScope>();
+  const reviewGuard = useRef<DraftGuard>(null);
   const [origin, focusOrigin] = useState<Item | null>(null);
   const graph = React.useMemo(() => connections(d.items), [d.items]);
   const countConnections = (item: Item) => graph.get(item.id)?.size ?? 0;
@@ -488,7 +492,11 @@ function App({ workspace }: { workspace: Workspace }) {
     editor(make(kind, "", attrs));
   }
   function close() {
-    if (exitBusy.current) return;
+    if (
+      exitBusy.current ||
+      (reviewGuard.current && !reviewGuard.current.canClose())
+    )
+      return;
     setFilesBusy(false);
     reviewTrash(null);
     focusOrigin(null);
@@ -1459,6 +1467,11 @@ function App({ workspace }: { workspace: Workspace }) {
           data={d}
           initial={direction}
           review={page === "回顾"}
+          compose={(scope) => {
+            toast("");
+            setReviewScope(scope);
+            show("复盘草稿");
+          }}
           period={period}
           range={range}
           now={now}
@@ -2557,6 +2570,18 @@ function App({ workspace }: { workspace: Workspace }) {
     } else close();
   }
   function panel() {
+    if (modal === "复盘草稿" && reviewScope)
+      return (
+        <ReviewDraft
+          data={d}
+          scope={reviewScope}
+          save={(note, action) => {
+            if (save(note) && action) editor(action);
+          }}
+          close={close}
+          guard={reviewGuard}
+        />
+      );
     if (hosted && modal === exitTitle)
       return (
         <BrowserExit

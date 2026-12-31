@@ -454,6 +454,32 @@ await launch(async (p, click) => {
     console.log(
       "PASS: Windows moment preset after reload and on-demand local Markdown file search",
     );
+    await click("回顾");
+    const totals = p.locator(".review-head h2").first();
+    const summary = await totals.innerText();
+    await click("写周报");
+    const draft = dialog.locator(".review-preview");
+    assert.ok(!(await draft.innerText()).includes(id));
+    const reflection = "周报复核 " + batchId;
+    await dialog.getByLabel("我的回顾").fill(reflection);
+    const original = await draft.textContent();
+    await click("存为普通笔记");
+    await dialog.waitFor({ state: "hidden" });
+    await p.locator('main[aria-busy="false"]').waitFor();
+    await p.reload();
+    await click("笔记");
+    const report = p.locator(".shelf-entry").filter({ hasText: reflection });
+    await report.locator(".title").click();
+    assert.equal(
+      await dialog.getByLabel("Markdown 正文").inputValue(),
+      original,
+    );
+    await click("取消");
+    await click("回顾");
+    assert.equal(await totals.innerText(), summary);
+    console.log(
+      "PASS: Windows WebView2 weekly review, note persisted in SQLite, original total unchanged",
+    );
   }
 });
 console.log(

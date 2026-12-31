@@ -110,6 +110,7 @@ export function resumeList(
   latest: Map<string, Log>,
   tasks: Item[],
   blocked: Set<string>,
+  limit = 3,
 ) {
   const allowed = new Set(
     tasks
@@ -119,7 +120,7 @@ export function resumeList(
   return [...latest.values()]
     .filter((l) => l.more && allowed.has(l.tid))
     .sort(comparePractice)
-    .slice(0, 3);
+    .slice(0, limit);
 }
 
 export function boundary(day: string, hour: number) {

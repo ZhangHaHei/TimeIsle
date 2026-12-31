@@ -7,9 +7,11 @@ import {
   Pencil,
   Trash2,
   Flag,
+  NotebookPen,
 } from "lucide-react";
 import {
   date,
+  add,
   duration,
   uid,
   type Growth,
@@ -28,6 +30,7 @@ import {
 } from "./growth";
 import { report } from "./practice";
 import { PracticeDetails } from "./PracticeViews";
+import { achievements, type ReviewScope } from "./reviewFacts";
 import "./growth.css";
 
 type Rows = ReturnType<typeof report>;
@@ -143,6 +146,7 @@ export function Review({
   edit,
   initial,
   review,
+  compose,
 }: {
   data: Snapshot;
   period: number;
@@ -151,6 +155,7 @@ export function Review({
   edit: (l?: Log) => void;
   initial: string;
   review: boolean;
+  compose: (scope: ReviewScope) => void;
 }) {
   const [hour, setHour] = useState(0),
     [offset, shift] = useState(0),
@@ -174,29 +179,15 @@ export function Review({
   const dayOffset = calendar.length
     ? (new Date(window.start + "T12:00:00").getDay() + 6) % 7
     : 0;
-  const done = data.items.filter(
-    (i) =>
-      i.kind === "待办" &&
-      !i.repeat &&
-      i.done &&
-      matches(i.dir) &&
-      (!period ||
-        (i.completedAt !== undefined &&
-          i.completedAt >= (day?.from ?? window.from) &&
-          i.completedAt < (day?.to ?? window.to))),
+  const { done, outcomes } = achievements(
+    data,
+    matches,
+    day
+      ? { from: day.from, to: day.to, start: day.day, end: add(day.day, 1) }
+      : period
+        ? window
+        : undefined,
   );
-  const outcomes = (data.growth || [])
-    .filter((g) => matches(g.dir))
-    .flatMap((g) =>
-      g.outcomes
-        .filter((o) =>
-          day
-            ? o.day === day.day
-            : !period || (o.day >= window.start && o.day < window.end),
-        )
-        .map((o) => ({ ...o, dir: g.dir })),
-    )
-    .sort((a, b) => b.day.localeCompare(a.day));
   const leading = distribution(rows)[0];
   const previous = periodWindow(now, period, hour, offset - 1);
   const prior = report(data.logs, previous.from, previous.to).filter((r) =>
@@ -368,6 +359,36 @@ export function Review({
                 " · 下方仅显示当天的成果和明细"
               : "点日期可查看当天的成果和明细。条形高度表示当天投入时长。"}
           </small>
+        </section>
+      )}
+      {review && (period === 1 || period === WEEK || period === MONTH) && (
+        <section className="review-write">
+          <div>
+            <h2>复盘草稿</h2>
+            <small>
+              {day?.day || window.label} · {selected || "全部方向"}
+            </small>
+          </div>
+          <button
+            className="soft"
+            onClick={() =>
+              compose({
+                now,
+                period,
+                offset,
+                hour,
+                selected,
+                day: day?.day,
+              })
+            }
+          >
+            <NotebookPen />
+            {day || period === 1
+              ? "写日回顾"
+              : period === MONTH
+                ? "写月报"
+                : "写周报"}
+          </button>
         </section>
       )}
       <section className="achievements">
