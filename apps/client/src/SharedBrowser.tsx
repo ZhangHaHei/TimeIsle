@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { readDiary } from "./diaryVault";
+import { useEffect, useRef, useState } from "react";
 import { Download, LogOut, ShieldCheck } from "lucide-react";
 import { downloadBackup } from "./backup";
 import type { Data } from "./model";
@@ -40,6 +41,12 @@ export function BrowserExit({
   const [message, say] = useState("");
   const [busy, wait] = useState(false);
   const working = useRef(false);
+  const [diary, setDiary] = useState<string | null>();
+  const [diaryError, failDiary] = useState(false);
+  const [removeDiary, confirmDiary] = useState(false);
+  useEffect(() => {
+    readDiary().then(setDiary, () => failDiary(true));
+  }, []);
   const clear = mode === "clear";
   const pending = auto.pending?.total;
   const trash = data.trash?.length ?? 0;
@@ -48,6 +55,7 @@ export function BrowserExit({
     0,
   );
   const unconfirmed = pending === undefined || pending > 0;
+  const requiresPhrase = unconfirmed || diary != null;
   const blocker =
     snapshot !== data
       ? "工作区刚刚有变化。请取消并重新核对。"
@@ -61,9 +69,14 @@ export function BrowserExit({
   const ready =
     !busy &&
     !blocker &&
-    (!clear || (confirmed && (!unconfirmed || phrase.trim() === "清除本机")));
+    (!clear ||
+      (diary !== undefined &&
+        (diary === null || removeDiary) &&
+        confirmed &&
+        (!requiresPhrase || phrase.trim() === "清除本机")));
   function select(next: ExitMode) {
     choose(next);
+    confirmDiary(false);
     confirm(false);
     type("");
     say("");
@@ -73,7 +86,7 @@ export function BrowserExit({
     if (
       exporting &&
       !window.confirm(
-        "导出到此设备的 JSON 文件未加密，不包含回收站和恢复点。请保存到私人位置，退出后检查下载目录。继续导出？",
+        "导出到此设备的 JSON 文件未加密，不包含私人日记、回收站和恢复点。请保存到私人位置，退出后检查下载目录。继续导出？",
       )
     )
       return;
@@ -86,7 +99,7 @@ export function BrowserExit({
         await downloadBackup(data);
         say("已请求导出。清除前请确认文件已保存到私人位置。");
       } else {
-        await finish(mode);
+        await finish(clear && diary != null ? { clearDiary: diary } : mode);
       }
     } catch (e) {
       confirm(false);
@@ -152,6 +165,24 @@ export function BrowserExit({
               回收站 {trash} 项{data.local ? " · 1 个本机恢复点" : ""}
               。已下载的文件需自行移走。
             </p>
+            {diaryError && (
+              <p role="alert">
+                无法核对私人日记，暂不能清除副本。请检查本站存储权限。
+              </p>
+            )}
+            {diary != null && (
+              <label className="exit-check">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={removeDiary}
+                  onChange={(e) => confirmDiary(e.target.checked)}
+                />
+                <span>
+                  同时永久删除本机私人日记。工作区备份不含日记，请先在「回顾」单独导出加密备份。
+                </span>
+              </label>
+            )}
             {unconfirmed && (
               <p>
                 未上传的内容会永久丢失。可取消后先同步，或将未加密的备份保存到私人位置。
@@ -185,9 +216,9 @@ export function BrowserExit({
                 />
                 <span>我已核对，确认清除后无法从本机恢复</span>
               </label>
-              {unconfirmed && (
+              {requiresPhrase && (
                 <label className="exit-phrase">
-                  输入「清除本机」确认放弃未上传的内容
+                  输入「清除本机」确认放弃本机内容
                   <input
                     autoComplete="off"
                     disabled={busy}
@@ -238,7 +269,7 @@ export function ExitReceipt({
         ) : (
           <p>
             已移除管理和同步登录。
-            {mode === "clear"
+            {mode !== "credentials"
               ? "本机副本已清除。请检查下载目录中是否还有个人文件。"
               : "本机副本已保留，再次打开仍能查看内容。"}
           </p>

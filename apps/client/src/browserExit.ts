@@ -1,3 +1,4 @@
+import { diaryKey } from "./diaryVault";
 import { clearBrowserLogins } from "./deviceVault";
 
 export const legacyKey = "timeisle-prototype-v1";
@@ -10,7 +11,7 @@ const preferences = [
   legacyKey,
 ];
 
-export type BrowserExitMode = "credentials" | "clear";
+export type BrowserExitMode = "credentials" | "clear" | { clearDiary: string };
 
 export class BrowserExitError extends Error {
   constructor(
@@ -93,14 +94,17 @@ function current(
   revision: number,
   saved: string,
   clear: boolean,
+  diary: string | undefined,
 ) {
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction("workspace", clear ? "readwrite" : "readonly");
     const table = tx.objectStore("workspace");
     const copies = table.count("recovered");
+    const localDiary = table.get(diaryKey);
     const row = table.get(1);
     row.onsuccess = () => {
       if (
+        localDiary.result !== diary ||
         copies.result ||
         row.result?.[0] !== revision ||
         row.result?.[1] !== saved
@@ -138,19 +142,20 @@ export async function exitBrowserStore(
   revision: number,
   saved: string,
 ) {
-  if (mode === "clear") {
+  const diary = typeof mode === "object" ? mode.clearDiary : undefined;
+  if (mode !== "credentials") {
     if (recovered)
       throw new BrowserExitError(
         "正在使用恢复副本，无法清除原工作区。请先备份，或只退出登录。",
       );
-    await current(db, revision, saved, false);
+    await current(db, revision, saved, false, diary);
   }
 
   // The vault and workspace are separate databases. Never remove the
   // workspace first or report a successful wipe if its transaction failed.
   await clearBrowserLogins();
   try {
-    if (mode === "clear") await current(db, revision, saved, true);
+    if (mode !== "credentials") await current(db, revision, saved, true, diary);
   } catch {
     throw new BrowserExitError(
       "已退出登录，但本机数据未清除。请重新打开时光屿，核对本机数据后再次清理。",

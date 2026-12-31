@@ -165,6 +165,8 @@ import { blockedProjects, closed, dayPlan, projectStamp } from "./dayPlan";
 import "./style.css";
 import "./planner.css";
 import { DirectionCard, GrowthForm, Review, HomeTime } from "./GrowthViews";
+import { PrivateDiary } from "./PrivateDiary";
+import { ReviewHistory } from "./ReviewHistory";
 import { ReviewDraft, type DraftGuard } from "./ReviewDraft";
 import type { ReviewScope } from "./reviewFacts";
 import { WEEK, clearSamples } from "./growth";
@@ -324,7 +326,12 @@ function App({ workspace }: { workspace: Workspace }) {
       failure = error.message;
     }
     // Discard all in-memory tokens, drafts and search caches. Also works offline.
-    root.render(<ExitReceipt mode={mode} failure={failure} />);
+    root.render(
+      <ExitReceipt
+        mode={mode === "credentials" ? "credentials" : "clear"}
+        failure={failure}
+      />,
+    );
     window.history.replaceState(null, "", location.pathname);
   }
   const [visits, saveVisits] = useVisits(toast);
@@ -358,6 +365,8 @@ function App({ workspace }: { workspace: Workspace }) {
   const studyDirty = useRef(false);
   const [reviewScope, setReviewScope] = useState<ReviewScope>();
   const reviewGuard = useRef<DraftGuard>(null);
+  const [diaryDate, selectDiary] = useState({ day: date(), hour: 0 });
+  const [inHistory, showHistory] = useState(false);
   const [origin, focusOrigin] = useState<Item | null>(null);
   const graph = React.useMemo(() => connections(d.items), [d.items]);
   const countConnections = (item: Item) => graph.get(item.id)?.size ?? 0;
@@ -525,6 +534,7 @@ function App({ workspace }: { workspace: Workspace }) {
         location.pathname + location.search,
       );
     setDirection("");
+    showHistory(false);
     if (name === "回顾") range(WEEK);
     mark([]);
     archiveView(false);
@@ -1460,6 +1470,14 @@ function App({ workspace }: { workspace: Workspace }) {
           </footer>
         </section>
       );
+    if (page === "回顾" && inHistory)
+      return (
+        <ReviewHistory
+          items={d.items}
+          open={editor}
+          back={() => showHistory(false)}
+        />
+      );
     if (page === "统计" || page === "回顾")
       return (
         <Review
@@ -1467,6 +1485,12 @@ function App({ workspace }: { workspace: Workspace }) {
           data={d}
           initial={direction}
           review={page === "回顾"}
+          diary={(day, hour) => {
+            toast("");
+            selectDiary({ day, hour });
+            show("私人日记");
+          }}
+          history={() => showHistory(true)}
           compose={(scope) => {
             toast("");
             setReviewScope(scope);
@@ -2570,6 +2594,15 @@ function App({ workspace }: { workspace: Workspace }) {
     } else close();
   }
   function panel() {
+    if (modal === "私人日记")
+      return (
+        <PrivateDiary
+          data={d}
+          initialDay={diaryDate.day}
+          hour={diaryDate.hour}
+          guard={reviewGuard}
+        />
+      );
     if (modal === "复盘草稿" && reviewScope)
       return (
         <ReviewDraft

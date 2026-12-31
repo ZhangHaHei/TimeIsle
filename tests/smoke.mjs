@@ -1,3 +1,5 @@
+import { privateDiary } from "./privateDiary.mjs";
+import { reviewHistory } from "./reviewHistory.mjs";
 import { reviewDraft, reviewHosted } from "./reviewDraft.mjs";
 import { notificationPrivacy } from "./notificationPrivacy.mjs";
 import { pdfSmoke } from "./pdfSmoke.mjs";
@@ -98,6 +100,8 @@ try {
   await notificationPrivacy(browser, url);
   await reviewDraft(browser, url);
   await reviewHosted(browser);
+  await privateDiary(browser, url);
+  await reviewHistory(browser, url);
   await momentSmoke(browser, url);
   await readingSmoke(browser, url);
   await pdfSmoke(browser, url);

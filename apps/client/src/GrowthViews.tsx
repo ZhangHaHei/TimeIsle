@@ -8,6 +8,8 @@ import {
   Trash2,
   Flag,
   NotebookPen,
+  BookLock,
+  CalendarRange,
 } from "lucide-react";
 import {
   date,
@@ -147,6 +149,8 @@ export function Review({
   initial,
   review,
   compose,
+  diary,
+  history,
 }: {
   data: Snapshot;
   period: number;
@@ -156,6 +160,8 @@ export function Review({
   initial: string;
   review: boolean;
   compose: (scope: ReviewScope) => void;
+  diary: (day: string, hour: number) => void;
+  history: () => void;
 }) {
   const [hour, setHour] = useState(0),
     [offset, shift] = useState(0),
@@ -204,6 +210,29 @@ export function Review({
           : "期";
   return (
     <div className="stack practice-report">
+      {review && (
+        <div className="review-archive-nav">
+          <button
+            className="soft"
+            onClick={() =>
+              diary(
+                day?.day ||
+                  (period === 1
+                    ? window.start
+                    : periodWindow(now, 1, hour).start),
+                hour,
+              )
+            }
+          >
+            <BookLock />
+            私人日记
+          </button>
+          <button className="soft" onClick={history}>
+            <CalendarRange />
+            历史复盘
+          </button>
+        </div>
+      )}
       <section className="review-head">
         <header>
           <h2>

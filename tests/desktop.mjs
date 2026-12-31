@@ -480,6 +480,42 @@ await launch(async (p, click) => {
     console.log(
       "PASS: Windows WebView2 weekly review, note persisted in SQLite, original total unchanged",
     );
+    await click("历史复盘");
+    const history = p.locator(".review-history");
+    await history.getByLabel("搜索复盘标题和正文").fill(reflection);
+    await history
+      .getByText(/周报 ·/)
+      .first()
+      .waitFor();
+    await click("返回回顾");
+    await click("私人日记");
+    const pass = dialog.getByLabel("日记密码", { exact: true });
+    const fixturePassword = "local-smoke-diary-2026";
+    await pass.fill(fixturePassword);
+    if (await dialog.getByLabel("再次输入密码").isVisible()) {
+      await dialog.getByLabel("再次输入密码").fill(fixturePassword);
+      await click("创建日记本");
+    } else await click("解锁");
+    const diary = dialog.getByLabel("日记正文");
+    const entry = "本地日记 " + batchId;
+    await diary.fill(entry);
+    await click("保存日记");
+    await dialog.getByText("已保存到本机").waitFor();
+    await p.reload();
+    await click("回顾");
+    await click("私人日记");
+    await pass.fill(fixturePassword);
+    await click("解锁");
+    await diary.waitFor();
+    assert.equal(await diary.inputValue(), entry);
+    await click("锁定");
+    await pass.waitFor();
+    assert.equal(await diary.count(), 0);
+    await click("关闭");
+    assert.equal(await totals.innerText(), summary);
+    console.log(
+      "PASS: Windows WebView2 historical review filter, isolated diary locked after reload, unlock and manual lock",
+    );
   }
 });
 console.log(

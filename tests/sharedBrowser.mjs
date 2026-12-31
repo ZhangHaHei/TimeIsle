@@ -222,6 +222,75 @@ try {
   await click(dialog(a), "取消");
   assert.ok(await a.locator(".bar").isVisible());
   console.log("PASS S02c active timer cannot be erased");
+  // A diary has its own backup and revision independently of the main workspace.
+  const b = await device(1280);
+  await nav(b, "回顾");
+  await click(b, "私人日记");
+  const secret = "Fixture-only-ExitTest";
+  await dialog(b).getByLabel("日记密码", { exact: true }).fill(secret);
+  await dialog(b).getByLabel("再次输入密码").fill(secret);
+  await click(dialog(b), "创建日记本");
+  await dialog(b).getByLabel("日记正文").fill("私密样本不进入普通备份");
+  await click(dialog(b), "保存日记");
+  await dialog(b).getByText("已保存到本机", { exact: true }).waitFor();
+  await click(dialog(b), "关闭");
+  await nav(b, "设置");
+  await openExit(b);
+  await action(b, false).click();
+  await finished(b);
+  const diaryKey = "private-diary-v1";
+  assert.ok((await keys(b, "timeisle", "workspace")).includes(diaryKey));
+  await click(b, "重新打开时光屿");
+  await nav(b, "设置");
+  const authorizeDiary = async () => {
+    await openExit(b, true);
+    const check = dialog(b).getByRole("checkbox", {
+      name: /同时永久删除本机私人日记/,
+    });
+    await check.waitFor();
+    await dialog(b)
+      .getByRole("checkbox", { name: /我已核对/ })
+      .check();
+    await dialog(b)
+      .getByLabel(/输入「清除本机」/)
+      .fill("清除本机");
+    assert.ok(await action(b, true).isDisabled());
+    await check.check();
+  };
+  await authorizeDiary();
+  await b.evaluate(
+    (key) =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open("timeisle");
+        req.onsuccess = () => {
+          const db = req.result,
+            tx = db.transaction("workspace", "readwrite");
+          tx.objectStore("workspace").put("changed after preview", key);
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onabort = () => reject(tx.error);
+        };
+        req.onerror = () => reject(req.error);
+      }),
+    diaryKey,
+  );
+  await action(b, true).click();
+  await dialog(b)
+    .getByText(/本机工作区已变化/)
+    .waitFor();
+  assert.ok((await keys(b, "timeisle", "workspace")).includes(diaryKey));
+  await click(dialog(b), "取消");
+  await authorizeDiary();
+  await action(b, true).click();
+  await finished(b);
+  assert.deepEqual(await keys(b, "timeisle", "workspace"), [
+    "cleared-revision",
+  ]);
+  console.log(
+    "PASS diary retained on sign-out, explicit extra consent, changed diary blocks clear, confirmed wipe removes it",
+  );
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
