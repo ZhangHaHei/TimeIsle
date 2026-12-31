@@ -2,7 +2,7 @@ name: Verify workspace sync
 on:
   push:
     branches: [main]
-    paths: ["apps/server/**", "apps/client/src/**", "tests/transfer*.mjs", "tests/upgrade.mjs", "tests/manager.mjs", "tests/recordDelta.mjs", "tests/planning.mjs", ".github/workflows/sync.yml"]
+    paths: ["apps/server/**", "apps/client/src/**", "tests/transfer*.mjs", "tests/upgrade.mjs", "tests/manager.mjs", "tests/sharedBrowser.mjs", "tests/browserExit.mjs", "tests/recordDelta.mjs", "tests/planning.mjs", ".github/workflows/sync.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -44,6 +44,8 @@ jobs:
       - run: python -B apps/server/browser_smoke.py
       - run: python -B apps/server/upgrade_smoke.py
       - run: python -B apps/server/upgrade_smoke.py --manager
+      - run: node tests/browserExit.mjs
+      - run: python -B apps/server/upgrade_smoke.py --shared-browser
       - run: python -B apps/server/upgrade_smoke.py --record-delta
       - run: python -B apps/server/upgrade_smoke.py --timers
       - run: python -B apps/server/upgrade_smoke.py --files
