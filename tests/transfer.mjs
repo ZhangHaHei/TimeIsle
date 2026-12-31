@@ -220,6 +220,30 @@ try {
   await capture(a, "恢复点里的草稿");
   await nav(a, "设置");
   await load(contents);
+  const review = a.getByRole("region", { name: "恢复预览" });
+  const apply = review.getByRole("button", { name: "确认恢复" });
+  const acknowledge = review.getByLabel("我已核对本机变化和回退方式");
+  await review.getByText(/本机有 1 项待同步变化/).waitFor();
+  assert.ok(await apply.isDisabled());
+  const previousDownload = a.waitForEvent("download");
+  await click(review, "导出旧回退点");
+  const previous = JSON.parse(
+    await readFile(await (await previousDownload).path(), "utf8"),
+  );
+  assert.equal(previous.format, "TimeIsle");
+  assert.ok(!JSON.stringify(previous).includes(key));
+  assert.ok(!previous.data.items.some((i) => i.title === "恢复点里的草稿"));
+  await acknowledge.check();
+  assert.ok(await apply.isEnabled());
+  await review.getByLabel("处理方式").selectOption("merge");
+  assert.ok(await apply.isDisabled());
+  await acknowledge.check();
+  await click(review, "取消");
+  await load(contents);
+  await acknowledge.waitFor();
+  assert.ok(!(await acknowledge.isChecked()));
+  assert.ok(await apply.isDisabled());
+  await acknowledge.check();
   await click(a, "确认恢复");
   await a.getByText("已恢复到本机", { exact: true }).waitFor();
   await a.reload();
@@ -227,10 +251,66 @@ try {
   assert.equal(await a.getByText("恢复点里的草稿", { exact: true }).count(), 0);
   await nav(a, "设置");
   await a.locator(".rollback").click();
+  assert.equal(await acknowledge.count(), 0);
+  const draftDownload = a.waitForEvent("download");
+  await click(review, "导出旧回退点");
+  const draft = JSON.parse(
+    await readFile(await (await draftDownload).path(), "utf8"),
+  );
+  assert.ok(draft.data.items.some((i) => i.title === "恢复点里的草稿"));
   await click(a, "确认恢复");
   await a.getByText("已恢复到本机", { exact: true }).waitFor();
   await nav(a, "收件箱");
   await a.getByText("恢复点里的草稿", { exact: true }).waitFor();
+  const narrow = await device(360);
+  await nav(narrow, "设置");
+  const initialDownload = narrow.waitForEvent("download");
+  await click(narrow, "导出 JSON");
+  const starting = await readFile(await (await initialDownload).path());
+  await nav(narrow, "此刻");
+  await click(narrow, "帮我选一件事");
+  await click(narrow, "开始专注");
+  await narrow.locator('main[aria-busy="false"]').waitFor();
+  await nav(narrow, "设置");
+  await narrow
+    .getByLabel("备份文件")
+    .setInputFiles({
+      name: "before.json",
+      mimeType: "application/json",
+      buffer: starting,
+    });
+  const timerReview = narrow.getByRole("region", { name: "恢复预览" });
+  await timerReview.getByText(/当前计时将由恢复方案替换/).waitFor();
+  const choice = timerReview.getByLabel("我已核对本机变化和回退方式");
+  assert.ok(
+    await timerReview.getByRole("button", { name: "确认恢复" }).isDisabled(),
+  );
+  assert.ok(
+    await timerReview.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  );
+  await choice.check();
+  await click(timerReview, "确认恢复");
+  await narrow.getByText("已恢复到本机", { exact: true }).waitFor();
+  await narrow.reload();
+  await nav(narrow, "设置");
+  await narrow.locator(".rollback").click();
+  await click(narrow, "确认恢复");
+  await narrow.getByText("已恢复到本机", { exact: true }).waitFor();
+  const afterDownload = narrow.waitForEvent("download");
+  await click(narrow, "导出 JSON");
+  const restored = JSON.parse(
+    await readFile(await (await afterDownload).path(), "utf8"),
+  );
+  assert.equal(restored.data.timer.start, 0);
+  assert.ok(restored.data.timer.ms > 0);
+  assert.equal(
+    restored.data.logs.length,
+    JSON.parse(starting).data.logs.length,
+  );
+  await narrow.close();
+  console.log(
+    "PASS pending changes acknowledged per preview, old rollback export, 360px active timer protected",
+  );
   assert.deepEqual(errors, []);
   console.log(
     "Desktop + mobile viewport sync, stale revision, backup checksum and restart rollback passed",

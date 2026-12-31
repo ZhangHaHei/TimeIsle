@@ -3,7 +3,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { seed, make } from "../apps/client/src/model.ts";
 import {
+  bindOriginal,
+  hashBytes,
+  useOriginalStore,
+} from "../apps/client/src/files.ts";
+import {
   parseBackup,
+  restoreCheckpoint,
   backup,
   checkpoint,
   checked,
@@ -43,6 +49,79 @@ test("备份校验、暂停与恢复点隔离", async () => {
   );
   assert.throws(() => checked({ ...d, local: {} }));
   assert.equal(checkpoint(next, seed()).local.recovery.local, undefined);
+});
+
+test("D04b 恢复前核验目标和新回退点，缺件或损坏不改工作区，备份原件可修复同一文件", async (t) => {
+  const content = new Blob(["same original"]);
+  const ref = {
+    name: "原文.md",
+    size: content.size,
+    sha256: await hashBytes(await content.arrayBuffer()),
+  };
+  const before = seed();
+  before.items[0].files = [ref];
+  const device = checkpoint(before, before, {
+    endpoint: "https://private.example",
+    space: "test",
+    revision: 1,
+    base: before,
+  });
+  const base = structuredClone(device);
+  const empty = seed();
+  t.after(() => useOriginalStore(undefined));
+  useOriginalStore(async () => undefined);
+  await assert.rejects(restoreCheckpoint(device, empty), /缺少附件原件/);
+  await assert.rejects(restoreCheckpoint(empty, before), /缺少附件原件/);
+  useOriginalStore(async () => new Blob(["fake original"]));
+  await assert.rejects(restoreCheckpoint(device, empty), /原件校验失败/);
+  assert.deepEqual(device, base);
+  const remote = {
+    ...device,
+    cache: { onDemand: true, remote: { [ref.sha256]: 1 } },
+  };
+  await assert.rejects(restoreCheckpoint(remote, empty), /取回所有原件/);
+  const fix = structuredClone(before);
+  await bindOriginal(fix.items[0].files, content);
+  const progress = [];
+  const restored = await restoreCheckpoint(remote, fix, (s) =>
+    progress.push(s),
+  );
+  assert.equal(progress.length, 1);
+  assert.deepEqual(restored.cache.remote, {});
+  assert.equal(restored.local.sync, undefined);
+  assert.deepEqual(restored.local.recovery, before);
+  assert.deepEqual(device, base);
+});
+
+test("D04b 独立核验结束后才保存计时的回退进度", async (t) => {
+  const start = Date.now();
+  const current = seed();
+  current.timer = {
+    id: current.items[0].id,
+    begin: start - 1000,
+    start: start - 1000,
+    ms: 0,
+  };
+  const blob = new Blob(["文档"]);
+  current.items[0].files = [
+    {
+      name: "材料.txt",
+      size: blob.size,
+      sha256: await hashBytes(await blob.arrayBuffer()),
+    },
+  ];
+  t.after(() => useOriginalStore(undefined));
+  let now = start;
+  t.mock.method(Date, "now", () => now);
+  useOriginalStore(async () => {
+    now += 5000;
+    return blob;
+  });
+  const next = await restoreCheckpoint(current, seed());
+  assert.equal(next.local.savedAt, start + 5000);
+  assert.equal(next.local.recovery.timer.ms, 6000);
+  assert.equal(next.local.recovery.timer.start, 0);
+  assert.equal(current.timer.start, start - 1000);
 });
 
 test("D02 旧版 V2 两次导入与非法日期", async () => {
