@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { localCache, carryOriginals } from "./files";
+import { carryOriginals } from "./files";
 import { FileList } from "./FileFields";
 import { keepCandidates } from "./competingSessions";
 import { JoinDevice, ManageDevices } from "./Devices";
@@ -16,6 +16,7 @@ import {
   checkpoint,
   BACKUP_LIMIT,
   parseBackup,
+  restoreCheckpoint,
   snapshot,
 } from "./backup";
 import {
@@ -78,7 +79,9 @@ export function Transfer({
   data,
   saved,
   apply,
+  onBusy,
 }: {
+  onBusy?: (busy: boolean) => void;
   manageSync?: string | null;
   fresh: boolean;
   initial: Invitation | null;
@@ -128,6 +131,12 @@ export function Transfer({
   const [progress, report] = useState("");
   const [message, say] = useState("");
   const [pending, wait] = useState<Data | null>(null);
+  const transferring = busy || !!pending;
+  useEffect(() => {
+    onBusy?.(transferring);
+    return () => onBusy?.(false);
+  }, [transferring, onBusy]);
+  const [acknowledged, acknowledge] = useState<Snapshot | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const mounted = useRef(false);
   const live = useRef(data);
@@ -145,6 +154,7 @@ export function Transfer({
     }
   }, [pending, saved]);
   function stage(value: Preview | null, useIncoming = false) {
+    acknowledge(null);
     set(value && { ...value, at: Date.now() });
     pick({});
     mode(useIncoming);
@@ -195,6 +205,10 @@ export function Transfer({
       uploads: remote && incoming ? delta(incoming, result) : [],
     };
   }, [preview, replace, picks, link, remote]);
+  const pendingCount = auto.pending?.total ?? 0;
+  const replacesTimer = !!data.timer && !same(data.timer, plan?.data.timer);
+  const needsReview = !remote && (pendingCount > 0 || replacesTimer);
+  const reviewDue = needsReview && acknowledged !== plan?.data;
   async function load(file: File) {
     stage(null);
     if (file.size > BACKUP_LIMIT) throw Error("请选择 208 MiB 以内的文件");
@@ -290,14 +304,22 @@ export function Transfer({
     void run(() => inspect(location.origin, manageSync));
   }, [manageSync, saved, auto.session, previous]);
   async function commit() {
-    if (!plan || !preview || preview.current !== data || !saved) return;
+    if (
+      !plan ||
+      !preview ||
+      preview.current !== data ||
+      !saved ||
+      reviewDue ||
+      transferring
+    )
+      return;
     if (plan.blocked) throw Error(incompatibleMessage);
     if (plan.conflicts.some((c) => !picks[c.key]))
       throw Error("请先处理所有冲突");
     const value = checked(plan.data);
     if (!replace && !fitsAttachments(data, value))
       throw Error("合并后将超过原件或快照限制，请先整理附件");
-    let next = checkpoint(data, value);
+    let next: Data;
     if (remote) {
       const { endpoint, head } = remote;
       if (head.data) carryOriginals(head.data, value);
@@ -328,13 +350,7 @@ export function Transfer({
         base: value,
       });
       next = withRemoteFiles(next, ack);
-    } else {
-      next = localCache(next);
-      if (next.cache && Object.keys(next.cache.remote).length)
-        throw Error(
-          "请先在「附件、图片与存储」取回所有原件，再替换本机工作区。",
-        );
-    }
+    } else next = await restoreCheckpoint(data, value, report);
     if (remote && previous && next.local && same(snapshot(data), value)) {
       next.local.recovery = previous.recovery;
       next.local.savedAt = previous.savedAt;
@@ -342,8 +358,11 @@ export function Transfer({
     if (!mounted.current) return;
     if (live.current !== data) throw Error("本机已有新修改，请重新预览");
     history(null);
-    if (!remote) auto.stop();
-    else if (automatic && next.local?.sync) auto.start(secret, next.local.sync);
+    if (!remote) {
+      auto.stop();
+      token("");
+    } else if (automatic && next.local?.sync)
+      auto.start(secret, next.local.sync);
     else if (auto.session) auto.stop();
     if (remote && next.local?.sync) auto.confirmed(next.local.sync);
     stage(null);
@@ -788,6 +807,63 @@ export function Transfer({
               ? "两端计时以本次选择为准。"
               : "恢复后会清除本机记住的同步登录。旧文件只恢复已累计的计时。"}
           </p>
+          {!remote && (
+            <div className="sync-choice">
+              {previous && (
+                <>
+                  <small>
+                    现有回退点（{new Date(previous.savedAt).toLocaleString()}
+                    ）会被替换。可先另存为未加密的 JSON。
+                  </small>
+                  <button
+                    className="soft"
+                    disabled={transferring || preview.current !== data}
+                    onClick={() =>
+                      run(async () => {
+                        const result = await downloadBackup({
+                          ...previous.recovery,
+                          cache: data.cache,
+                        });
+                        if (result === "saved") say("已另存旧回退点");
+                      })
+                    }
+                  >
+                    <Download size={16} />
+                    导出旧回退点
+                  </button>
+                </>
+              )}
+              {needsReview && (
+                <>
+                  <div className="sync-alert" role="status">
+                    {pendingCount > 0 && (
+                      <p>
+                        本机有 {pendingCount}{" "}
+                        项待同步变化。恢复不会上传这些变化。请先核对「本机变更」，需要保留时可取消并导出当前
+                        JSON。
+                      </p>
+                    )}
+                    {replacesTimer && (
+                      <p>
+                        当前计时将由恢复方案替换，已计时长以暂停状态保留在新回退点，不会自动记为一次投入。
+                      </p>
+                    )}
+                  </div>
+                  <label className="inline">
+                    <input
+                      type="checkbox"
+                      checked={!reviewDue}
+                      disabled={transferring || preview.current !== data}
+                      onChange={(e) =>
+                        acknowledge(e.target.checked ? plan.data : null)
+                      }
+                    />
+                    我已核对本机变化和回退方式
+                  </label>
+                </>
+              )}
+            </div>
+          )}
           {remote && (
             <div className="sync-choice">
               <label className="inline">
@@ -815,7 +891,8 @@ export function Transfer({
               className="primary"
               disabled={
                 !saved ||
-                busy ||
+                transferring ||
+                reviewDue ||
                 plan.blocked ||
                 preview.current !== data ||
                 plan.conflicts.some((x) => !picks[x.key])

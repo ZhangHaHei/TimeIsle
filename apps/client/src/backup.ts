@@ -13,6 +13,7 @@ import {
   bytesOf,
   carryOriginals,
   groupOriginals,
+  localCache,
   originalBlob,
   originalSize,
   workspaceLimit,
@@ -76,6 +77,29 @@ export function checkpoint(
     ...(current.cache ? { cache: current.cache } : {}),
     local: { recovery: paused(current), savedAt, sync },
   };
+}
+
+// Restoration drops the sync baseline. Verify originals for both the resulting
+// workspace and the only rollback copy while the current session is intact.
+// A verified file from the import can repair a missing local copy of the same hash.
+export async function restoreCheckpoint(
+  current: Data,
+  result: Snapshot,
+  report?: (message: string) => void,
+): Promise<Data> {
+  const next = localCache(checkpoint(current, result));
+  if (next.cache && Object.keys(next.cache.remote).length)
+    throw Error("请先在「附件、图片与存储」取回所有原件，再替换本机工作区。");
+  const groups = groupOriginals([...result.items, ...current.items]);
+  let index = 0;
+  for (const refs of groups.values()) {
+    report?.(
+      "正在核验恢复内容及回退副本的原件 · " + ++index + "/" + groups.size,
+    );
+    await originalBlob(refs);
+  }
+  // File reads can take time. Capture progress up to the actual commit.
+  return { ...next, local: { savedAt: Date.now(), recovery: paused(current) } };
 }
 
 function check(ok: unknown, reason: string): asserts ok {
