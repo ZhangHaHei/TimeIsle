@@ -17,14 +17,21 @@ declare global {
 
 export function useAndroidAlerts(saved: Data, signals: boolean) {
   const [status, update] = useState("");
+  const [hidden, setHidden] = useState<boolean | null>(null);
   const [report, setReport] = useState<ReturnType<typeof readReport>>(null);
   const enabled = status === "on" || status === "exact";
   const native = window.TimeIsleAlerts;
   useEffect(() => {
     if (!native) return;
-    const refresh = () =>
+    const refresh = () => {
+      native.postMessage(JSON.stringify({ action: "privacy" }));
       native.postMessage(JSON.stringify({ action: "status" }));
+    };
     native.onmessage = ({ data }) => {
+      if (data === "private" || data === "standard") {
+        setHidden(data === "private");
+        return;
+      }
       if (["on", "off", "exact", "blocked"].includes(data)) {
         update(data);
         if (data === "off" || data === "blocked") setReport(null);
@@ -67,7 +74,7 @@ export function useAndroidAlerts(saved: Data, signals: boolean) {
         paused: !!t && !t.start,
       }),
     );
-  }, [native, status, saved, signals]);
+  }, [native, status, saved, signals, hidden]);
   useEffect(() => {
     if (!native || !enabled) return;
     const refresh = () =>
@@ -121,6 +128,28 @@ export function useAndroidAlerts(saved: Data, signals: boolean) {
           ? "请在系统中允许时光屿发送通知。"
           : "通知不显示任务名称与正文。省电限制仍可能影响送达。"}
       </small>
+      {hidden !== null && (
+        <div className="focus-signal">
+          <label className="inline">
+            <input
+              type="checkbox"
+              checked={hidden}
+              onChange={(event) =>
+                native.postMessage(
+                  JSON.stringify({
+                    action: "privacy",
+                    hidden: event.target.checked,
+                  }),
+                )
+              }
+            />
+            隐藏通知详情
+          </label>
+          <small>
+            仅此设备。开启后撤回现有通知，隐藏常驻计时条。到点只提示「打开应用查看提醒」，系统仍可能显示通知类别。
+          </small>
+        </div>
+      )}
       {enabled && report && (
         <>
           {report.channelBlocked && (

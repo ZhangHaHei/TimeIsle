@@ -1,3 +1,4 @@
+import { notificationPrivacy } from "./notificationPrivacy.mjs";
 import { pdfSmoke } from "./pdfSmoke.mjs";
 import { readingSmoke } from "./readingSmoke.mjs";
 import { momentSmoke } from "./momentSmoke.mjs";
@@ -93,6 +94,7 @@ try {
   }
   const context = await browser.newContext();
   const url = pathToFileURL(resolve("TimeIsle.html")).href;
+  await notificationPrivacy(browser, url);
   await momentSmoke(browser, url);
   await readingSmoke(browser, url);
   await pdfSmoke(browser, url);
@@ -134,8 +136,18 @@ try {
     window.requests = [];
     window.TimeIsleAlerts = {
       postMessage(raw) {
-        const { action } = JSON.parse(raw);
+        const { action, hidden } = JSON.parse(raw);
         window.requests.push(action);
+        if (action === "privacy") {
+          if (typeof hidden === "boolean")
+            sessionStorage.setItem("mockPrivate", String(hidden));
+          const data =
+            sessionStorage.getItem("mockPrivate") === "true"
+              ? "private"
+              : "standard";
+          queueMicrotask(() => this.onmessage?.({ data }));
+          return;
+        }
         if (action === "update") window.timerNotice = JSON.parse(raw);
         const data =
           action === "diagnostics"
@@ -159,6 +171,13 @@ try {
     .getByRole("button", { name: "设置", exact: true })
     .click();
   await mock.getByText(/系统已关闭「待办提醒」/).waitFor();
+  const privateMode = mock.getByLabel("隐藏通知详情");
+  assert.equal(await privateMode.isChecked(), false);
+  await privateMode.check();
+  assert.equal(
+    await mock.evaluate(() => sessionStorage.getItem("mockPrivate")),
+    "true",
+  );
   await mock.getByText("查看提醒时间与通知设置").click();
   await mock.getByText(/相差 35 秒/).waitFor();
   await mock.getByRole("button", { name: "待办通知设置", exact: true }).click();
@@ -239,6 +258,18 @@ try {
   await mock.reload();
   await mock.waitForFunction(() => window.timerNotice?.focusDue > 0);
   assert.equal(await mock.evaluate(() => window.timerNotice.signalEnd), 0);
+  await tap("菜单");
+  await mock
+    .locator("aside")
+    .getByRole("button", { name: "设置", exact: true })
+    .click();
+  assert.equal(await privateMode.isChecked(), true);
+  const scheduled = await mock.evaluate(() => window.timerNotice);
+  await privateMode.uncheck();
+  await mock.waitForFunction(
+    () => sessionStorage.getItem("mockPrivate") === "false",
+  );
+  assert.deepEqual(await mock.evaluate(() => window.timerNotice), scheduled);
   await mock.close();
   console.log("Android reminder report and countdown with mock bridge passed");
   console.log(

@@ -32,6 +32,7 @@ object TimeIsleAlerts {
     private const val FOCUS = "timeisle.focus"
     private const val REMINDER_ID = 4201
     private const val TIMER_ID = 4202
+    private const val HIDE_DETAILS = "hideDetails"
     private val handler = Handler(Looper.getMainLooper())
     private var nextCheck: Runnable? = null
     private fun cancelCheck() {
@@ -146,10 +147,25 @@ object TimeIsleAlerts {
                         runCatching { activity.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)) }
                     }
                 }
+                "privacy" -> {
+                    val hidden = cmd.opt("hidden") as? Boolean
+                    if (hidden != null) {
+                        store.edit().putBoolean(HIDE_DETAILS, hidden).apply()
+                        // Withdraw visible details without touching pending alarms or consumed timestamps.
+                        if (hidden) {
+                            manager(activity).cancel(REMINDER_ID)
+                            manager(activity).cancel(TIMER_ID)
+                            manager(activity).cancel(BELL_ID)
+                        }
+                    }
+                    reply.postMessage(if (store.getBoolean(HIDE_DETAILS, false)) "private" else "standard")
+                    return@addWebMessageListener
+                }
                 "disable" -> {
                     cancelCheck()
                     clearBell(activity)
-                    store.edit().clear().apply()
+                    val hidden = store.getBoolean(HIDE_DETAILS, false)
+                    store.edit().clear().putBoolean(HIDE_DETAILS, hidden).apply()
                     alarm(activity).cancel(pending(activity))
                     manager(activity).cancel(REMINDER_ID)
                     manager(activity).cancel(TIMER_ID)
@@ -169,7 +185,7 @@ object TimeIsleAlerts {
                     val paused = cmd.optBoolean("paused")
                     // A chronometer would keep counting past the deadline if the WebView sleeps.
                     val due = cmd.optLong("focusDue")
-                    if (start > 0 || paused || due > 0) {
+                    if (!store.getBoolean(HIDE_DETAILS, false) && (start > 0 || paused || due > 0)) {
                         val title = when {
                             cmd.optBoolean("roundComplete") || due in 1L..now -> "本轮专注已结束"
                             paused -> "专注已暂停"
@@ -257,10 +273,7 @@ object TimeIsleAlerts {
                     else -> "倒计时结束，已暂停"
                 }
                 bellChannel(c)
-                val b = notification(c, BELL, "专注到点", BELL_ID)
-                    .setSmallIcon(android.R.drawable.ic_popup_reminder)
-                    .setContentTitle(title).setContentText("点按返回时光屿")
-                    .setAutoCancel(true)
+                val b = alert(c, BELL, "专注到点", BELL_ID, title, "点按返回时光屿")
                 if (Build.VERSION.SDK_INT < 26) b.setDefaults(Notification.DEFAULT_SOUND or Notification.DEFAULT_VIBRATE)
                 manager(c).notify(BELL_ID, b.build())
             }
@@ -328,6 +341,16 @@ object TimeIsleAlerts {
         if (launch != null) b.setContentIntent(PendingIntent.getActivity(c, id, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         return b.setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false)
     }
+    // Read the current preference at delivery, including alarms registered before
+    // the preference changed and alarms restored after a reboot.
+    private fun alert(c: Context, channel: String, label: String, id: Int, title: String, text: String): Notification.Builder {
+        val hidden = prefs(c).getBoolean(HIDE_DETAILS, false)
+        return notification(c, channel, label, id)
+            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setContentTitle(if (hidden) "时光屿" else title)
+            .setContentText(if (hidden) "打开应用查看提醒" else text)
+            .setAutoCancel(true)
+    }
     fun fire(c: Context) {
         val store = prefs(c)
         if (!store.getBoolean("enabled", false) || !allowed(c)) return
@@ -335,10 +358,7 @@ object TimeIsleAlerts {
         val now = System.currentTimeMillis()
         val dates = (0 until raw.length()).map { raw.getLong(it) }
         if (dates.any { it <= now }) {
-            val n = notification(c, TASKS, "待办提醒", REMINDER_ID)
-                .setSmallIcon(android.R.drawable.ic_popup_reminder)
-                .setContentTitle("有待办到提醒时间了").setContentText("打开时光屿查看")
-                .setAutoCancel(true).build()
+            val n = alert(c, TASKS, "待办提醒", REMINDER_ID, "有待办到提醒时间了", "打开时光屿查看").build()
             manager(c).notify(REMINDER_ID, n)
             // This measures submission, not visibility or user acknowledgement.
             store.edit().putLong("lastDue", dates.first())
