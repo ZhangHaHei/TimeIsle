@@ -58,6 +58,7 @@ async function tab(withLocks = true) {
       Object.defineProperty(navigator, "locks", { value: undefined });
     window.workspace = await connect();
     window.keys = [
+      "timeisle.guideHidden.v1",
       "timeisle.scenes.v1",
       "timeisle.visits.v1",
       "timeisle.focusSignals.v1",

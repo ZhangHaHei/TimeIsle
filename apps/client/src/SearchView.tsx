@@ -1,9 +1,17 @@
 import { useTextSearch } from "./ReadingControls";
-import { useMemo, useState, useRef, useEffect } from "react";
-import { ArrowUpRight, Search, SlidersHorizontal, X } from "lucide-react";
+import { useMemo, useState, useRef, useEffect, useLayoutEffect } from "react";
+import { QuickActions } from "./QuickActions";
+import type { Command } from "./commands";
+import {
+  ArrowUpRight,
+  Search,
+  SlidersHorizontal,
+  X,
+  Terminal,
+} from "lucide-react";
 import { kinds, type Data, type Item, type Log } from "./model";
 import {
-  buildIndex,
+  searchIndex,
   lookup,
   initialFilters,
   excerpt,
@@ -121,6 +129,9 @@ export function SearchView({
   recent,
   open,
   command,
+  actions,
+  quick,
+  showQuick,
   initialQuery,
 }: {
   initialQuery: string;
@@ -128,20 +139,35 @@ export function SearchView({
   today: string;
   recent: string[];
   open: (entry: Item | Log) => void;
-  command: (name: string) => void;
+  command: (cmd: Command) => void;
+  actions: Command[];
+  quick: boolean;
+  showQuick: (value: boolean) => void;
 }) {
   const [filter, set] = useState({ ...initialFilters, query: initialQuery });
   const [expanded, expand] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const [cursor, point] = useState(-1);
   const [limit, extend] = useState(40);
   const results = useRef<HTMLDivElement>(null);
+  const resume = useRef(false);
+  useLayoutEffect(() => {
+    if (!quick && resume.current) {
+      resume.current = false;
+      input.current?.focus();
+      if (cursor >= 0)
+        results.current
+          ?.querySelectorAll("button")
+          [cursor]?.scrollIntoView({ block: "nearest" });
+    }
+  }, [quick, cursor]);
   const { control, bodies, sources } = useTextSearch(data);
   useEffect(() => {
     point(-1);
     extend(40);
   }, [bodies]);
   const index = useMemo(
-    () => buildIndex(data.items, data.logs, bodies),
+    () => searchIndex(data.items, data.logs, bodies),
     [data.items, data.logs, bodies],
   );
   const catalog = useMemo(() => tagList(data.items), [data.items]);
@@ -194,20 +220,59 @@ export function SearchView({
       [next]?.scrollIntoView({ block: "nearest" });
   }
   const select = (hit: Hit) => open(hit.record);
+  if (quick)
+    return (
+      <QuickActions
+        nested
+        actions={actions}
+        run={command}
+        back={() => {
+          resume.current = true;
+          showQuick(false);
+        }}
+      />
+    );
   return (
-    <div className="global-find">
+    <div
+      className="global-find"
+      onKeyDown={(e) => {
+        if (
+          !e.nativeEvent.isComposing &&
+          e.keyCode !== 229 &&
+          !e.altKey &&
+          (e.ctrlKey || e.metaKey) &&
+          e.key.toLowerCase() === "k"
+        ) {
+          e.preventDefault();
+          if (!e.repeat) showQuick(true);
+        }
+      }}
+    >
       <div className="find-bar">
         <div>
           <Search />
           <input
             data-focus
+            ref={input}
             aria-label="全局搜索"
             type="search"
             value={query}
-            placeholder="标题、正文、文件名或 #标签"
+            placeholder="标题、正文、文件或 #标签"
             onChange={(e) => update({ query: e.target.value })}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || !visible.length) return;
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (
+                (e.key === ">" || e.key === "＞") &&
+                !query &&
+                !e.ctrlKey &&
+                !e.metaKey &&
+                !e.altKey
+              ) {
+                e.preventDefault();
+                showQuick(true);
+                return;
+              }
+              if (!visible.length) return;
               if (
                 e.key === "ArrowDown" &&
                 cursor === visible.length - 1 &&
@@ -243,6 +308,15 @@ export function SearchView({
         >
           <SlidersHorizontal />
           筛选{count ? " · " + count : ""}
+        </button>
+        <button
+          className="find-action"
+          aria-label="快捷操作"
+          title="快捷操作（在空搜索框按 >）"
+          onClick={() => showQuick(true)}
+        >
+          <Terminal />
+          <span>快捷操作</span>
         </button>
       </div>
       <div className="find-shortcuts">
@@ -335,12 +409,18 @@ export function SearchView({
       )}
       {empty && (
         <div className="find-commands">
-          {["快速记录", "快速收藏", "新增待办", "补记"].map((c) => (
-            <button key={c} onClick={() => command(c)}>
-              <ArrowUpRight size={14} />
-              {c}
-            </button>
-          ))}
+          {actions
+            .filter(
+              (c) =>
+                c.type === "action" &&
+                ["快速记录", "快速收藏", "新增待办", "补记"].includes(c.name),
+            )
+            .map((c) => (
+              <button key={c.name} onClick={() => command(c)}>
+                <ArrowUpRight size={14} />
+                {c.name}
+              </button>
+            ))}
         </div>
       )}
       <div className="find-total">

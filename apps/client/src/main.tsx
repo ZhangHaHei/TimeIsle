@@ -139,6 +139,9 @@ import { localCache, originalSize, workspaceLimit } from "./files";
 import { FileFields, FileList } from "./FileFields";
 import { WebDevices, hosted } from "./WebDevices";
 import { SearchView, TagField } from "./SearchView";
+import { QuickActions } from "./QuickActions";
+import { commandsFor, type Command } from "./commands";
+import { StartGuide, StartHint } from "./GettingStarted";
 import { validTags, parseTags } from "./tags";
 import { TrashView, TrashPreview, type BatchPlan } from "./TrashView";
 import { recycle } from "./trash";
@@ -169,7 +172,7 @@ import { PrivateDiary } from "./PrivateDiary";
 import { ReviewHistory } from "./ReviewHistory";
 import { ReviewDraft, type DraftGuard } from "./ReviewDraft";
 import type { ReviewScope } from "./reviewFacts";
-import { WEEK, clearSamples } from "./growth";
+import { MONTH, WEEK, clearSamples } from "./growth";
 import { PracticeEditor, DeviceChoices } from "./PracticeViews";
 import { report, reportWindow, recentPractice, resumeList } from "./practice";
 import "./practice.css";
@@ -280,6 +283,8 @@ function Modal({
     </dialog>
   );
 }
+const guideKey = "timeisle.guideHidden.v1";
+const pageNames = groups.flatMap(([, ...pages]) => pages);
 const firstCenter = hosted && location.hash === "#devices";
 const firstInvite = takeInvitation();
 function App({ workspace }: { workspace: Workspace }) {
@@ -303,12 +308,34 @@ function App({ workspace }: { workspace: Workspace }) {
     [draft, edit] = useState<Item>(make("收件箱")),
     [filesBusy, setFilesBusy] = useState(false),
     [initialQuery, setInitialQuery] = useState(""),
+    [searchActions, showSearchActions] = useState(false),
     [recent, setRecent] = useState<string[]>([]),
     [mini, toggle] = useState(false),
     [menu, open] = useState(false),
     [msg, toast] = useState(""),
     [error, fail] = useState(""),
     [retry, tryAgain] = useState(0);
+  const [hintHidden, setHintHidden] = useState(() => {
+    try {
+      return localStorage.getItem(guideKey) === "1";
+    } catch {
+      return false;
+    }
+  });
+  function hideHint(hidden: boolean) {
+    setHintHidden(hidden);
+    try {
+      if (hidden) localStorage.setItem(guideKey, "1");
+      else localStorage.removeItem(guideKey);
+    } catch {
+      toast("偏好未能写入本机，仅本次打开生效");
+    }
+  }
+  const samples = React.useMemo(
+    () => d.items.some((i) => i.demo) || d.logs.some((l) => l.demo),
+    [d.items, d.logs],
+  );
+  const empty = !d.items.length && !d.logs.length;
   const [managerBusy, managerWait] = useState(false);
   const [transferBusy, transferWait] = useState(false);
   const exitBusy = useRef(false);
@@ -484,8 +511,56 @@ function App({ workspace }: { workspace: Workspace }) {
     show("快速收藏");
   }
   function openSearch(tag = "") {
+    showSearchActions(false);
     setInitialQuery(tag ? "#" + tag : "");
     show("搜索");
+  }
+  const actions = React.useMemo(
+    () => commandsFor(pageNames, !!timer, hosted),
+    [!!timer],
+  );
+  function runCommand(cmd: Command) {
+    toast("");
+    open(false);
+    if (cmd.type === "page") {
+      go(cmd.name);
+      return;
+    }
+    switch (cmd.name) {
+      case "快速记录":
+        return create("收件箱");
+      case "快速收藏":
+        return collect();
+      case "批量收件":
+        return bulk();
+      case "新增待办":
+        return create("待办");
+      case "新增灵感":
+        return create("灵感");
+      case "新增笔记":
+        return create("笔记");
+      case "补记":
+        return openPractice();
+      case "使用指南":
+        return show("使用指南");
+      case "私人日记":
+        selectDiary({ day: date(), hour: 0 });
+        return show("私人日记");
+      case "历史复盘":
+        go("回顾");
+        showHistory(true);
+        return;
+      case "写周报":
+      case "写月报":
+        setReviewScope({
+          now: Date.now(),
+          period: cmd.name === "写周报" ? WEEK : MONTH,
+          hour: 0,
+          selected: "",
+          offset: 0,
+        });
+        return show("复盘草稿");
+    }
   }
   function visitRecord(key: string) {
     setRecent((old) => [key, ...old.filter((x) => x !== key)].slice(0, 8));
@@ -822,9 +897,68 @@ function App({ workspace }: { workspace: Workspace }) {
   useEffect(() => {
     document.documentElement.dataset.theme = d.dark ? "dark" : "light";
   }, [d.dark]);
+  // Native dialog.close() may run after React has detached a replaced dialog.
+  // Keep the initial trigger through a chain of search, commands and editors.
+  const focusOriginRef = useRef<{
+    trigger: HTMLElement | null;
+    page: string;
+  } | null>(null);
+  React.useLayoutEffect(() => {
+    if (modal) {
+      if (!focusOriginRef.current) {
+        const el = document.activeElement;
+        focusOriginRef.current = {
+          page,
+          trigger:
+            el instanceof HTMLElement && el !== document.body ? el : null,
+        };
+      }
+      return;
+    }
+    const origin = focusOriginRef.current;
+    if (!origin) return;
+    focusOriginRef.current = null;
+    if (
+      page === origin.page &&
+      origin.trigger?.isConnected &&
+      origin.trigger.getClientRects().length
+    ) {
+      origin.trigger.focus({ preventScroll: true });
+    } else {
+      (
+        document.querySelector<HTMLElement>("main article h1") ??
+        document.querySelector<HTMLElement>("main .search")
+      )?.focus({ preventScroll: true });
+    }
+  }, [modal, page]);
+
   useEffect(() => {
     function hot(e: KeyboardEvent) {
-      if (modal) return;
+      if (
+        modal ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        e.repeat ||
+        e.altKey
+      )
+        return;
+      const target = e.target;
+      if (
+        (e.key === "?" || e.key === "？") &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !(
+          target instanceof HTMLElement &&
+          (target.isContentEditable ||
+            target.closest("textarea, input, select, [role=textbox]"))
+        )
+      ) {
+        e.preventDefault();
+        toast("");
+        show("快捷操作");
+        return;
+      }
       if (e.key === "Escape") open(false);
       if (e.ctrlKey || e.metaKey) {
         if (e.key.toLowerCase() === "k") {
@@ -1265,7 +1399,7 @@ function App({ workspace }: { workspace: Workspace }) {
               {today.slice(0, 4)} 年 {current.getMonth() + 1} 月{" "}
               {current.getDate()} 日　星期{"日一二三四五六"[current.getDay()]}
             </small>
-            <h1>
+            <h1 tabIndex={-1}>
               {hour < 6
                 ? "夜深了"
                 : hour < 11
@@ -1284,6 +1418,16 @@ function App({ workspace }: { workspace: Workspace }) {
             </button>
           </div>
         </div>
+        {!hintHidden && (samples || empty) && (
+          <StartHint
+            samples={samples}
+            empty={empty}
+            guide={() => show("使用指南")}
+            task={() => create("待办", { date: today })}
+            clear={() => show("清除示例")}
+            hide={() => hideHint(true)}
+          />
+        )}
         <div className="columns">
           <div className="stack">
             {picker()}
@@ -1505,6 +1649,16 @@ function App({ workspace }: { workspace: Workspace }) {
     if (page === "设置")
       return (
         <section>
+          <div className="row guide-settings">
+            <button className="soft" onClick={() => show("使用指南")}>
+              使用指南
+            </button>
+            {(samples || empty) && (
+              <button onClick={() => hideHint(!hintHidden)}>
+                {hintHidden ? "恢复首页提示" : "收起首页提示"}
+              </button>
+            )}
+          </div>
           {controls.settings}
           <small>时光屿 · 开发预览（基于 v{appVersion}）</small>
           {androidAlerts}
@@ -1560,7 +1714,7 @@ function App({ workspace }: { workspace: Workspace }) {
               applyScene(defaults);
             }}
           />
-          {(d.items.some((i) => i.demo) || d.logs.some((l) => l.demo)) && (
+          {samples && (
             <button className="soft" onClick={() => show("清除示例")}>
               清除示例
             </button>
@@ -2829,23 +2983,38 @@ function App({ workspace }: { workspace: Workspace }) {
         />
       );
     if (modal === "edit") return form();
+    if (modal === "使用指南")
+      return (
+        <StartGuide
+          capture={() => create("收件箱")}
+          task={() => create("待办", { date: today })}
+          review={() => go("回顾")}
+          search={() => openSearch()}
+          home={() => go("此刻")}
+        />
+      );
+    if (modal === "快捷操作")
+      return (
+        <QuickActions
+          actions={actions}
+          run={runCommand}
+          back={() => openSearch()}
+        />
+      );
     if (modal === "搜索")
       return (
         <SearchView
           initialQuery={initialQuery}
+          quick={searchActions}
+          showQuick={showSearchActions}
           data={d}
           today={today}
           recent={recent}
           open={(entry) =>
             "kind" in entry ? editor(entry) : openPractice(entry)
           }
-          command={(name) =>
-            name === "快速收藏"
-              ? collect()
-              : name === "补记"
-                ? openPractice()
-                : create(name === "快速记录" ? "收件箱" : "待办")
-          }
+          command={runCommand}
+          actions={actions}
         />
       );
     if (modal === "结束专注")
@@ -3028,6 +3197,8 @@ function App({ workspace }: { workspace: Workspace }) {
           <button
             className="search"
             aria-label="搜索"
+            title="搜索（Ctrl K）或快捷操作（?）"
+            aria-keyshortcuts="Control+k Meta+k"
             onClick={() => openSearch()}
           >
             <Search />
@@ -3081,7 +3252,7 @@ function App({ workspace }: { workspace: Workspace }) {
           )}
           {page !== "此刻" && page !== "专注" && (
             <div className="heading">
-              <h1>
+              <h1 tabIndex={-1}>
                 <PageIcon />
                 {page}
               </h1>
@@ -3168,7 +3339,9 @@ function App({ workspace }: { workspace: Workspace }) {
               ? byId(draft.id)
                 ? "编辑" + draft.kind
                 : "快速记录"
-              : modal
+              : modal === "搜索" && searchActions
+                ? "快捷操作"
+                : modal
           }
           close={
             modal === "批量收件"

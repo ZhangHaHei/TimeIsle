@@ -1,14 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { make, seed, date } from "../apps/client/src/model.ts";
+import { make, seed, date, add } from "../apps/client/src/model.ts";
 import { findItems } from "../apps/client/src/library.ts";
 import {
   buildIndex,
+  searchIndex,
   lookup,
   initialFilters,
   excerpt,
 } from "../apps/client/src/search.ts";
-import { parseTags, validTags, tagList } from "../apps/client/src/tags.ts";
+import {
+  parseTags,
+  validTags,
+  tagList,
+  termsOf,
+  matches,
+} from "../apps/client/src/tags.ts";
 import {
   checked,
   backup,
@@ -111,6 +118,160 @@ test("SEARCH-001 标题相关度、最近访问、时间范围、图片与筛选
   assert.deepEqual(run({ query: "QUJDRA" }), []);
   assert.match(excerpt(index[0].body, "线稿"), /线稿/);
 });
+test("SEARCH-001 索引只复用同一对不可变数组，工作区切换和关联标签变化不串用", () => {
+  const note = make("笔记", "本机条目", { id: "same", tags: ["旧标签"] });
+  const log = { ...seed().logs[0], tid: note.id };
+  const items = Object.freeze([note]);
+  const logs = Object.freeze([log]);
+  const cached = searchIndex(items, logs);
+  assert.deepEqual(cached, buildIndex(items, logs));
+  assert.notEqual(cached, buildIndex(items, logs));
+  assert.notEqual(searchIndex(items.slice(), logs), cached);
+  assert.notEqual(searchIndex(items, logs.slice()), cached);
+
+  const changed = searchIndex(
+    [{ ...note, title: "不同条目", tags: ["新标签"] }],
+    logs,
+  );
+  assert.equal(changed[0].title, "不同条目");
+  assert.deepEqual(changed[1].tags, ["新标签"]);
+  const revised = searchIndex(items, [{ ...log, note: "修正历史" }]);
+  assert.match(revised[1].body, /修正历史/);
+  assert.equal(searchIndex(items, logs), cached);
+  assert.equal(cached[0].record, note);
+  assert.deepEqual(cached[1].tags, ["旧标签"]);
+  assert.equal(cached[1].record, log);
+});
+
+test("SEARCH-001 附件正文只在显式传入的本次索引中可见，不复用扫描结果", () => {
+  const items = [
+      make("笔记", "附件", {
+        id: "same",
+        files: [{ name: "资料.txt", body: "QUJDRA==" }],
+      }),
+    ],
+    logs = [];
+  const plain = searchIndex(items, logs);
+  const bodies = new Map();
+  assert.notEqual(searchIndex(items, logs, bodies), plain);
+  bodies.set("same", "仅本次的合成正文");
+  const scan = searchIndex(items, logs, bodies);
+  const query = (index) =>
+    lookup(index, { ...initialFilters, query: "合成正文" }, [], date());
+  assert.equal(query(scan).length, 1);
+  assert.notEqual(searchIndex(items, logs, bodies), scan);
+  bodies.set("same", "其他附件");
+  assert.deepEqual(query(searchIndex(items, logs, bodies)), []);
+  assert.deepEqual(query(searchIndex(items, logs)), []);
+  assert.equal(searchIndex(items, logs), plain);
+  assert.deepEqual(query(searchIndex(structuredClone(items), [])), []);
+  assert.ok(!plain[0].text.includes("QUJDRA"));
+});
+
+// Independent reference for the original relevance / recency / day comparator.
+function previousOrder(index, query, recent) {
+  const words = termsOf(query);
+  const whole = words.terms.join(" ");
+  function score({ title }) {
+    if (!whole) return 0;
+    if (title === whole) return 3;
+    if (title.includes(whole)) return 2;
+    return words.terms.some((t) => title.includes(t)) ? 1 : 0;
+  }
+  const position = ({ key }) =>
+    recent.includes(key) ? recent.indexOf(key) : Infinity;
+  return index
+    .filter((h) => matches(h.text, h.tags, words))
+    .sort(
+      (a, b) =>
+        score(b) - score(a) ||
+        position(a) - position(b) ||
+        b.day.localeCompare(a.day),
+    );
+}
+
+test("D03a SEARCH-001 4000 条索引与原多级排序一致，含同日、标签、重复最近访问和多词检索", () => {
+  const today = "2026-12-31";
+  const dirs = ["钢琴", "阅读", "木工", "剪视频", "代码"];
+  const note = "状态与进展，每周留一点空白，下一次从这里继续。".repeat(12);
+  const items = Array.from({ length: 1000 }, (_, i) =>
+    make("笔记", i % 19 === 0 ? "钢琴练习" : dirs[i % 5] + "·学习记录 " + i, {
+      id: "n" + i,
+      created: add(today, -((i * 17) % 365)),
+      dir: dirs[i % 5],
+      note: (i % 3 === 0 ? "练习《合成曲》左手音阶" : "重看记录") + note,
+      tags: i % 4 === 0 ? ["复盘", "个人"] : ["清单"],
+      files:
+        i < 500
+          ? [
+              {
+                name: "学习资料-" + i + ".pdf",
+                size: 1000,
+                sha256: i.toString(16).padStart(64, "0"),
+              },
+            ]
+          : undefined,
+    }),
+  );
+  const logs = Array.from({ length: 3000 }, (_, i) => ({
+    id: "r" + i,
+    tid: "n" + (i % 1000),
+    title: i % 7 === 0 ? "录制练习片段" : dirs[i % 5] + "·学完一节",
+    dir: dirs[i % 5],
+    time: +new Date(add(today, -((i * 37) % 365)) + "T12:00:00"),
+    sec: 300 + i,
+    note: i % 5 === 0 ? "复习音阶，下一轮继续练习左手" : "回顾记录，下一轮继续",
+    next: i % 3 === 0 ? "打磨细节" : "",
+    more: i % 9 === 0,
+  }));
+  const recent = [
+    "l/r31",
+    "i/n2",
+    "i/n610",
+    "l/r18",
+    "l/r290",
+    "i/n152",
+    "l/r2956",
+    "i/n868",
+  ];
+  const direct = buildIndex(items, logs);
+  const cached = searchIndex(items, logs);
+  const queries = [
+    "",
+    "继续",
+    "钢琴练习",
+    "练习 左手",
+    "钢琴 练习",
+    "#复盘",
+    "#个人 复盘",
+    "ＰＤＦ",
+    "没有命中",
+  ];
+  const keys = (hits) => hits.map((h) => h.key);
+  for (const query of queries) {
+    const filter = { ...initialFilters, query };
+    const visits = [recent[0], "i/absent", ...recent];
+    const expected = keys(previousOrder(direct, query, visits));
+    for (const index of [cached, direct]) {
+      assert.deepEqual(
+        keys(lookup(index, filter, visits, today)),
+        expected,
+        query,
+      );
+    }
+  }
+  const expected = keys(previousOrder(direct, "", []));
+  const first = lookup(cached, initialFilters, [], today);
+  first.pop();
+  assert.deepEqual(keys(lookup(cached, initialFilters, [], today)), expected);
+  assert.deepEqual(keys(cached), keys(direct));
+  assert.equal(
+    lookup(cached, { ...initialFilters, shortcut: "含附件" }, recent, today)
+      .length,
+    500,
+  );
+});
+
 test("I03 标签随 JSON 往返，字段合并保留正文，标签冲突交给用户", async () => {
   const d = seed(),
     id = d.items[0].id;

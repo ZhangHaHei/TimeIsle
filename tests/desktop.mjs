@@ -516,6 +516,18 @@ await launch(async (p, click) => {
     console.log(
       "PASS: Windows WebView2 historical review filter, isolated diary locked after reload, unlock and manual lock",
     );
+    await p.keyboard.press("Control+k");
+    await dialog.getByRole("button", { name: "快捷操作", exact: true }).click();
+    const commandBox = dialog.getByLabel("查找快捷操作");
+    await commandBox.fill("新增笔记");
+    await commandBox.press("Enter");
+    await dialog.getByLabel("Markdown 正文").waitFor();
+    await click("取消");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await totals.innerText(), summary);
+    console.log(
+      "PASS: Windows WebView2 keyboard commands and cancelled note draft",
+    );
   }
 });
 console.log(

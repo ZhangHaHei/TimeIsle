@@ -1,0 +1,80 @@
+.start-hint {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto 44px;
+  gap: 0 8px;
+  align-items: center;
+  margin: -6px 0 16px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 14px;
+}
+.start-hint button,
+.start-guide button {
+  min-height: 44px;
+}
+.start-guide-link {
+  justify-self: start;
+  color: var(--accent);
+  font-weight: 650;
+  gap: 5px;
+}
+.start-guide {
+  list-style: none;
+  counter-reset: tip;
+  padding: 0;
+  margin: 0;
+}
+.start-guide li {
+  counter-increment: tip;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: center;
+  padding-block: 8px 12px;
+}
+.start-guide li + li {
+  border-top: 1px solid var(--line);
+}
+.start-guide li::before {
+  content: counter(tip);
+  text-align: center;
+  line-height: 26px;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 650;
+  font-size: 14px;
+}
+.start-guide p {
+  grid-area: 2/2/3/-1;
+  margin: 0;
+  font-size: 14px;
+  white-space: normal;
+}
+.start-guide kbd {
+  display: inline-block;
+}
+@media (max-width: 580px) {
+  .start-hint {
+    grid-template-columns: minmax(0, 1fr) auto 44px;
+    gap: 0 4px;
+    margin-bottom: 12px;
+    padding: 3px 4px 9px 8px;
+  }
+  .start-hint span {
+    grid-row: 2;
+    grid-column: 1/-1;
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+  .start-hint .soft,
+  .start-guide button {
+    padding-inline: 9px;
+  }
+  .start-guide p {
+    grid-column: 1/-1;
+  }
+}

@@ -102,6 +102,15 @@ try {
   const updated = (await head()).data.items.find((i) => i.title === name);
   assert.deepEqual(updated.tags, ["PCB", "乐器"]);
   assert.equal(updated.note, "复习到第三小节");
+  const headBeforeNavigation = await head();
+  await a.keyboard.press("Shift+Slash");
+  const commands = f.getByLabel("查找快捷操作");
+  await commands.fill("配对");
+  await f.getByRole("option", { name: "管理中心", exact: true }).waitFor();
+  await commands.press("Enter");
+  await a.locator(".heading h1").filter({ hasText: "管理中心" }).waitFor();
+  assert.equal(new URL(a.url()).hash, "#devices");
+  assert.deepEqual((await head()).data, headBeforeNavigation.data);
   assert.deepEqual(errors, []);
   console.log(
     "PASS: search, tags, filters, session history, keyboard and sync",

@@ -4,6 +4,7 @@ import { clearBrowserLogins } from "./deviceVault";
 export const legacyKey = "timeisle-prototype-v1";
 export const revisionFloor = "cleared-revision";
 const preferences = [
+  "timeisle.guideHidden.v1",
   "timeisle.scenes.v1",
   "timeisle.visits.v1",
   "timeisle.focusSignals.v1",

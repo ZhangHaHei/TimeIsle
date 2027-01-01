@@ -119,6 +119,33 @@ export function buildIndex(
   return list;
 }
 
+// Only immutable workspace arrays participate. A temporary body scan never
+// enters either cache, even when the caller passes an empty map.
+const indexes = new WeakMap<Item[], WeakMap<Log[], Hit[]>>();
+const chronological = new WeakMap<Hit[], Hit[]>();
+const newest = (a: Hit, b: Hit) => b.day.localeCompare(a.day);
+
+export function searchIndex(
+  items: Item[],
+  logs: Log[],
+  fileBodies?: Map<string, string>,
+): Hit[] {
+  if (fileBodies) return buildIndex(items, logs, fileBodies);
+  let byLogs = indexes.get(items);
+  if (!byLogs) {
+    byLogs = new WeakMap();
+    indexes.set(items, byLogs);
+  }
+  let index = byLogs.get(logs);
+  if (!index) {
+    index = buildIndex(items, logs);
+    byLogs.set(logs, index);
+    // Keep original order for filter menus and stable ties on the same day.
+    chronological.set(index, index.slice().sort(newest));
+  }
+  return index;
+}
+
 export const shortcuts = [
   "今天计划",
   "未完成待办",
@@ -186,31 +213,56 @@ export function lookup(
   words.tags.push(...filters.tags.map(fold));
   const start = period ? add(today, 1 - period) : "";
   const whole = words.terms.join(" ");
-  const rank = (hit: Hit) => {
-    if (!whole) return 0;
-    if (hit.title === whole) return 3;
-    if (hit.title.includes(whole)) return 2;
-    return words.terms.some((term) => hit.title.includes(term)) ? 1 : 0;
-  };
-  return index
-    .filter(
-      (h) =>
-        (!kind || h.kind === kind) &&
-        (!dir || h.record.dir === dir) &&
-        (!state || h.state === state) &&
-        (!period || (h.day >= start && h.day <= today)) &&
-        quick(h, shortcut, today) &&
-        matches(h.text, h.tags, words),
+  const ordered = chronological.get(index);
+  const source = ordered ?? index;
+  const filtered = kind || dir || state || period || shortcut;
+  const hasWords = whole || words.tags.length;
+  const single = words.terms.length === 1 && !words.tags.length;
+  if (!filtered && !hasWords && !recent.length)
+    return ordered ? ordered.slice() : index.slice().sort(newest);
+
+  // Stable buckets replace sorting every matching row on each keystroke.
+  // Only the handful of recent results need their own ordering.
+  const pinned: Hit[][] = [[], [], [], []];
+  const normal: Hit[][] = [[], [], [], []];
+  for (const hit of source) {
+    if (
+      filtered &&
+      ((kind && hit.kind !== kind) ||
+        (dir && hit.record.dir !== dir) ||
+        (state && hit.state !== state) ||
+        (period && !(hit.day >= start && hit.day <= today)) ||
+        (shortcut && !quick(hit, shortcut, today)))
     )
-    .map((hit) => ({ hit, score: rank(hit), recent: recent.indexOf(hit.key) }))
-    .sort(
-      (a, b) =>
-        b.score - a.score ||
-        (a.recent < 0 ? Infinity : a.recent) -
-          (b.recent < 0 ? Infinity : b.recent) ||
-        b.hit.day.localeCompare(a.hit.day),
+      continue;
+    if (
+      hasWords &&
+      !(single ? hit.text.includes(whole) : matches(hit.text, hit.tags, words))
     )
-    .map((row) => row.hit);
+      continue;
+    let score = 0;
+    if (whole) {
+      if (hit.title === whole) score = 3;
+      else if (hit.title.includes(whole)) score = 2;
+      else if (
+        words.terms.length > 1 &&
+        words.terms.some((term) => hit.title.includes(term))
+      )
+        score = 1;
+    }
+    const group = recent.length && recent.includes(hit.key) ? pinned : normal;
+    group[score].push(hit);
+  }
+  const hits: Hit[] = [];
+  for (let score = 3; score >= 0; score--) {
+    pinned[score].sort(
+      (a, b) => recent.indexOf(a.key) - recent.indexOf(b.key) || newest(a, b),
+    );
+    if (!ordered) normal[score].sort(newest);
+    for (const hit of pinned[score]) hits.push(hit);
+    for (const hit of normal[score]) hits.push(hit);
+  }
+  return hits;
 }
 export function excerpt(body: string, query: string) {
   const text = body.replace(/\s+/g, " ").trim();

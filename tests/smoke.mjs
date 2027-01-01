@@ -1,3 +1,5 @@
+import { commandsSmoke } from "./commands.mjs";
+import { gettingStarted } from "./gettingStarted.mjs";
 import { privateDiary } from "./privateDiary.mjs";
 import { reviewHistory } from "./reviewHistory.mjs";
 import { reviewDraft, reviewHosted } from "./reviewDraft.mjs";
@@ -97,6 +99,8 @@ try {
   }
   const context = await browser.newContext();
   const url = pathToFileURL(resolve("TimeIsle.html")).href;
+  await commandsSmoke(browser, url);
+  await gettingStarted(browser, url);
   await notificationPrivacy(browser, url);
   await reviewDraft(browser, url);
   await reviewHosted(browser);
