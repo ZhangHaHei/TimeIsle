@@ -385,6 +385,39 @@ await launch(async (p, click) => {
       "WebView2 + SQLite: independent 5 MiB original verified after restart",
     );
   }
+  if (!process.env.SMOKE_URL) {
+    await click("设置");
+    const lockPassword = "local-smoke-lock-2027";
+    const lockGate = p.locator(".access-gate");
+    const bar = p.locator(".bar");
+    const previous = await bar.innerText();
+    await click("开启应用锁");
+    await p.getByLabel("新应用锁密码").fill(lockPassword);
+    await p.getByLabel("再次输入应用锁密码").fill(lockPassword);
+    const unlock = async () => {
+      await lockGate.waitFor();
+      assert.equal(await bar.isVisible(), false);
+      await lockGate.getByLabel("应用锁密码").fill(lockPassword);
+      await click("解锁工作区");
+      await lockGate.waitFor({ state: "hidden" });
+      await bar.waitFor();
+      assert.equal(await bar.innerText(), previous);
+    };
+    await click("保存并锁定");
+    await unlock();
+    await p.reload();
+    await lockGate.waitFor();
+    assert.equal(await p.locator("main").count(), 0);
+    await unlock();
+    await click("设置");
+    await click("关闭应用锁");
+    await p.getByLabel("当前应用锁密码").fill(lockPassword);
+    await click("确认关闭应用锁");
+    await p.getByRole("button", { name: "开启应用锁" }).waitFor();
+    console.log(
+      "PASS Windows app lock, restart gate and unchanged paused timer",
+    );
+  }
   await click("结束");
   await p.locator("dialog textarea").fill(id + " 练习成果");
   await click("下次继续");

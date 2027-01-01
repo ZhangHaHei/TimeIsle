@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import {
   Sun,
   Sunrise,
+  LockKeyhole,
   Cloud,
   CloudOff,
   Inbox,
@@ -85,6 +86,7 @@ import {
 } from "./moment";
 import { Revisit, SceneControls, useVisits } from "./MomentViews";
 import { Recovery } from "./Recovery";
+import { AppAccess, LockSettings, useAccess } from "./AppAccess";
 import { useShares } from "./shares";
 import { useDesktop } from "./desktop";
 import { Habits, HabitFields } from "./HabitViews";
@@ -176,6 +178,7 @@ import { MONTH, WEEK, clearSamples } from "./growth";
 import { PracticeEditor, DeviceChoices } from "./PracticeViews";
 import { report, reportWindow, recentPractice, resumeList } from "./practice";
 import "./practice.css";
+import "./largeText.css";
 const icons: Record<string, LucideIcon> = {
   此刻: Sun,
   今天: CalendarCheck,
@@ -288,6 +291,7 @@ const pageNames = groups.flatMap(([, ...pages]) => pages);
 const firstCenter = hosted && location.hash === "#devices";
 const firstInvite = takeInvitation();
 function App({ workspace }: { workspace: Workspace }) {
+  const access = useAccess();
   const [d, updateData] = useState<Data>(workspace.initial),
     set: React.Dispatch<React.SetStateAction<Data>> = React.useCallback(
       (action: React.SetStateAction<Data>) => {
@@ -800,7 +804,7 @@ function App({ workspace }: { workspace: Workspace }) {
   const [offer, offerUsed] = useState(firstInvite);
   useEffect(() => {
     function receive() {
-      if (exitBusy.current) return;
+      if (exitBusy.current || access.locked) return;
       if (
         hosted &&
         location.hash === "#devices" &&
@@ -823,7 +827,7 @@ function App({ workspace }: { workspace: Workspace }) {
     // The invitation can arrive while the local database is opening.
     receive();
     return () => window.removeEventListener("hashchange", receive);
-  }, [modal, page]);
+  }, [modal, page, access.locked]);
   const signals = useFocusSignals(timer, now, toast);
   const androidAlerts = useAndroidAlerts(persisted, signals.enabled);
   const [transferring, transfer] = useState(false);
@@ -835,17 +839,22 @@ function App({ workspace }: { workspace: Workspace }) {
   );
   const shares = useShares(
     persisted,
-    d === persisted && !modal && !error && !transferring,
+    d === persisted && !modal && !error && !transferring && !access.locked,
     set,
     toast,
   );
-  const controls = useDesktop(workspace, modal, persisted === d, (command) => {
-    if (command === "capture") create("收件箱");
-    if (command === "task") create("待办", { date: today });
-    if (command === "today") go("今天");
-    if (command === "timer") go(timer ? "专注" : "此刻");
-    if (command === "quit") toast("请先保存或关闭当前窗口，再退出");
-  });
+  const controls = useDesktop(
+    workspace,
+    access.locked ? "应用锁" : modal,
+    persisted === d,
+    (command) => {
+      if (command === "capture") create("收件箱");
+      if (command === "task") create("待办", { date: today });
+      if (command === "today") go("今天");
+      if (command === "timer") go(timer ? "专注" : "此刻");
+      if (command === "quit") toast("请先保存或关闭当前窗口，再退出");
+    },
+  );
   function reset() {
     choose("");
     remember([]);
@@ -949,6 +958,7 @@ function App({ workspace }: { workspace: Workspace }) {
   useEffect(() => {
     function hot(e: KeyboardEvent) {
       if (
+        access.locked ||
         modal ||
         e.defaultPrevented ||
         e.isComposing ||
@@ -987,7 +997,7 @@ function App({ workspace }: { workspace: Workspace }) {
     }
     window.addEventListener("keydown", hot);
     return () => window.removeEventListener("keydown", hot);
-  }, [modal]);
+  }, [modal, access.locked]);
   function nav(name: string) {
     const Icon = icons[name],
       n =
@@ -1673,6 +1683,7 @@ function App({ workspace }: { workspace: Workspace }) {
               </button>
             )}
           </div>
+          <LockSettings />
           {controls.settings}
           <small>时光屿 · 开发预览（基于 v{appVersion}）</small>
           {androidAlerts}
@@ -3154,6 +3165,18 @@ function App({ workspace }: { workspace: Workspace }) {
           {nav("回收站")}
         </nav>
         {hosted && nav("管理中心")}
+        {access.enabled && (
+          <button
+            type="button"
+            className="nav"
+            aria-label="锁定应用"
+            title="立即锁定（Ctrl + Shift + L）"
+            onClick={access.lock}
+          >
+            <LockKeyhole />
+            <span>锁定应用</span>
+          </button>
+        )}
         {nav("设置")}
       </aside>
       <main aria-busy={persisted !== d}>
@@ -3276,7 +3299,9 @@ function App({ workspace }: { workspace: Workspace }) {
           {hosted && visited && (
             <div hidden={page !== "管理中心"}>
               <WebDevices
-                visible={page === "管理中心" && modal !== exitTitle}
+                visible={
+                  !access.locked && page === "管理中心" && modal !== exitTitle
+                }
                 exit={requestExit}
                 onBusy={managerWait}
                 openTrash={() => go("回收站")}
@@ -3395,12 +3420,23 @@ function App({ workspace }: { workspace: Workspace }) {
   );
 }
 const root = createRoot(document.getElementById("root")!);
-connect()
-  .then((workspace) => root.render(<App workspace={workspace} />))
-  .catch((err) => {
-    console.error(
-      "打开本地数据失败",
-      err instanceof Error ? err.name : "StorageError",
-    );
-    root.render(<Recovery failure={err} />);
-  });
+function WorkspaceSession() {
+  const [screen, display] = useState<React.ReactNode>(null);
+  useEffect(() => {
+    connect()
+      .then((workspace) => display(<App workspace={workspace} />))
+      .catch((err) => {
+        console.error(
+          "打开本地数据失败",
+          err instanceof Error ? err.name : "StorageError",
+        );
+        display(<Recovery failure={err} />);
+      });
+  }, []);
+  return screen;
+}
+root.render(
+  <AppAccess>
+    <WorkspaceSession />
+  </AppAccess>,
+);

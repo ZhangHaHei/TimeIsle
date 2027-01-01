@@ -1,3 +1,5 @@
+import { appLock } from "./appLock.mjs";
+import { largeText } from "./largeText.mjs";
 import { commandsSmoke } from "./commands.mjs";
 import { gettingStarted } from "./gettingStarted.mjs";
 import { privateDiary } from "./privateDiary.mjs";
@@ -100,6 +102,8 @@ try {
   }
   const context = await browser.newContext();
   const url = pathToFileURL(resolve("TimeIsle.html")).href;
+  await appLock(browser, url);
+  await largeText(browser, url);
   await commandsSmoke(browser, url);
   await gettingStarted(browser, url);
   await notificationPrivacy(browser, url);

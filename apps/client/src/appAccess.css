@@ -1,0 +1,90 @@
+.access-content {
+  display: contents;
+}
+html[data-app-locked] .access-content,
+html[data-app-locked] .access-content dialog,
+html[data-app-locked] .access-content dialog::backdrop {
+  display: none !important;
+}
+html[data-app-locked] {
+  overflow: hidden;
+}
+dialog.access-gate {
+  width: min(92vw, 392px);
+  max-height: 90dvh;
+  text-align: left;
+  background: var(--paper);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+dialog.access-gate::backdrop {
+  background: var(--bg);
+  backdrop-filter: none;
+}
+.access-gate .lock-symbol {
+  color: var(--accent);
+  background: var(--soft);
+  padding: 12px;
+  box-sizing: content-box;
+  width: 26px;
+  height: 26px;
+  border-radius: 16px;
+}
+.access-gate h2 {
+  margin-block: 15px 10px;
+}
+.access-gate form {
+  display: grid;
+  gap: 14px;
+}
+.access-gate label,
+.access-settings label {
+  min-width: 0;
+}
+.access-gate input,
+.access-settings input {
+  width: 100%;
+  max-width: 100%;
+  font-size: 16px;
+}
+.access-gate button {
+  min-height: 44px;
+}
+.access-settings {
+  margin: 12px 0;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.access-settings h3,
+.access-settings > div,
+.access-settings form > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.access-settings h3 {
+  margin: 0 0 4px;
+}
+.access-settings h3 svg {
+  color: var(--accent);
+}
+.access-settings > div,
+.access-settings form > div {
+  margin-top: 10px;
+}
+.access-settings form {
+  margin-top: 10px;
+  max-width: 450px;
+}
+.access-settings p,
+.access-gate p {
+  font-size: 14px;
+}
+.access-settings [role="alert"],
+.access-gate [role="alert"] {
+  color: var(--gold);
+}

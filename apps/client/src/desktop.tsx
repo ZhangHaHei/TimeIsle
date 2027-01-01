@@ -17,6 +17,11 @@ const options = {
 type Key = keyof typeof options;
 const preferences = { tray: false, closeToTray: false };
 
+function hideToTray() {
+  window.dispatchEvent(new Event("timeisle-before-tray"));
+  return getCurrentWindow().hide();
+}
+
 export function useDesktop(
   workspace: Workspace,
   modal: string,
@@ -99,11 +104,11 @@ export function useDesktop(
   useEffect(() => {
     if (!modal && temporary.current && saved) {
       temporary.current = false;
-      void getCurrentWindow().hide();
+      void hideToTray();
     }
   }, [modal, saved]);
   function hide() {
-    void getCurrentWindow().hide();
+    void hideToTray();
   }
   const button = tray ? (
     <button onClick={hide} title="隐藏到托盘" aria-label="隐藏到托盘">
@@ -157,6 +162,6 @@ export function useDesktop(
 
 export async function closeToTray() {
   if (!preferences.tray || !preferences.closeToTray) return false;
-  await getCurrentWindow().hide();
+  await hideToTray();
   return true;
 }

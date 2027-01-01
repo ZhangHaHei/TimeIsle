@@ -192,6 +192,7 @@ export function PrivateDiary({
     };
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", hide);
+    window.addEventListener("timeisle-lock", hide);
     const events = ["keydown", "pointerdown", "input", "wheel", "touchstart"];
     for (const event of events)
       window.addEventListener(event, arm, { passive: true });
@@ -200,6 +201,7 @@ export function PrivateDiary({
       clearTimeout(timeout);
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", hide);
+      window.removeEventListener("timeisle-lock", hide);
       for (const event of events) window.removeEventListener(event, arm);
     };
   }, []);

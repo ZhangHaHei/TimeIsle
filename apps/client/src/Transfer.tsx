@@ -5,6 +5,7 @@ import { keepCandidates } from "./competingSessions";
 import { JoinDevice, ManageDevices } from "./Devices";
 import type { Invitation } from "./pairing";
 import { delta } from "./syncQueue";
+import { ServerMigration } from "./ServerMigration";
 import { SyncProgress } from "./SyncProgress";
 import type { AutoSync } from "./useAutoSync";
 import { Cloud, Download, Upload, History } from "lucide-react";
@@ -131,7 +132,9 @@ export function Transfer({
   const [progress, report] = useState("");
   const [message, say] = useState("");
   const [pending, wait] = useState<Data | null>(null);
-  const transferring = busy || !!pending;
+  const [moving, move] = useState(false);
+  const moved = useRef(false);
+  const transferring = busy || !!pending || moving;
   useEffect(() => {
     onBusy?.(transferring);
     return () => onBusy?.(false);
@@ -149,7 +152,14 @@ export function Transfer({
   }, []);
   useEffect(() => {
     if (pending && saved) {
-      say(pending.local?.sync ? "同步完成，已保存到本机" : "已恢复到本机");
+      say(
+        moved.current
+          ? "已更换服务器并保存到本机。原服务器数据保留，新服务器为手动同步。"
+          : pending.local?.sync
+            ? "同步完成，已保存到本机"
+            : "已恢复到本机",
+      );
+      moved.current = false;
       wait(null);
     }
   }, [pending, saved]);
@@ -370,6 +380,30 @@ export function Transfer({
     wait(next);
     apply(next);
   }
+  if (moving)
+    return (
+      <div className="transfer">
+        <ServerMigration
+          current={{ data, saved, automatic: auto.enabled || auto.storing }}
+          previousTokens={[auto.session?.token, manageSync, secret]}
+          summary={<Summary label="即将复制" value={data} />}
+          back={() => {
+            move(false);
+            say("未切换服务器，原绑定保留。自动同步仍暂停，可手动开启。");
+          }}
+          finish={(next) => {
+            auto.stop();
+            token("");
+            address(next.local!.sync!.endpoint);
+            resetPanel((n) => n + 1);
+            moved.current = true;
+            move(false);
+            wait(next);
+            apply(next);
+          }}
+        />
+      </div>
+    );
   return (
     <div className="transfer">
       <h2>
@@ -648,6 +682,24 @@ export function Transfer({
                 开启本次自动同步
               </button>
             )}
+          </>
+        )}
+        {previous?.sync && !preview && (
+          <>
+            <button
+              type="button"
+              className="soft"
+              disabled={transferring || !saved || auto.storing}
+              onClick={() => {
+                if (auto.enabled) auto.suspend();
+                stage(null);
+                history(null);
+                move(true);
+              }}
+            >
+              更换服务器
+            </button>
+            <small>暂停原自动同步，预览后再决定是否复制到新的空空间。</small>
           </>
         )}
       </details>

@@ -1,3 +1,8 @@
+import {
+  privateRecord,
+  PrivateRecordConflict,
+  type Write,
+} from "./privateRecord";
 import { base64Of, bytesOf } from "./files";
 
 export const diaryKey = "private-diary-v1";
@@ -218,65 +223,16 @@ export async function sealDiary(
   return (await seal(secret(session), entries)).raw;
 }
 
-type Write = { expected: string | null; next: string | null };
-async function transact(write?: Write): Promise<string | null> {
-  let db: IDBDatabase | undefined;
+async function transact(write?: Write) {
   try {
-    const connection = await new Promise<IDBDatabase>((resolve, reject) => {
-      let blocked = false;
-      const request = indexedDB.open("timeisle", 1);
-      request.onupgradeneeded = () =>
-        request.result.createObjectStore("workspace");
-      request.onblocked = () => {
-        blocked = true;
-        reject();
-      };
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () =>
-        blocked ? request.result.close() : resolve(request.result);
-    });
-    db = connection;
-    db.onversionchange = () => connection.close();
-    // Do all crypto before starting this transaction. A read-write transaction
-    // serializes both the exact comparison and its write across all tabs.
-    return await new Promise<string | null>((resolve, reject) => {
-      const tx = connection.transaction(
-        "workspace",
-        write ? "readwrite" : "readonly",
-      );
-      const store = tx.objectStore("workspace");
-      const read = store.getAll(diaryKey);
-      let current: string | null = null;
-      let conflict = false;
-      read.onsuccess = () => {
-        if (read.result.length) {
-          if (typeof read.result[0] !== "string") {
-            tx.abort();
-            return;
-          }
-          current = read.result[0];
-        }
-        if (!write) return;
-        if (write.expected !== current) {
-          conflict = true;
-          return;
-        }
-        if (write.next === null) store.delete(diaryKey);
-        else store.put(write.next, diaryKey);
-      };
-      tx.oncomplete = () =>
-        conflict ? reject(new DiaryConflictError()) : resolve(current);
-      tx.onabort = () => reject(tx.error);
-    });
+    return await privateRecord(diaryKey, write);
   } catch (error) {
-    if (error instanceof DiaryConflictError) throw error;
+    if (error instanceof PrivateRecordConflict) throw new DiaryConflictError();
     throw Error(
       write
         ? "无法保存日记，请检查可用空间和存储权限。"
         : "无法读取本机日记，请检查存储权限或关闭其他页面后重试。",
     );
-  } finally {
-    db?.close();
   }
 }
 
