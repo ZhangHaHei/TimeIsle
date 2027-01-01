@@ -151,6 +151,8 @@ try {
   await queue.getByText("本机已保存 · 待同步 1 项").waitFor();
   assert.equal(await queue.locator("time").count(), 0);
   await queue.getByText("正在等待自动重试。").waitFor();
+  await queue.getByText(/同步服务暂时不可用，本机修改已保留/).waitFor();
+  await queue.getByText(/连续失败 \d+ 次 · 预计 .* 再试/).waitFor();
   await preview(a, key);
   await confirm(a);
   const conflicting = await head();
@@ -159,11 +161,17 @@ try {
   await b.locator('.sync-badge[data-state="已暂停"]').waitFor();
   await b.getByRole("alert").filter({ hasText: "两端修改冲突" }).waitFor();
   assert.deepEqual(await head(), conflicting);
-  await click(b, "同步设置 · 已暂停");
+  await click(b, "查看设置");
+  await b.locator(".syncbox[open]").waitFor();
+  assert.equal(
+    await b.getByRole("alert").filter({ hasText: "两端修改冲突" }).count(),
+    0,
+  );
+  await queue.getByText(/确认前不会自动上传/).waitFor();
   await queue.getByText(/两端有冲突/).waitFor();
   await queue.getByText("本机已保存 · 待同步 1 项").waitFor();
   assert.equal(await queue.getByText("立即重试同步").count(), 0);
-  await click(b, "预览同步");
+  await click(queue, "查看冲突并选择版本");
   await b.getByLabel("保留两份").waitFor();
   assert.ok(await b.getByRole("button", { name: "确认同步" }).isDisabled());
   await b.getByLabel("保留两份").check();
@@ -172,6 +180,7 @@ try {
   await b.locator('.sync-badge[data-state="已同步"]').waitFor();
   await queue.getByText("本机已保存 · 待同步 0 项").waitFor();
   await queue.locator("time").waitFor();
+  assert.equal(await queue.locator(".sync-recovery").count(), 0);
   await preview(a, key);
   await confirm(a);
   const before = await head();

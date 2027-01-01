@@ -326,6 +326,30 @@
   display: block;
   color: var(--ink);
 }
+.device-report {
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+.device-report span {
+  text-wrap: balance;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 3px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--wash);
+  color: var(--gold);
+  font-weight: 600;
+}
+.device-report[data-state="synced"] span {
+  background: var(--soft);
+  color: var(--accent);
+}
+.device-report[data-stale="true"] span {
+  background: var(--bg);
+  color: var(--muted);
+}
 @media (max-width: 600px) {
   .manager-overview dl {
     grid-template-columns: repeat(2, minmax(0, 1fr));

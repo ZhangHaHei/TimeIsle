@@ -154,11 +154,36 @@ try {
     .waitFor({ timeout: 10000 });
   await confirm(phone, true);
   await phone.getByText("停止同步并忘记此设备", { exact: true }).waitFor();
+  function nextReport(state, pending) {
+    return phone.waitForResponse((r) => {
+      const req = r.request();
+      if (!r.url().endsWith("/devices/status") || req.method() !== "POST")
+        return false;
+      const payload = req.postDataJSON();
+      assert.deepEqual(Object.keys(payload).sort(), ["pending", "state"]);
+      return r.ok() && payload.state === state && payload.pending === pending;
+    });
+  }
+  const syncedStatus = nextReport("synced", 0);
   await phone.reload();
   await nav(phone, "设置");
   await phone.locator(".syncbox summary").click();
   await phone.getByText(/已同步 ·/).waitFor();
   await phone.locator('.sync-badge[data-state="已同步"]').waitFor();
+  await syncedStatus;
+  const list = async () => {
+    const r = await fetch(url + "/api/v1/devices/list", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + key,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ overview: "1" }),
+    });
+    assert.equal(r.status, 200);
+    return (await r.json()).devices.find((d) => d.label === "新手机")?.sync;
+  };
+  assert.equal((await list()).state, "synced");
   for (const width of [320, 390]) {
     await phone.setViewportSize({ width, height: 800 });
     await phone.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
@@ -176,8 +201,25 @@ try {
   const phoneUpload = phone.waitForResponse(
     (r) => r.request().method() === "PUT" && r.ok(),
   );
+  const queued = nextReport("pending", 1);
+  const delivered = nextReport("synced", 0);
   await capture(phone, "自动同步重启验证");
+  await queued;
   await phoneUpload;
+  await delivered;
+  assert.equal((await list()).pending, 0);
+  const paused = nextReport("paused", 0);
+  await click(phone, "同步设置 · 已同步");
+  await click(phone, "暂停并管理版本");
+  await paused;
+  assert.equal((await list()).state, "paused");
+  const resumed = nextReport("synced", 0);
+  await click(phone, "开启本次自动同步");
+  await resumed;
+  assert.equal((await list()).state, "synced");
+  console.log(
+    "PASS S02d: paired device status updates for saved changes, acknowledgement, pause and resume",
+  );
   await phone.locator('.sync-badge[data-state="已同步"]').waitFor();
   await nav(b, "收件箱");
   await b.evaluate(() => window.dispatchEvent(new Event("online")));
@@ -187,6 +229,12 @@ try {
   await a.getByText("已撤销授权", { exact: true }).waitFor();
   await phone.evaluate(() => window.dispatchEvent(new Event("online")));
   await phone.getByRole("alert").filter({ hasText: "已撤销" }).waitFor();
+  await click(phone, "查看设置");
+  await phone
+    .locator(".syncbox[open] .sync-recovery")
+    .getByText(/授权已失效/)
+    .waitFor();
+  assert.equal(await list(), undefined);
   await phone.reload();
   await nav(phone, "设置");
   await phone.locator(".syncbox summary").click();
@@ -272,13 +320,11 @@ try {
   await click(narrow, "开始专注");
   await narrow.locator('main[aria-busy="false"]').waitFor();
   await nav(narrow, "设置");
-  await narrow
-    .getByLabel("备份文件")
-    .setInputFiles({
-      name: "before.json",
-      mimeType: "application/json",
-      buffer: starting,
-    });
+  await narrow.getByLabel("备份文件").setInputFiles({
+    name: "before.json",
+    mimeType: "application/json",
+    buffer: starting,
+  });
   const timerReview = narrow.getByRole("region", { name: "恢复预览" });
   await timerReview.getByText(/当前计时将由恢复方案替换/).waitFor();
   const choice = timerReview.getByLabel("我已核对本机变化和回退方式");

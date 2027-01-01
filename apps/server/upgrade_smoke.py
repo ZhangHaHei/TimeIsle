@@ -23,6 +23,7 @@ if __name__ == "__main__":
     parser.add_argument("--shared-browser", action="store_true")
     parser.add_argument("--trash", action="store_true")
     parser.add_argument("--search", action="store_true")
+    parser.add_argument("--large-workspace", action="store_true")
     parser.add_argument("--collection", action="store_true")
     parser.add_argument("--timers", action="store_true")
     parser.add_argument("--windows-timers", action="store_true")
@@ -55,6 +56,8 @@ if __name__ == "__main__":
         script = "tests/collection.mjs"
     if options.search:
         script = "tests/search.mjs"
+    if options.large_workspace:
+        script = "tests/largeSync.mjs"
     if options.trash:
         script = "tests/trash.mjs"
     with tempfile.TemporaryDirectory() as root:
@@ -71,5 +74,5 @@ if __name__ == "__main__":
                 if script != "tests/timerConflict.mjs":
                     parser.error("--windows-timers requires the dedicated timer scenario")
                 command.append("--windows")
-            timeout = 240 if options.background_timers or options.originals else 100
+            timeout = 240 if options.background_timers or options.originals or options.large_workspace else 100
             subprocess.run(command, env=env, check=True, timeout=timeout)

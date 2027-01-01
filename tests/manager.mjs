@@ -26,12 +26,19 @@ async function checkDeviceFilters(page, panel) {
   const now = Math.floor(Date.now() / 1000);
   const created = now - 10 * 86400;
   const samples = [
-    { id: "OLD123hidden", label: "手机 · 验收", created, lastSeen: created },
+    {
+      id: "OLD123hidden",
+      label: "手机 · 验收",
+      created,
+      lastSeen: created,
+      sync: { state: "paused", pending: 5, receivedAt: created, stale: true },
+    },
     {
       id: "NONE42hidden",
       label: "随身阅读设备".repeat(6),
       created,
       lastSeen: null,
+      sync: { state: "retry", pending: 3, receivedAt: now, stale: false },
     },
     { id: "LEG120hidden", label: "Legacy Desk", created },
   ];
@@ -49,6 +56,10 @@ async function checkDeviceFilters(page, panel) {
   const rows = pane.locator(".balance");
   const revoke = pane.getByRole("button", { name: "撤销授权", exact: true });
   assert.equal(await rows.count(), 4);
+  await pane.getByText("尚未收到同步上报").waitFor();
+  await pane.getByText("服务器未提供同步状态").waitFor();
+  await pane.getByText(/历史上报（已过期） · 已暂停 · 待同步 5 项/).waitFor();
+  await pane.getByText(/上次上报 · 等待重试 · 待同步 3 项/).waitFor();
   assert.ok(!(await pane.innerText()).includes("hidden"));
   await page.setViewportSize({ width: 320, height: 720 });
   await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));

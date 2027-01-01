@@ -14,7 +14,9 @@ import {
   type PauseReason,
   type SaveState,
 } from "./syncQueue";
-import { RetrySync, SyncConflict, syncOnce } from "./sync";
+import { SyncRevoked, SyncConflict, syncOnce } from "./sync";
+import { deviceObservation, useDeviceStatus } from "./deviceStatus";
+import { recoveryHint, retryPlan } from "./syncRecovery";
 
 import { forget, remember, restore, type Session } from "./deviceVault";
 export type AutoSync = ReturnType<typeof useAutoSync>;
@@ -44,15 +46,24 @@ export function useAutoSync(
     at: number;
   } | null>(null);
   function confirmed(point: SyncPoint) {
+    if (warning && !session) warn("");
     const { endpoint, space, revision } = point;
     rememberCheck({ endpoint, space, revision, at: Date.now() });
   }
-  const [warning, warn] = useState("");
+  const [warning, setWarning] = useState("");
+  const [dismissed, dismiss] = useState(false);
+  const [hint, setHint] = useState("");
+  function warn(text: string, advice = text) {
+    setWarning(text);
+    setHint(advice);
+    dismiss(false);
+  }
   const [paused, pause] = useState<PauseReason>(false);
   const [verified, verify] = useState(false);
   const [storing, store] = useState(false);
   const [offline, setOffline] = useState(!navigator.onLine);
-  const [retrying, retry] = useState(false);
+  const [plan, retry] = useState<ReturnType<typeof retryPlan>>(null);
+  const retrying = !!plan;
   const [saveError, failSave] = useState(false);
   const pendingLogin = useRef<Session | null>(null);
   const synced = useRef<Data | null>(null);
@@ -82,6 +93,11 @@ export function useAutoSync(
       observeConnectivity((online) => {
         setOffline(!online);
         if (online) onReconnect.current?.();
+        else {
+          // Reconnecting does not prove a previous acknowledgement is still current.
+          synced.current = null;
+          retry(null);
+        }
       }),
     [],
   );
@@ -93,7 +109,7 @@ export function useAutoSync(
     pause(false);
     pendingLogin.current = null;
     synced.current = null;
-    retry(false);
+    retry(null);
     failSave(false);
     clearStored();
     rememberCheck(null);
@@ -110,7 +126,7 @@ export function useAutoSync(
     warn("");
     if (session?.remembered && session.token !== token.trim()) clearStored();
     verify(!!confirmed);
-    retry(false);
+    retry(null);
     failSave(false);
     synced.current = null;
     report("等待同步");
@@ -141,10 +157,11 @@ export function useAutoSync(
       pendingLogin.current = null;
       void keep();
     }
+    if (offline) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number;
-    let delay = 2000;
+    let failures = 0;
     let running = false;
     let retryOnReconnect = false;
     function schedule(ms: number) {
@@ -154,6 +171,10 @@ export function useAutoSync(
     async function run() {
       if (running || signal.aborted || !session) return;
       running = true;
+      if (failures > 0) {
+        retry(null);
+        report("正在重新核对工作区");
+      }
       try {
         const next = await syncOnce(data, session.token, signal, (s) => {
           if (!signal.aborted) report(s);
@@ -161,38 +182,33 @@ export function useAutoSync(
         if (signal.aborted) return;
         verify(true);
         if (next.local?.sync) confirmed(next.local.sync);
-        retry(false);
+        retry(null);
         if (next !== data) {
           report("正在保存同步结果");
           apply((current) => (current === data ? next : current));
         } else {
           synced.current = data;
           report("已同步 · " + new Date().toLocaleTimeString());
-          delay = 2000;
+          failures = 0;
           schedule(15000);
         }
       } catch (error) {
         if (signal.aborted) return;
-        if (
-          error instanceof RetrySync ||
-          error instanceof TypeError ||
-          error instanceof DOMException
-        ) {
-          retry(true);
-          report(
-            error instanceof RetrySync
-              ? "同步暂不可用，稍后自动重试"
-              : "暂未同步，联网后自动重试",
-          );
-          schedule(retryOnReconnect ? 100 : delay);
-          delay = Math.min(60000, delay * 2);
+        synced.current = null;
+        const nextRetry = retryPlan(error, ++failures, retryOnReconnect);
+        if (nextRetry) {
+          retry(nextRetry);
+          report("暂未同步");
+          schedule(nextRetry.delay);
         } else {
-          if (error instanceof Error && error.message.includes("令牌")) stop();
+          retry(null);
+          if (error instanceof SyncRevoked) stop();
           else pause(error instanceof SyncConflict ? "conflict" : "attention");
           report("");
           warn(
             "自动同步已暂停 · " +
               (error instanceof Error ? error.message : "请到设置检查连接"),
+            recoveryHint(error),
           );
         }
       } finally {
@@ -222,7 +238,7 @@ export function useAutoSync(
       onReconnect.current = null;
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [data, ready, session, apply, paused]);
+  }, [data, ready, session, apply, paused, offline]);
   const latest = useRef(session);
   latest.current = session;
   async function keep() {
@@ -248,6 +264,32 @@ export function useAutoSync(
     return synced.current === data && verified ? "已同步" : "同步中";
   }
   const badge = syncBadge();
+  const checkedAt =
+    lastCheck &&
+    point &&
+    lastCheck.endpoint === point.endpoint &&
+    lastCheck.space === point.space &&
+    lastCheck.revision === point.revision
+      ? lastCheck.at
+      : undefined;
+  const bound =
+    session &&
+    point &&
+    session.endpoint === point.endpoint &&
+    session.space === point.space;
+  useDeviceStatus(
+    bound ? session : null,
+    deviceObservation({
+      verified,
+      online: !offline,
+      saved: save,
+      pending: pending?.total,
+      paused: !!paused,
+      retrying,
+      synced: badge === "已同步",
+    }),
+    checkedAt,
+  );
   const detail = progress({
     save,
     paused: paused || (warning ? "attention" : false),
@@ -263,14 +305,10 @@ export function useAutoSync(
     save,
     detail,
     confirmed,
-    checkedAt:
-      lastCheck &&
-      point &&
-      lastCheck.endpoint === point.endpoint &&
-      lastCheck.space === point.space &&
-      lastCheck.revision === point.revision
-        ? lastCheck.at
-        : undefined,
+    checkedAt,
+    recovery: save === "saved" ? hint : "",
+    conflict: paused === "conflict",
+    retryPlan: session && !offline && ready && !paused ? plan : null,
     retryNow:
       session && !offline && ready && retrying && !paused
         ? () => onReconnect.current?.()
@@ -290,10 +328,10 @@ export function useAutoSync(
         : statusFor.current === data
           ? status
           : "等待同步",
-    warning,
+    warning: dismissed ? "" : warning,
     keep,
     storing,
     verified,
-    dismiss: () => warn(""),
+    dismiss: () => dismiss(true),
   };
 }

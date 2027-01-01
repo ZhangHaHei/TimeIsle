@@ -593,6 +593,20 @@ function App({ workspace }: { workspace: Workspace }) {
     setDirection(dir);
     range(span);
   }
+  function openSyncSettings() {
+    auto.dismiss();
+    if (page !== "设置") {
+      go("设置");
+      fromManager("");
+      return;
+    }
+    const box = document.querySelector<HTMLDetailsElement>(".syncbox");
+    if (box) {
+      box.open = true;
+      box.scrollIntoView({ block: "center" });
+      box.querySelector("summary")?.focus({ preventScroll: true });
+    }
+  }
   function go(name: string) {
     fromManager(null);
     if (hosted && name === "管理中心") {
@@ -3167,19 +3181,7 @@ function App({ workspace }: { workspace: Workspace }) {
                   ? auto.detail + " 本机变化 " + auto.pending.total + " 项"
                   : undefined
               }
-              onClick={() => {
-                if (page === "设置") {
-                  const box =
-                    document.querySelector<HTMLDetailsElement>(".syncbox");
-                  if (box) {
-                    box.open = true;
-                    box.scrollIntoView({ block: "center" });
-                  }
-                } else {
-                  go("设置");
-                  fromManager("");
-                }
-              }}
+              onClick={openSyncSettings}
             >
               {auto.badge === "离线" ? (
                 <CloudOff size={15} />
@@ -3240,14 +3242,7 @@ function App({ workspace }: { workspace: Workspace }) {
           {auto.warning && (
             <div role="alert" className="feedback">
               {auto.warning}{" "}
-              <button
-                onClick={() => {
-                  auto.dismiss();
-                  go("设置");
-                }}
-              >
-                查看设置
-              </button>
+              <button onClick={openSyncSettings}>查看设置</button>
             </div>
           )}
           {page !== "此刻" && page !== "专注" && (

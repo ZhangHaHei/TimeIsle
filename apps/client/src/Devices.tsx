@@ -397,6 +397,9 @@ export function JoinDevice({
                   onChange={(e) => name(e.target.value)}
                 />
               </label>
+              <small>
+                确认同步后，管理员可查看这台设备上报的同步状态和待同步数量。
+              </small>
               <button
                 className="primary"
                 disabled={busy || !label.trim()}

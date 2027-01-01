@@ -1,0 +1,57 @@
+.pdf-library {
+  overflow-wrap: anywhere;
+}
+.pdf-library .pdf-head {
+  margin-block: 8px;
+}
+.pdf-library input {
+  min-width: 0;
+}
+.pdf-library small {
+  color: var(--muted);
+  display: block;
+  margin-block: 5px;
+}
+.pdf-library p[role="status"] {
+  font-size: 14px;
+  margin: 12px 0 6px;
+}
+.pdf-library summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 14px;
+  padding: 6px 0;
+}
+.pdf-library details > div {
+  max-height: 20dvh;
+  overflow: auto;
+}
+.pdf-library-results {
+  max-height: 45dvh;
+  overflow: auto;
+}
+.pdf-library-results section {
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.pdf-library-results button {
+  width: 100%;
+  padding: 8px;
+  min-height: 42px;
+  justify-content: start;
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.5;
+  gap: 10px;
+}
+.pdf-library-results button b {
+  flex: none;
+  color: var(--accent);
+}
+.pdf-library-results button:focus-visible {
+  outline-offset: -3px;
+}
+.pdf-library-results mark {
+  background: #ffe19b;
+  color: #51380b;
+}

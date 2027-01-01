@@ -275,6 +275,12 @@ export function WebDevices({
               </li>
             </ol>
             <details>
+              <summary>能看到其他设备的同步情况吗？</summary>
+              <p>
+                登录后看「已配对设备」。支持上报的设备会在确认同步后报告状态和待同步数量。设备断网时，网页只能显示以前收到的报告。
+              </p>
+            </details>
+            <details>
               <summary>管理员令牌在哪里？</summary>
               <p>
                 向服务器部署者获取原始设备令牌。如果电脑上已有

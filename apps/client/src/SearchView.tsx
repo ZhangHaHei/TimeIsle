@@ -1,3 +1,4 @@
+import { PdfSearch } from "./PdfSearch";
 import { useTextSearch } from "./ReadingControls";
 import { useMemo, useState, useRef, useEffect, useLayoutEffect } from "react";
 import { QuickActions } from "./QuickActions";
@@ -146,6 +147,17 @@ export function SearchView({
 }) {
   const [filter, set] = useState({ ...initialFilters, query: initialQuery });
   const [expanded, expand] = useState(false);
+  const [pdfScope, setPdfScope] = useState<Pick<
+    Data,
+    "items" | "cache"
+  > | null>(null);
+  const hasPdfs = useMemo(
+    () =>
+      data.items.some((item) =>
+        item.files?.some((file) => /\.pdf$/i.test(file.name)),
+      ),
+    [data.items],
+  );
   const input = useRef<HTMLInputElement>(null);
   const [cursor, point] = useState(-1);
   const [limit, extend] = useState(40);
@@ -160,7 +172,7 @@ export function SearchView({
           ?.querySelectorAll("button")
           [cursor]?.scrollIntoView({ block: "nearest" });
     }
-  }, [quick, cursor]);
+  }, [quick, cursor, pdfScope]);
   const { control, bodies, sources } = useTextSearch(data);
   useEffect(() => {
     point(-1);
@@ -220,6 +232,23 @@ export function SearchView({
       [next]?.scrollIntoView({ block: "nearest" });
   }
   const select = (hit: Hit) => open(hit.record);
+  if (
+    pdfScope &&
+    pdfScope.items === data.items &&
+    pdfScope.cache?.remote === data.cache?.remote &&
+    !quick
+  )
+    return (
+      <PdfSearch
+        items={pdfScope.items}
+        remote={pdfScope.cache?.remote}
+        initialQuery={query}
+        back={() => {
+          resume.current = true;
+          setPdfScope(null);
+        }}
+      />
+    );
   if (quick)
     return (
       <QuickActions
@@ -331,6 +360,19 @@ export function SearchView({
         ))}
       </div>
       {control}
+      {hasPdfs && (
+        <div className="file-search">
+          <button
+            type="button"
+            onClick={() =>
+              setPdfScope({ items: data.items, cache: data.cache })
+            }
+          >
+            搜索本机 PDF 正文
+          </button>
+          <small>跨文档查找，按页打开</small>
+        </div>
+      )}
       {expanded && (
         <div className="find-filters">
           <div>

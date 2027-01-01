@@ -419,6 +419,22 @@ await launch(async (p, click) => {
     await result.waitFor();
     await click("关闭附件正文搜索");
     await result.waitFor({ state: "hidden" });
+    await dialog.getByLabel("全局搜索").fill("阻抗匹配");
+    await click("搜索本机 PDF 正文");
+    await click("开始检索");
+    await dialog
+      .locator(".pdf-library-results section")
+      .filter({ hasText: "资料 " + id })
+      .getByRole("button", { name: /第 2 页/ })
+      .click();
+    await dialog.locator(".pdf-reader .pdf-text mark").waitFor();
+    assert.equal(await dialog.getByLabel("PDF 页码").inputValue(), "2");
+    await click("返回检索结果");
+    await click("返回全局搜索");
+    assert.equal(await dialog.getByLabel("全局搜索").inputValue(), "阻抗匹配");
+    console.log(
+      "PASS: WebView2 PDF library found page 2 from local originals and returned to search",
+    );
     await click("关闭");
     await click("资料库");
     await p

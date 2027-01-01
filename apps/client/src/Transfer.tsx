@@ -439,14 +439,26 @@ export function Transfer({
           私人服务器同步
         </summary>
         <p>
-          首次确认后默认记住此设备。应用打开时，图片、原文和计时会自动同步到已确认的空间。
+          首次确认后默认记住此设备。应用打开时，图片、原文和计时会自动同步到已确认的空间。扫码配对的设备还会向管理中心报告同步状态和待传数量。
         </p>
         {previous?.sync && (
           <small>
             上次同步 · {previous.sync.space} · 版本 {previous.sync.revision}
           </small>
         )}
-        <SyncProgress auto={auto} />
+        <SyncProgress
+          auto={auto}
+          preview={
+            !busy &&
+            saved &&
+            !preview &&
+            auto.session &&
+            server === auto.session.endpoint &&
+            secret === auto.session.token
+              ? () => void run(inspect)
+              : undefined
+          }
+        />
         {auto.enabled ? (
           <>
             <p>{previous?.sync?.endpoint}</p>

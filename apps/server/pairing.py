@@ -12,6 +12,9 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 
+STATUS_TTL_SECONDS = 5 * 60
+
+
 def fingerprint(value: str) -> str:
     return sha256(value.encode()).hexdigest()
 
@@ -37,6 +40,12 @@ class Registry:
                 );
                 CREATE TRIGGER IF NOT EXISTS clear_activity AFTER DELETE ON devices
                 BEGIN DELETE FROM activity WHERE device_id=OLD.id; END;
+                CREATE TABLE IF NOT EXISTS device_sync (
+                    device_id TEXT PRIMARY KEY,
+                    state TEXT NOT NULL, pending INTEGER NOT NULL, received INTEGER NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS clear_device_sync AFTER DELETE ON devices
+                BEGIN DELETE FROM device_sync WHERE device_id=OLD.id; END;
             """
             )
 
@@ -67,10 +76,39 @@ class Registry:
                     db.rollback()
             return row[1]
 
+    def report_sync(self, digest: str, body: dict):
+        # A grant, never a client-provided ID, identifies the reporting device.
+        # Serialize the check and upsert with revocation. No workspace access or
+        # activity timestamp is implied by an advisory status report.
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT id, issuer, owner FROM devices WHERE digest=?", (digest,)
+            ).fetchone()
+            if not row or self.issuers.get(row[1]) != row[2]:
+                raise HTTPException(403)
+            state, pending = body.get("state"), body.get("pending")
+            if (
+                set(body) != {"state", "pending"}
+                or state not in ("synced", "pending", "paused", "retry")
+                or type(pending) is not int
+                or not 0 <= pending <= 2_147_483_647
+                or (state == "synced" and pending != 0)
+                or (state == "pending" and pending == 0)
+            ):
+                raise HTTPException(400)
+            db.execute(
+                "INSERT OR REPLACE INTO device_sync VALUES (?, ?, ?, ?)",
+                (row[0], state, pending, int(time.time())),
+            )
+            return {"ok": True}
+
     def dispatch(self, action: str, key: str, body: dict):
         now = int(time.time())
         issuer = fingerprint(key)
         owner = self.issuers.get(issuer)
+        if action == "status":
+            return self.report_sync(issuer, body)
         if action == "poll":
             if not key:
                 raise HTTPException(401)
@@ -144,14 +182,22 @@ class Registry:
                 return {"ok": True}
             if action == "list":
                 rows = db.execute(
-                    """SELECT id,label,created,seen FROM devices LEFT JOIN activity ON device_id=id
+                    """SELECT id,label,created,seen,state,pending,received FROM devices
+                       LEFT JOIN activity ON activity.device_id=devices.id
+                       LEFT JOIN device_sync ON device_sync.device_id=devices.id
                        WHERE owner=? ORDER BY created DESC""",
                     (owner,),
                 ).fetchall()
-                devices = [dict(id=i, label=label, created=t) for i, label, t, _ in rows]
-                if body.get("overview") == "1":
-                    for device, row in zip(devices, rows):
-                        device["lastSeen"] = row[3]
+                devices = []
+                for ident, label, created, seen, state, pending, received in rows:
+                    device = dict(id=ident, label=label, created=created)
+                    if body.get("overview") == "1":
+                        device["lastSeen"] = seen
+                        device["sync"] = None if received is None else dict(
+                            state=state, pending=pending, receivedAt=received,
+                            stale=not 0 <= now - received < STATUS_TTL_SECONDS,
+                        )
+                    devices.append(device)
                 return {"devices": devices}
             if action == "revoke":
                 ident = body.get("id")

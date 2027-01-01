@@ -68,7 +68,7 @@ function ImageView({
   );
 }
 
-function Marked({ text, query }: { text: string; query: string }) {
+export function Marked({ text, query }: { text: string; query: string }) {
   const ranges = highlight(text, query);
   return (
     <>
@@ -82,22 +82,23 @@ function Marked({ text, query }: { text: string; query: string }) {
     </>
   );
 }
-type Source = {
+export type PdfSource = {
+  query?: string;
   file: ItemFile;
   initial: number;
   remote: Record<string, number>;
 };
-function Reader({
+export function PdfPageReader({
   source,
   remember,
 }: {
-  source: Source;
-  remember: (p: ReadingPosition) => void;
+  source: PdfSource;
+  remember?: (p: ReadingPosition) => void;
 }) {
   const [book, set] = useState<Book | null>(null);
   const [status, say] = useState("正在校验本机原件…");
   const [error, fail] = useState("");
-  const [query, edit] = useState("");
+  const [query, edit] = useState(source.query ?? "");
   const [page, go] = useState(1);
   useEffect(() => {
     const controller = new AbortController();
@@ -221,14 +222,18 @@ function Reader({
         <p>本页没有可提取文字，可能是扫描件。暂不支持 OCR。</p>
       )}
       <ImageView key={page} pdf={book.document} page={page} initial={!text} />
-      <button
-        type="button"
-        className="soft"
-        onClick={() => remember({ unit: "page", value: page, total })}
-      >
-        填入第 {page} 页进度
-      </button>
-      <small>每条资料共用一个进度，填入后需保存学习记录。</small>
+      {remember && (
+        <>
+          <button
+            type="button"
+            className="soft"
+            onClick={() => remember({ unit: "page", value: page, total })}
+          >
+            填入第 {page} 页进度
+          </button>
+          <small>每条资料共用一个进度，填入后需保存学习记录。</small>
+        </>
+      )}
     </>
   );
 }
@@ -242,7 +247,7 @@ export function PdfReader({
   position?: ReadingPosition;
   remember: (p: ReadingPosition) => void;
 }) {
-  const [source, select] = useState<Source | null>(null);
+  const [source, select] = useState<PdfSource | null>(null);
   const cache = useFileCache();
   const pdfs = files.filter((f) => /\.pdf$/i.test(f.name));
   if (!pdfs.length) return null;
@@ -256,7 +261,7 @@ export function PdfReader({
               关闭阅读
             </button>
           </div>
-          <Reader
+          <PdfPageReader
             source={source}
             remember={(p) => {
               remember(p);

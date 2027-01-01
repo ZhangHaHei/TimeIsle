@@ -60,7 +60,15 @@ export type Head = {
   revision: number;
   data: Snapshot | null;
 };
-export class RetrySync extends Error {}
+export class RetrySync extends Error {
+  constructor(
+    message: string,
+    readonly reason: "busy" | "changed" | "limited" = "busy",
+  ) {
+    super(message);
+  }
+}
+export class SyncRevoked extends Error {}
 export class SyncConflict extends Error {}
 
 type Write = {
@@ -113,11 +121,14 @@ async function request(
   );
   if (response.status === 426)
     throw Error("此工作区含新版附件、计划、学习或专注记录，请先更新客户端");
-  if (response.status === 401) throw Error("设备令牌无效或已撤销");
+  if (response.status === 401) throw new SyncRevoked("设备令牌无效或已撤销");
   if (response.status >= 500 || response.status === 429)
-    throw new RetrySync("同步服务暂不可用");
+    throw new RetrySync(
+      "同步服务暂不可用",
+      response.status === 429 ? "limited" : "busy",
+    );
   if (response.status === 409)
-    throw new RetrySync("远端已变化，请重新预览后再同步");
+    throw new RetrySync("远端已变化，请重新预览后再同步", "changed");
   if (response.status === 404 && suffix.startsWith("/history"))
     throw Error(
       suffix === "/history"

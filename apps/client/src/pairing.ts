@@ -52,11 +52,22 @@ export async function readQR(file: File) {
   }
 }
 
+export type DeviceSync = {
+  state: "synced" | "pending" | "paused" | "retry";
+  pending: number;
+};
+export type SyncReport = DeviceSync & {
+  receivedAt: number;
+  stale: boolean;
+};
+
 type Device = {
   id: string;
   label: string;
   created: number;
   lastSeen?: number | null;
+  // Old servers omit the field. A capable server returns null until first report.
+  sync?: SyncReport | null;
 };
 export type Overview = {
   revision: number;

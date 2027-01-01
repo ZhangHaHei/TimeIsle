@@ -4,6 +4,7 @@ import { privateDiary } from "./privateDiary.mjs";
 import { reviewHistory } from "./reviewHistory.mjs";
 import { reviewDraft, reviewHosted } from "./reviewDraft.mjs";
 import { notificationPrivacy } from "./notificationPrivacy.mjs";
+import { pdfLibrary } from "./pdfLibrary.mjs";
 import { pdfSmoke } from "./pdfSmoke.mjs";
 import { readingSmoke } from "./readingSmoke.mjs";
 import { momentSmoke } from "./momentSmoke.mjs";
@@ -110,6 +111,9 @@ try {
   await readingSmoke(browser, url);
   await pdfSmoke(browser, url);
   await pdfSmoke(browser, "https://preview.invalid/");
+  await pdfLibrary(browser, url);
+  await pdfLibrary(browser, url, true);
+  await pdfLibrary(browser, "https://preview.invalid/");
   const first = await context.newPage();
   first.setDefaultTimeout(5000);
   const legacy = {

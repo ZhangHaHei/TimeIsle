@@ -3,6 +3,7 @@ import json
 import sqlite3
 from contextlib import closing
 import tempfile
+import time
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, ProxyHandler, build_opener
@@ -71,6 +72,103 @@ class PairingTest(unittest.TestCase):
                 self.assertEqual(server.call(token)[0], 401)
                 self.assertEqual(call(server, "poll", token)[0], 410)
                 self.assertEqual(server.call(a)[0], 200)
+
+    def test_device_sync_is_scoped_and_independent_of_workspace_requests(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as s:
+            a, b, c = s.keys
+            report = dict(state="pending", pending=4)
+            grants = []
+            for admin in (a, b, c):
+                invite = call(s, "create", admin)[1]["invite"]
+                claim = call(s, "claim", invite=invite, label="同名设备")[1]
+                token = claim["token"]
+                self.assertEqual(call(s, "status", token, **report)[0], 403)
+                self.assertEqual(call(s, "approve", admin, invite=invite, code=claim["code"])[0], 200)
+                grants.append(token)
+            for token in ("", "unknown", a, b, c):
+                self.assertEqual(call(s, "status", token, **report)[0], 403)
+            for token in grants:
+                self.assertEqual(call(s, "list", token, overview="1")[0], 403)
+            first, second, foreign = grants
+            before = call(s, "list", a, overview="1")[1]
+            self.assertEqual([d["sync"] for d in before["devices"]], [None, None])
+            start = int(time.time())
+            self.assertEqual(call(s, "status", first, **report), (200, {"ok": True}))
+            self.assertEqual(call(s, "status", foreign, state="paused", pending=8)[0], 200)
+            own = call(s, "list", b, overview="1")[1]
+            self.assertEqual(own["overview"], before["overview"])
+            self.assertEqual([d["lastSeen"] for d in own["devices"]], [None, None])
+            reported, = [d for d in own["devices"] if d["sync"] is not None]
+            current = reported["sync"]
+            received = current.pop("receivedAt")
+            self.assertLessEqual(start, received)
+            self.assertLessEqual(received, int(time.time()))
+            self.assertEqual(current, dict(**report, stale=False))
+            self.assertTrue(all("sync" not in d for d in call(s, "list", a)[1]["devices"]))
+            self.assertEqual(call(s, "list", c, overview="1")[1]["devices"][0]["sync"]["pending"], 8)
+            self.assertEqual(call(s, "status", second, state="retry", pending=0)[0], 200)
+            self.assertEqual(call(s, "status", first, state="synced", pending=0)[0], 200)
+            devices = call(s, "list", a, overview="1")[1]["devices"]
+            self.assertCountEqual([d["sync"]["state"] for d in devices], ["synced", "retry"])
+            self.assertEqual(next(d for d in devices if d["id"] == reported["id"])["sync"]["state"], "synced")
+
+    def test_device_sync_rejects_free_text_other_devices_and_inconsistent_counts(self):
+        with tempfile.TemporaryDirectory() as root, Server(root) as s:
+            admin = s.keys[0]
+            invite = call(s, "create", admin)[1]["invite"]
+            claim = call(s, "claim", invite=invite, label="测试平板")[1]
+            self.assertEqual(call(s, "approve", admin, invite=invite, code=claim["code"])[0], 200)
+            token = claim["token"]
+            report = dict(state="paused", pending=3)
+            self.assertEqual(call(s, "status", token, **report)[0], 200)
+            invalid = [
+                {}, {"state": "paused"}, {"pending": 0},
+                dict(report, id="other"), dict(report, space="two"),
+                dict(report, receivedAt=1), dict(report, error="private content"),
+                dict(report, state="private content"), dict(report, state=["paused"]),
+                dict(report, state="synced"), dict(state="pending", pending=0),
+            ] + [dict(report, pending=n) for n in (True, False, None, "2", 0.5, -1, 2**31, 2**70)]
+            for payload in invalid:
+                status, error = call(s, "status", token, **payload)
+                self.assertEqual(status, 400)
+                self.assertNotIn("private content", str(error))
+            current = call(s, "list", admin, overview="1")[1]["devices"][0]["sync"]
+            self.assertEqual(current["state"], "paused")
+            self.assertEqual(current["pending"], 3)
+
+    def test_device_sync_age_restart_and_revocation(self):
+        with tempfile.TemporaryDirectory() as root:
+            with Server(root) as s:
+                a, b, _ = s.keys
+                invite = call(s, "create", a)[1]["invite"]
+                claim = call(s, "claim", invite=invite, label="授权手机")[1]
+                token = claim["token"]
+                self.assertEqual(call(s, "approve", a, invite=invite, code=claim["code"])[0], 200)
+                report = dict(state="synced", pending=0)
+                self.assertEqual(call(s, "status", token, **report)[0], 200)
+                registry = str(s.path) + ".devices.sqlite"
+                with closing(sqlite3.connect(registry)) as db, db:
+                    db.execute("UPDATE device_sync SET received=received-300")
+            server = Server(root)
+            server.api = create_app(server.path, {"one": [a, b]}, [])
+            with server:
+                device = call(server, "list", b, overview="1")[1]["devices"][0]
+                self.assertTrue(device["sync"]["stale"])
+                self.assertEqual(call(server, "status", token, **report)[0], 200)
+                self.assertFalse(call(server, "list", b, overview="1")[1]["devices"][0]["sync"]["stale"])
+            server = Server(root)
+            # The issuer was removed. A different administrator still owns the same workspace.
+            server.api = create_app(server.path, {"one": [b]}, [])
+            with server:
+                self.assertEqual(call(server, "status", token, **report)[0], 403)
+                self.assertEqual(call(server, "revoke", b, id=device["id"])[0], 200)
+            server = Server(root)
+            server.api = create_app(server.path, {"one": [a, b]}, [])
+            with server:
+                self.assertEqual(call(server, "status", token, **report)[0], 403)
+                self.assertEqual(call(server, "list", a, overview="1")[1]["devices"], [])
+                with closing(sqlite3.connect(registry)) as db:
+                    self.assertEqual(db.execute("SELECT * FROM device_sync").fetchall(), [])
 
     def test_overview(self):
         with tempfile.TemporaryDirectory() as root, Server(root) as s:

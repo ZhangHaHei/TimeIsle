@@ -2,7 +2,13 @@ import { useState } from "react";
 import type { AutoSync } from "./useAutoSync";
 import "./syncProgress.css";
 
-export function SyncProgress({ auto }: { auto: AutoSync }) {
+export function SyncProgress({
+  auto,
+  preview,
+}: {
+  auto: AutoSync;
+  preview?: () => void;
+}) {
   const [expanded, expand] = useState(false);
   const { pending, save, detail, checkedAt, retryNow } = auto;
   if (!pending) return null;
@@ -26,6 +32,25 @@ export function SyncProgress({ auto }: { auto: AutoSync }) {
       </strong>
       {breakdown && <small>{breakdown}</small>}
       <p>{detail}</p>
+      {(auto.recovery || auto.retryPlan) && (
+        <div className="sync-recovery">
+          {auto.recovery && <p>{auto.recovery}</p>}
+          {auto.retryPlan && (
+            <>
+              <p>{auto.retryPlan.reason}</p>
+              <small>
+                连续失败 {auto.retryPlan.attempt} 次 · 预计{" "}
+                {new Date(auto.retryPlan.nextAt).toLocaleTimeString()} 再试
+              </small>
+            </>
+          )}
+          {auto.conflict && preview && (
+            <button className="soft" type="button" onClick={preview}>
+              查看冲突并选择版本
+            </button>
+          )}
+        </div>
+      )}
       {checkedAt && (
         <small>
           本次打开后最近核对 ·{" "}
