@@ -827,3 +827,52 @@ test("S04i 未知、重复、跨类型、跨空间或错误版本的引用只回
   assert.equal(device.items[0].title, "保持本机内容");
   assert.equal(device.local.sync.revision, 3);
 });
+
+test("S04l 同步不重排无变化的记录，单端新增或调序保留原序并合并另一端备注", () => {
+  const a = historicalLog("one", 10),
+    b = historicalLog("two", 30),
+    c = historicalLog("three", 50),
+    changed = { ...a, note: "另一端备注" };
+  const base = { ...seed(), logs: [a, b] };
+  const copy = structuredClone(base);
+  assert.deepEqual(reconcile(base, copy, copy).data.logs, [a, b]);
+  for (const ordered of [[a, c, b], [b, a], [a, c], [b]]) {
+    const edited = { ...base, logs: ordered },
+      noted = { ...base, logs: [changed, b] };
+    if (!ordered.includes(a)) noted.logs = [a, b];
+    for (const [left, right] of [
+      [edited, noted],
+      [noted, edited],
+    ]) {
+      const plan = reconcile(left, right, base);
+      assert.deepEqual(plan.conflicts, []);
+      assert.deepEqual(
+        plan.data.logs,
+        ordered.map((row) => (row === a ? changed : row)),
+      );
+      assert.deepEqual(
+        reconcile(plan.data, structuredClone(plan.data), plan.data).data.logs,
+        plan.data.logs,
+      );
+    }
+  }
+  assert.deepEqual(base, copy);
+});
+test("S04l 双侧同时新增的实践仍按时间合并，重复同步顺序稳定", () => {
+  const a = historicalLog("one", 10),
+    b = historicalLog("two", 30),
+    c = historicalLog("three", 50);
+  const base = { ...seed(), logs: [a] };
+  const merged = reconcile(
+    { ...base, logs: [a, b] },
+    { ...base, logs: [c, a] },
+    base,
+  );
+  assert.deepEqual(merged.conflicts, []);
+  assert.deepEqual(merged.data.logs, [c, b, a]);
+  assert.deepEqual(reconcile(merged.data, merged.data, merged.data).data.logs, [
+    c,
+    b,
+    a,
+  ]);
+});

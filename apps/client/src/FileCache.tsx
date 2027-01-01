@@ -9,6 +9,7 @@ import {
   type SetStateAction,
 } from "react";
 import { bytes, groupOriginals, workspaceOriginals } from "./files";
+import { siteEstimate } from "./SpaceOverview";
 import { readOriginal } from "./originalTransfer";
 import { remoteClient } from "./sync";
 import type { AutoSync } from "./useAutoSync";
@@ -127,6 +128,29 @@ export function FileCacheProvider({
           throw Error("未能确认服务器原件，已保留本机文件。");
         remote[key] = point.revision;
       } else {
+        const needed = ids.reduce(
+          (total, id) => total + (refs.get(id)?.[0].size ?? 0),
+          0,
+        );
+        const space = await siteEstimate();
+        if (signal.aborted || live.current !== data)
+          throw Error("工作区已变化，请重试。");
+        if (space && needed > space.available) {
+          if (
+            document.hidden ||
+            document.documentElement.dataset.appLocked ||
+            !window.confirm(
+              "取回原件约需 " +
+                bytes(needed) +
+                "，浏览器站点预计只剩 " +
+                bytes(space.available) +
+                "，保存可能失败。建议先释放已同步副本或逐份取回。仍要继续吗？",
+            )
+          ) {
+            say("已取消取回，未下载原件。");
+            return;
+          }
+        }
         // Keep downloaded bytes detached until every selected original verifies.
         next = structuredClone(data);
         const copies = workspaceOriginals(next);
@@ -190,12 +214,6 @@ export function CacheSettings() {
   if (!c) return null;
   const { data, ready, connected, doing, message } = c;
   const keys = Object.keys(data.cache?.remote ?? {});
-  const active = groupOriginals(data.items);
-  const archived = keys.filter((key) => !active.has(key)).length;
-  const available = [...active].reduce(
-    (sum, [key, files]) => sum + (data.cache?.remote[key] ? 0 : files[0].size),
-    0,
-  );
   return (
     <div className="cache-settings">
       <label>
@@ -212,18 +230,6 @@ export function CacheSettings() {
           ? "新附件先同步名称和引用。点云朵箭头取回，离线也能用。已同步的副本可手动释放。"
           : "下次同步会取回当前条目中尚未下载的附件。"}
       </small>
-      {(active.size > 0 || keys.length > 0) && (
-        <small>
-          当前条目已保留 {bytes(available)} · 未下载 {keys.length}{" "}
-          份（含本机回退点和回收站）
-        </small>
-      )}
-      {archived > 0 && (
-        <small>
-          其中 {archived}{" "}
-          份只在本机回退点、回收站或同步基线中。服务器历史版本保留有限，请及时取回。
-        </small>
-      )}
       {keys.length > 0 && !connected && (
         <small>
           单独取回需要开启自动同步。也可关闭按需下载后手动同步，补齐当前条目的原件。

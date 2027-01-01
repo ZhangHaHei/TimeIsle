@@ -12,6 +12,7 @@ import {
   workspaceLimit,
 } from "./files";
 import { androidSaveAvailable, saveDocument } from "./downloadFile";
+import { SpaceOverview } from "./SpaceOverview";
 import { CacheSettings } from "./FileCache";
 import { FileCenter, type ReadSizes } from "./FileCenter";
 
@@ -90,7 +91,7 @@ export function Attachments({
             {stats.originals > 0 && (
               <>
                 <div>
-                  <span>独立原件</span>
+                  <span>当前条目的独立原件</span>
                   <strong>{bytes(stats.originals)} / 128 MiB</strong>
                 </div>
                 <progress
@@ -110,12 +111,13 @@ export function Attachments({
               max={LIMIT}
             />
             <small>
-              同一原件只计一次。旧附件和内嵌图片计入快照。
+              同一原件只计一次，释放本机副本不会降低工作区用量。旧附件和内嵌图片计入快照。
               {stats.bytes > LIMIT * 0.9
                 ? "接近或超出传输上限，请先下载原图和附件，再从来源条目中整理。"
                 : ""}
             </small>
           </div>
+          <SpaceOverview data={data} saved={saved} />
           <CacheSettings />
           {legacy > 0 && (
             <Migrate

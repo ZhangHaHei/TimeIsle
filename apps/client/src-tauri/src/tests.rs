@@ -33,6 +33,13 @@ impl Drop for TempWorkspace {
     }
 }
 
+// Refuse to allocate any more pages on this connection only. Reopening
+// restores the normal limit without consuming the host's free disk space.
+fn cap_at_current_size(db: &Connection) {
+    let pages: i64 = db.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+    db.pragma_update(None, "max_page_count", pages).unwrap();
+}
+
 #[test]
 fn restart_conflict_and_failed_write_preserve_the_last_snapshot() {
     let dir = TempWorkspace::new();
@@ -54,9 +61,7 @@ fn disk_full_keeps_revision_and_allows_retry() {
     let dir = TempWorkspace::new();
     let db = dir.db();
     write(&db, 0, SNAPSHOT).unwrap();
-    // Reach SQLITE_FULL without filling the host disk.
-    let pages: i64 = db.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
-    db.pragma_update(None, "max_page_count", pages).unwrap();
+    cap_at_current_size(&db);
     let next = serde_json::json!({"note": "x".repeat(128 * 1024)}).to_string();
     assert_eq!(write(&db, 1, &next).unwrap_err(), "storage_full");
     drop(db);
@@ -71,8 +76,7 @@ fn disk_full_keeps_revision_and_allows_retry() {
 fn out_of_space_on_first_import_leaves_database_ready_for_retry() {
     let dir = TempWorkspace::new();
     let db = dir.db();
-    let pages: i64 = db.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
-    db.pragma_update(None, "max_page_count", pages).unwrap();
+    cap_at_current_size(&db);
     let legacy = serde_json::json!({"note": "z".repeat(128 * 1024)}).to_string();
     assert_eq!(write(&db, 0, &legacy).unwrap_err(), "storage_full");
     drop(db);
@@ -221,10 +225,7 @@ fn failed_recovery_write_preserves_both_original_and_last_commit() {
     fs::write(&original, source).unwrap();
     recover(&dir.0, None, SNAPSHOT).unwrap();
     let db = active(&dir.0, true).unwrap();
-    let pages: i64 = db
-        .query_row("PRAGMA page_count", [], |row| row.get(0))
-        .unwrap();
-    db.pragma_update(None, "max_page_count", pages).unwrap();
+    cap_at_current_size(&db);
     let edit = serde_json::json!({"draft":"x".repeat(256*1024)}).to_string();
     assert_eq!(write(&db, 1, &edit).unwrap_err(), "storage_full");
     drop(db);
@@ -238,6 +239,106 @@ fn failed_recovery_write_preserves_both_original_and_last_commit() {
         Some((2, edit))
     );
     assert_eq!(fs::read(&original).unwrap(), source);
+}
+
+#[test]
+fn disk_full_creating_originals_table_preserves_legacy_workspace() {
+    let dir = TempWorkspace::new();
+    let db = dir.db();
+    write(&db, 0, SNAPSHOT).unwrap();
+    let key = original_digest(b"new file");
+    let next = serde_json::json!({"file": key}).to_string();
+    let save = |connection: &Connection| {
+        with_originals(
+            connection,
+            1,
+            &next,
+            Originals::from([(key.clone(), STANDARD.encode(b"new file"))]),
+            vec![key.clone()],
+        )
+    };
+    cap_at_current_size(&db);
+    assert_eq!(save(&db).unwrap_err(), "storage_full");
+    drop(db);
+    let reopened = dir.db();
+    assert_eq!(read(&reopened).unwrap(), Some((1, SNAPSHOT.to_owned())));
+    assert!(!has_originals(&reopened).unwrap());
+    assert_eq!(save(&reopened).unwrap(), 2);
+    drop(reopened);
+    let saved = dir.db();
+    assert_eq!(read(&saved).unwrap(), Some((2, next)));
+    assert_eq!(stored_sizes(&saved).unwrap(), vec![(key, 8)]);
+}
+
+#[test]
+fn disk_full_mid_batch_rolls_back_snapshot_and_originals_before_retry() {
+    let dir = TempWorkspace::new();
+    let db = dir.db();
+    let previous = original_digest(b"previous");
+    let old = serde_json::json!({"file": previous}).to_string();
+    with_originals(
+        &db,
+        0,
+        &old,
+        Originals::from([(previous.clone(), STANDARD.encode(b"previous"))]),
+        vec![previous.clone()],
+    )
+    .unwrap();
+
+    // with_queue writes the snapshot and the small shared file first. Only
+    // the large inline upload needs extra pages, after both writes succeeded.
+    let queue = dir.0.join("incoming");
+    let id = "1d13c831-074b-4153-a0d4-b9a57e8b0afe";
+    let bundle = queue.join(format!("{id}.share"));
+    fs::create_dir_all(&bundle).unwrap();
+    let small = original_digest(b"queued");
+    let source = bundle.join(format!("{small}.bin"));
+    fs::write(&source, b"queued").unwrap();
+    let bytes = vec![0x5a; 128 * 1024];
+    let large = original_digest(&bytes);
+    let next = serde_json::json!({"files": [small, large]}).to_string();
+    let save = |connection: &Connection| {
+        with_queue(
+            connection,
+            1,
+            &next,
+            Originals::from([(large.clone(), STANDARD.encode(&bytes))]),
+            vec![small.clone(), large.clone()],
+            Some((&queue, HashMap::from([(small.clone(), id.to_owned())]))),
+        )
+    };
+    cap_at_current_size(&db);
+    let before = db.total_changes();
+    assert_eq!(save(&db).unwrap_err(), "storage_full");
+    // SQLite counts completed statements even when their transaction rolls back.
+    assert_eq!(db.total_changes() - before, 2);
+    assert!(db.is_autocommit());
+    drop(db);
+
+    let reopened = dir.db();
+    assert_eq!(read(&reopened).unwrap(), Some((1, old)));
+    assert_eq!(
+        stored_sizes(&reopened).unwrap(),
+        vec![(previous.clone(), 8)]
+    );
+    let body = |connection: &Connection, key: &str| {
+        connection
+            .query_row("SELECT body FROM originals WHERE digest=?1", [key], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(body(&reopened, &previous), b"previous");
+    assert_eq!(fs::read(&source).unwrap(), b"queued");
+    assert_eq!(save(&reopened).unwrap(), 2);
+    assert_eq!(save(&reopened).unwrap_err(), STALE);
+    drop(reopened);
+
+    let saved = dir.db();
+    assert_eq!(read(&saved).unwrap(), Some((2, next)));
+    assert_eq!(stored_sizes(&saved).unwrap().len(), 2);
+    assert_eq!(body(&saved, &small), b"queued");
+    assert_eq!(body(&saved, &large), bytes);
 }
 
 #[test]

@@ -801,6 +801,19 @@ progress {
   overflow-wrap: anywhere;
   bottom: 85px;
 }
+.toast.save-failed {
+  max-height: max(96px, min(50dvh, calc(100dvh - 170px)));
+  bottom: min(18dvh, 85px);
+  overflow: auto;
+}
+.toast.save-failed button {
+  color: inherit;
+  text-decoration: underline;
+  min-height: 44px;
+}
+.toast.save-failed button:hover {
+  background: #ffffff26;
+}
 .timing article {
   padding-bottom: 105px;
 }

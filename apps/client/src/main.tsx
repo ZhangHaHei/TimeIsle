@@ -151,6 +151,7 @@ import { Transfer } from "./Transfer";
 import {
   checkpoint,
   downloadBackup,
+  missingBackupOriginals,
   fitsAttachments,
   snapshot,
   LIMIT,
@@ -3376,13 +3377,19 @@ function App({ workspace }: { workspace: Workspace }) {
         </Modal>
       )}
       {((!modal && (msg || persisted !== d)) || error) && (
-        <div className="toast" role="status">
+        <div className={error ? "toast save-failed" : "toast"} role="status">
           {error ? (
             <>
               {error}
               <button onClick={() => tryAgain((n) => n + 1)}>重试</button>
               <button
                 onClick={() => {
+                  if (missingBackupOriginals(d)) {
+                    window.alert(
+                      "仍有未下载的附件，无法导出完整备份。请保留当前窗口，先处理本机保存问题并重试。保存成功后，在设置中取回原件再导出。",
+                    );
+                    return;
+                  }
                   if (
                     window.confirm(
                       "导出当前工作区（含尚未保存的修改）？JSON 含个人内容，未加密，不含回收站和登录信息。",

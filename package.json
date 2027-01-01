@@ -9,8 +9,10 @@
   "scripts": {
     "dev": "vite apps/client",
     "build": "tsc --noEmit && vite build apps/client && node bundle.mjs",
-    "test": "node --import tsx --test tests/model.test.mjs tests/releaseVersion.test.mjs tests/storage.test.mjs tests/transfer.test.mjs tests/planning.test.mjs tests/inbox.test.mjs tests/practice.test.mjs tests/growth.test.mjs tests/reviewFacts.test.mjs tests/reviewWriting.test.mjs tests/diaryVault.test.mjs tests/reviewHistory.test.mjs tests/library.test.mjs tests/study.test.mjs tests/projectFocus.test.mjs tests/moment.test.mjs tests/readingTools.test.mjs tests/pdfText.test.mjs tests/pdfLibrary.test.mjs tests/deviceStatus.test.mjs tests/serverMove.test.mjs tests/appLock.test.mjs tests/officeSearch.test.mjs tests/upgrade.test.mjs tests/images.test.mjs tests/files.test.mjs tests/fileFlow.test.mjs tests/trash.test.mjs tests/search.test.mjs tests/commands.test.mjs tests/collection.test.mjs tests/android.test.mjs tests/shares.test.mjs tests/attachmentCenter.test.mjs",
+    "test": "node --import tsx --test tests/model.test.mjs tests/releaseVersion.test.mjs tests/storage.test.mjs tests/storageSpace.test.mjs tests/transfer.test.mjs tests/planning.test.mjs tests/inbox.test.mjs tests/practice.test.mjs tests/growth.test.mjs tests/reviewFacts.test.mjs tests/reviewWriting.test.mjs tests/diaryVault.test.mjs tests/reviewHistory.test.mjs tests/library.test.mjs tests/study.test.mjs tests/projectFocus.test.mjs tests/moment.test.mjs tests/readingTools.test.mjs tests/pdfText.test.mjs tests/pdfLibrary.test.mjs tests/deviceStatus.test.mjs tests/serverMove.test.mjs tests/appLock.test.mjs tests/officeSearch.test.mjs tests/upgrade.test.mjs tests/images.test.mjs tests/files.test.mjs tests/fileFlow.test.mjs tests/trash.test.mjs tests/search.test.mjs tests/commands.test.mjs tests/collection.test.mjs tests/android.test.mjs tests/shares.test.mjs tests/attachmentCenter.test.mjs",
     "smoke": "node tests/smoke.mjs",
+    "verify:preview": "node scripts/verify-preview.mjs",
+    "test:preview": "node --test tests/verifyPreview.test.mjs",
     "smoke:large": "node tests/largeWorkspace.mjs",
     "native": "npm run tauri --workspace apps/client --",
     "desktop:dev": "npm run native -- dev",

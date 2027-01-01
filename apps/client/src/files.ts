@@ -141,6 +141,10 @@ const pending = new WeakMap<Original, Blob>();
 // A native share already has durable bytes. Keep the private queue id out of
 // items, sync payloads and backups. SQLite imports directly from the queue.
 const queued = new WeakMap<Original, string>();
+
+export function hasPendingOriginal(file: Original) {
+  return pending.has(file) || queued.has(file);
+}
 export function markQueued(refs: Original[], id: string) {
   for (const ref of refs) queued.set(ref, id);
 }
@@ -254,7 +258,7 @@ export function localCache(data: Data) {
   const groups = workspaceOriginals(data);
   const entries = Object.entries(prefs.remote).filter(([key]) => {
     const refs = groups.get(key);
-    return refs && !refs.some((f) => pending.has(f) || queued.has(f));
+    return refs && !refs.some(hasPendingOriginal);
   });
   return entries.length === Object.keys(prefs.remote).length
     ? data

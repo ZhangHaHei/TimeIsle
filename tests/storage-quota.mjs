@@ -66,17 +66,24 @@ try {
     Buffer.from("%PDF-1.7\n"),
     randomBytes(192 * 1024),
   ]);
-  await dialog
-    .getByLabel("选择附件")
-    .setInputFiles({
-      name: "测试原件.pdf",
-      mimeType: "application/pdf",
-      buffer: file,
-    });
+  await dialog.getByLabel("选择附件").setInputFiles({
+    name: "测试原件.pdf",
+    mimeType: "application/pdf",
+    buffer: file,
+  });
   await dialog.getByText("测试原件.pdf", { exact: true }).waitFor();
+  const estimate = await page.evaluate(() => navigator.storage.estimate());
+  if (estimate.quota - estimate.usage < file.length) {
+    await dialog.getByText(/浏览器站点预计只剩/).waitFor();
+    console.log("PASS low site estimate before save");
+  }
   await click("保存", dialog);
 
   await page.getByText(/本机存储空间不足/).waitFor();
+  await page.setViewportSize({ width: 320, height: 480 });
+  const warning = page.locator(".toast.save-failed");
+  await warning.getByText(/请勿清除/).waitFor();
+  await warning.screenshot({ path: "test-output/space-failure-320.png" });
   const [failedRevision, failedPayload] = await row();
   assert.equal(failedRevision, prior[0]);
   assert.ok(
@@ -107,8 +114,16 @@ try {
   const [revision, payload] = await row();
   assert.equal(revision, prior[0] + 1);
   assertDraft(JSON.parse(payload));
+  await click("菜单");
   await click("设置", page.locator("aside"));
   await page.locator(".attachments summary").click();
+  const panel = page.getByRole("region", { name: "本机存储概览" });
+  await panel.getByText(/当前条目本机原件 192.0 KiB/).waitFor();
+  await panel.getByText(/浏览器站点可用约/).waitFor();
+  await page.setViewportSize({ width: 320, height: 655 });
+  await panel.scrollIntoViewIfNeeded();
+  assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  await panel.screenshot({ path: "test-output/site-space-320.png" });
   const original = page.waitForEvent("download");
   await click("下载附件 测试原件.pdf", page.locator(".file-inventory"));
   assert.ok((await readFile(await (await original).path())).equals(file));

@@ -196,7 +196,7 @@ export function saveFailure(reason: unknown) {
     (reason instanceof DOMException && reason.name === "QuotaExceededError") ||
     reason === "storage_full"
   )
-    return "本机存储空间不足，修改尚未保存。请先导出，再释放空间并重试。";
+    return "本机存储空间不足，修改尚未保存。请保留窗口，先导出修改，再腾出设备空间并重试。请勿清除应用或站点数据。";
   return "写入失败，修改尚未保存。请先导出，再重试。";
 }
 

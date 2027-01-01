@@ -15,6 +15,7 @@ import {
   types,
   initialFileFilters,
   selectFiles,
+  releasableOriginals,
   syncedFiles,
   statusOf,
   verifyStored,
@@ -149,14 +150,32 @@ export function FileCenter({
     () => [...new Set(rows.map((r) => r.owner.kind))],
     [rows],
   );
+  const allowRelease = !!cache?.connected && !!data.cache?.onDemand;
+  const statusFor = useMemo(
+    () => (file: ItemFile) =>
+      statusOf(file, synced, audit.values, saved, remote),
+    [synced, audit.values, saved, remote],
+  );
+  const candidates = useMemo(
+    () => releasableOriginals(rows, statusFor, allowRelease),
+    [rows, statusFor, allowRelease],
+  );
+  const showCandidates = filters.status === "可释放";
   const list = useMemo(() => {
-    const status = (file: ItemFile) =>
-      statusOf(file, synced, audit.values, saved, remote);
-    return selectFiles(rows, filters, status).map((row) => ({
+    const eligible = showCandidates
+      ? rows.filter(
+          ({ file }) => "sha256" in file && candidates.keys.has(file.sha256),
+        )
+      : rows;
+    return selectFiles(
+      eligible,
+      showCandidates ? { ...filters, status: "" } : filters,
+      statusFor,
+    ).map((row) => ({
       ...row,
-      status: status(row.file),
+      status: statusFor(row.file),
     }));
-  }, [rows, filters, synced, audit.values, saved, remote]);
+  }, [rows, filters, statusFor, showCandidates, candidates]);
   function change(patch: Partial<FileFilters>) {
     filter({ ...filters, ...patch });
     show(8);
@@ -262,6 +281,35 @@ export function FileCenter({
                       ? "未下载的原件不参与本机核验。"
                       : "旧附件随工作区快照保存。"}
           </small>
+          {(candidates.size > 0 || showCandidates) && (
+            <div className="release-summary">
+              <small>
+                {candidates.size > 0 ? (
+                  <>
+                    可释放 {candidates.keys.size} 份本机副本 · 约{" "}
+                    {bytes(candidates.size)}
+                    。重复引用只算一次，逐份确认并核对服务器后才会释放。
+                  </>
+                ) : saved && (audit.values || !audit.count || !allowRelease) ? (
+                  "当前没有可释放的本机副本。"
+                ) : (
+                  "正在检查本机副本…"
+                )}
+              </small>
+              <button
+                type="button"
+                className="soft"
+                onClick={() =>
+                  change({
+                    ...initialFileFilters,
+                    status: showCandidates ? "" : "可释放",
+                  })
+                }
+              >
+                {showCandidates ? "返回全部附件" : "只看可释放副本"}
+              </button>
+            </div>
+          )}
           <div className="file-tools">
             <label className="file-search">
               <Search />
@@ -301,6 +349,9 @@ export function FileCenter({
               onChange={(e) => change({ status: e.target.value })}
             >
               <option value="">全部状态</option>
+              {(allowRelease || showCandidates) && (
+                <option value="可释放">可释放副本</option>
+              )}
               {statuses.map((status) => (
                 <option key={status}>{status}</option>
               ))}
@@ -357,10 +408,7 @@ export function FileCenter({
                     }
                     file={file}
                     releasable={
-                      "sha256" in file &&
-                      status === "已同步" &&
-                      !!cache?.connected &&
-                      !!data.cache?.onDemand
+                      "sha256" in file && candidates.keys.has(file.sha256)
                     }
                     leading={
                       <span

@@ -226,6 +226,9 @@ await launch(async (p, click) => {
   }
   if (!process.env.SMOKE_URL) {
     await p.locator(".attachments summary").click();
+    const space = p.getByRole("region", { name: "本机存储概览" });
+    await space.getByText(/当前条目本机原件/).waitFor();
+    assert.equal(await space.getByText(/浏览器站点可用|刷新估算/).count(), 0);
     const demand = p.getByLabel("按需下载新附件");
     assert.ok(await demand.isChecked());
     const batch = await p.evaluate(

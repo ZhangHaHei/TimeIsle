@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { DraftSpace } from "./SpaceOverview";
 import { useFileCache } from "./FileCache";
 import {
   Cloud,
@@ -235,6 +236,7 @@ export function FileFields({
   update: (patch: Partial<Item>) => void;
   onBusy: (busy: boolean) => void;
 }) {
+  const cache = useFileCache();
   const picker = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [drag, highlight] = useState(false);
@@ -323,6 +325,9 @@ export function FileFields({
       <small>PDF、DOCX、XLSX、PPTX、TXT、MD、PNG、JPEG、WebP</small>
       {files.length > 0 && (
         <>
+          {cache && (
+            <DraftSpace data={cache.data} ownerId={item.id} files={files} />
+          )}
           <FileList
             files={files}
             busy={busy}

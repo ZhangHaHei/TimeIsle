@@ -210,14 +210,20 @@ async function digest(data: Snapshot) {
     x.toString(16).padStart(2, "0"),
   ).join("");
 }
+export function missingBackupOriginals(data: Data) {
+  return (
+    !!data.cache &&
+    [...groupOriginals(data.items).keys()].some(
+      (key) => !!data.cache?.remote[key],
+    )
+  );
+}
+
 // Keep the existing JSON envelope for old workspaces. Version 2 stores
 // each unique original once, outside the hashed metadata. The reference
 // inside that metadata authenticates the expected length and byte digest.
 async function backupBlob(d: Data) {
-  if (
-    d.cache &&
-    [...groupOriginals(d.items).keys()].some((key) => d.cache?.remote[key])
-  )
+  if (missingBackupOriginals(d))
     throw Error(
       "仍有未下载的附件。请到「附件、图片与存储」取回原件后再导出完整备份。",
     );

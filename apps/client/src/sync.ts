@@ -679,6 +679,8 @@ export function reconcile(
     created: "创建日期",
     demo: "示例",
   };
+  const sameOrder = (a: { id: string }[], b: { id: string }[]) =>
+    a.length === b.length && a.every((row, i) => row.id === b[i].id);
   function rows<
     T extends {
       id: string;
@@ -693,9 +695,12 @@ export function reconcile(
     const index = (a: T[]) => new Map(a.map((t) => [t.id, t]));
     const [l, r, b] = [index(left), index(right), index(before)];
     const result: T[] = [];
-    const order = [...l.keys()]
-      .filter((id) => !r.has(id))
-      .concat([...r.keys()]);
+    // Keep one-sided timeline edits in their original order, including inserts.
+    const [extra, primary] =
+      kind === "logs" && base && sameOrder(before, right) ? [r, l] : [l, r];
+    const order = [...extra.keys()]
+      .filter((id) => !primary.has(id))
+      .concat([...primary.keys()]);
     for (const id of order) {
       const a = l.get(id),
         z = r.get(id),
@@ -977,9 +982,11 @@ export function reconcile(
     return result;
   }
   const items = rows("items", local.items, remote.items, base?.items);
-  let logs = rows("logs", local.logs, remote.logs, base?.logs).sort(
-    (a, b) => b.time - a.time,
-  );
+  let logs = rows("logs", local.logs, remote.logs, base?.logs);
+  // Only a combined timeline needs sorting. Reordering an existing snapshot
+  // on a no-op sync would otherwise create a new server revision.
+  if (!sameOrder(logs, remote.logs) && !sameOrder(logs, local.logs))
+    logs.sort((a, b) => b.time - a.time);
   // Finishing a session supersedes a concurrent pause/resume of that same session.
   // Keep unrelated starts and conflicting end notes for explicit comparison.
   function live(timer: Snapshot["timer"]) {

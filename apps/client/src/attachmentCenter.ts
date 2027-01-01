@@ -126,6 +126,28 @@ const collator = new Intl.Collator("zh-CN", {
   sensitivity: "base",
 });
 
+export function releasableOriginals(
+  rows: FileEntry[],
+  status: (file: ItemFile) => Status,
+  enabled: boolean,
+) {
+  const keys = new Set<string>();
+  let size = 0;
+  if (enabled) {
+    for (const { file } of rows) {
+      if (
+        !("sha256" in file) ||
+        keys.has(file.sha256) ||
+        status(file) !== "已同步"
+      )
+        continue;
+      keys.add(file.sha256);
+      size += file.size;
+    }
+  }
+  return { keys, size };
+}
+
 export function selectFiles(
   rows: FileEntry[],
   filters: FileFilters,

@@ -128,6 +128,24 @@ try {
   stage = "upload";
   await click(a, "快速记录");
   await d.getByLabel("标题或想法").fill("资料样本");
+  // Use an intentionally low estimate without changing the real IndexedDB
+  // limit. The draft warning is advisory and must clear after removal.
+  await a.evaluate(() => {
+    Object.defineProperty(navigator.storage, "estimate", {
+      configurable: true,
+      value: async () => ({ usage: 1024, quota: 2048 }),
+    });
+  });
+  await d
+    .getByLabel("选择附件")
+    .setInputFiles({ name: file, mimeType: "application/pdf", buffer: bytes });
+  const draftWarning = d.getByText(/浏览器站点预计只剩/);
+  await draftWarning.waitFor();
+  await click(d, "移除附件 " + file);
+  await draftWarning.waitFor({ state: "hidden" });
+  await a.evaluate(() => {
+    delete navigator.storage.estimate;
+  });
   await d
     .getByLabel("选择附件")
     .setInputFiles({ name: file, mimeType: "application/pdf", buffer: bytes });
@@ -183,6 +201,42 @@ try {
     updated.local.sync.revision,
   ]);
   assert.deepEqual(reads, []);
+  stage = "limited site space";
+  const panel = b.getByRole("region", { name: "本机存储概览" });
+  await panel.getByText(/未下载 1 份/).waitFor();
+  await b.evaluate(() => {
+    Object.defineProperty(navigator.storage, "estimate", {
+      configurable: true,
+      value: async () => ({ usage: 1024, quota: 2048 }),
+    });
+  });
+  await click(panel, "刷新估算");
+  await panel.getByText(/预计站点空间不足/).waitFor();
+  let warning = "";
+  b.once("dialog", async (dialog) => {
+    warning = dialog.message();
+    await dialog.dismiss();
+  });
+  await click(b, "全部取回 · 1 份");
+  await b.getByText(/已取消取回/).waitFor();
+  assert.match(warning, /站点预计只剩/);
+  assert.equal((await dump(b)).count, 0);
+  assert.deepEqual(reads, []);
+  await b.evaluate(() => {
+    Object.defineProperty(navigator.storage, "estimate", {
+      configurable: true,
+      value: async () => {
+        throw new Error("unavailable");
+      },
+    });
+  });
+  await click(panel, "刷新估算");
+  await panel.getByText(/未提供可用空间估算/).waitFor();
+  await b.evaluate(() => {
+    delete navigator.storage.estimate;
+  });
+  await click(panel, "刷新估算");
+  await panel.getByText(/浏览器站点可用约/).waitFor();
   stage = "offline";
   await b.context().setOffline(true);
   await click(c, "取回原件 " + file);
@@ -212,6 +266,13 @@ try {
   await click(c, "下载附件 " + file);
   assert.deepEqual(await readFile(await (await dl).path()), bytes);
   await shots(b, ".file-inventory", "cloud-files");
+  stage = "release filter";
+  await c.getByText(/可释放 1 份本机副本/).waitFor();
+  await click(c, "只看可释放副本");
+  assert.equal(await c.getByLabel("原件状态").inputValue(), "可释放");
+  assert.equal(await c.locator(".file-list li").count(), 1);
+  await click(c, "返回全部附件");
+  assert.equal(await c.getByLabel("原件状态").inputValue(), "");
   stage = "cancel release";
   b.once("dialog", (d) => d.dismiss());
   await click(c, "释放本机副本 " + file);
