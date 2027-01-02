@@ -23,7 +23,9 @@ const { output } = await build({
           return `
       import { connect, BrowserExitError } from "./storage";
       import * as vault from "./deviceVault";
-      Object.assign(window, { connect, BrowserExitError, vault });`;
+      import { browserLease } from "./browserExit";
+      import { prepareProfiles } from "./localProfiles";
+      Object.assign(window, { connect, browserLease, prepareProfiles, BrowserExitError, vault });`;
       },
     },
   ],
@@ -56,7 +58,9 @@ async function tab(withLocks = true) {
   await p.evaluate(async (enabled) => {
     if (!enabled)
       Object.defineProperty(navigator, "locks", { value: undefined });
-    window.workspace = await connect();
+    const lease = await browserLease();
+    await prepareProfiles(lease);
+    window.workspace = await connect(lease);
     window.keys = [
       "timeisle.guideHidden.v1",
       "timeisle.scenes.v1",

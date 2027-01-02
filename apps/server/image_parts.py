@@ -15,6 +15,7 @@ MEDIA = "application/vnd.timeisle.image-parts-v1+json"
 FOCUS_MEDIA = "application/vnd.timeisle.focus-v1+json"
 STUDY_MEDIA = "application/vnd.timeisle.study-v1+json"
 PLAN_MEDIA = "application/vnd.timeisle.plan-v1+json"
+EXTENDED_PLAN_MEDIA = "application/vnd.timeisle.plan-v2+json"
 FILE_MEDIA = "application/vnd.timeisle.file-parts-v1+json"
 SIZE = 256 * 1024
 LIMIT = 32 * 1024 * 1024
@@ -83,6 +84,10 @@ def check_client(data, accept):
             any(k in i for k in ("position", "study", "studyMarks", "readingCopies"))
             for i in data["items"]):
         raise HTTPException(426, "study_requires_upgrade")
+    if data and EXTENDED_PLAN_MEDIA not in media and any(
+            i.get("cadence") in ("monthEnd", "lastWeekday") or "repeatEvery" in i
+            for i in data["items"]):
+        raise HTTPException(426, "extended_planning_requires_upgrade")
     if data and PLAN_MEDIA not in media and any(
             i.get("cadence") in ("custom", "interval", "weekdays")
             or any(k in i for k in ("weekdays", "intervalDays", "cycleBase", "skipped", "snoozedUntil",
@@ -98,7 +103,7 @@ def check_client(data, accept):
 
 def response(head, accept):
     check_client(head["data"], accept)
-    accept = ", ".join(m.strip() for m in accept.split(",") if m.strip() not in (PLAN_MEDIA, STUDY_MEDIA, FOCUS_MEDIA))
+    accept = ", ".join(m.strip() for m in accept.split(",") if m.strip() not in (PLAN_MEDIA, EXTENDED_PLAN_MEDIA, STUDY_MEDIA, FOCUS_MEDIA))
     if accept not in (MEDIA, FILE_MEDIA, originals.MEDIA, FILE_MEDIA + ", " + originals.MEDIA):
         return head
     data, parts = pack(head["data"])

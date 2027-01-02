@@ -1,3 +1,4 @@
+import { currentProfile, profiles } from "./localProfiles";
 import { readDiary } from "./diaryVault";
 import { useEffect, useRef, useState } from "react";
 import { Download, LogOut, ShieldCheck } from "lucide-react";
@@ -121,6 +122,12 @@ export function BrowserExit({
     <>
       <div className="browser-exit">
         <p>同时退出管理和同步登录。请先关闭其他时光屿标签页，包括旧版本。</p>
+        {profiles().length > 1 && (
+          <p>
+            仅处理「{currentProfile().name}
+            」的登录和副本。其他工作区及本机工作区名称会保留。
+          </p>
+        )}
         <fieldset disabled={busy}>
           <legend>此浏览器里的数据</legend>
           <label>
@@ -268,7 +275,9 @@ export function ExitReceipt({
           <p>{failure}</p>
         ) : (
           <p>
-            已移除管理和同步登录。
+            {profiles().length > 1
+              ? "当前工作区已移除管理和同步登录，其他工作区仍保留。"
+              : "已移除管理和同步登录。"}
             {mode !== "credentials"
               ? "本机副本已清除。请检查下载目录中是否还有个人文件。"
               : "本机副本已保留，再次打开仍能查看内容。"}

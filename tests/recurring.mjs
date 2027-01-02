@@ -113,20 +113,34 @@ try {
   assert.equal(await a.locator(".task-reminder").count(), 0);
   stage = "drag";
   await nav(a, "日历");
-  const target = a.locator(
-    '.calendar-grid button[aria-label^="' + tomorrow + '"]',
-  );
-  await a.getByLabel("改期 " + interval).dragTo(target);
+  const source = a.getByLabel("改期 " + interval);
+  async function dragInterval(day) {
+    const target = a.locator(
+      '.calendar-grid button[aria-label^="' + day + '"]',
+    );
+    // Keep both ends of the gesture visible even when aiming at the first row.
+    const from = await source.boundingBox();
+    const to = await target.boundingBox();
+    await a.evaluate(
+      (center) => window.scrollBy(0, center - innerHeight / 2),
+      (from.y + from.height + to.y) / 2,
+    );
+    await source.dragTo(target, { scroll: "none", steps: 12 });
+    assert.equal(await a.getByLabel("新计划日期").inputValue(), day);
+  }
+  await dragInterval(tomorrow);
   await click(a.locator(".cal-move"), "取消");
   assert.equal(
     (await dump(a)).items.find((t) => t.title === interval).date,
     today,
   );
-  await a.getByLabel("改期 " + interval).dragTo(target);
+  // A click defaults to tomorrow. Only a drop should propose the day after.
+  const dropDay = add(today, 2);
+  await dragInterval(dropDay);
   await click(a, "确认调整");
   await saved(a);
   const moved = (await dump(a)).items.find((t) => t.title === interval);
-  assert.equal(moved.date, tomorrow);
+  assert.equal(moved.date, dropDay);
   assert.equal(moved.cycleBase.date, today);
   assert.equal(moved.remind, snoozed.remind);
   assert.equal(moved.snoozedUntil, snoozed.snoozedUntil);

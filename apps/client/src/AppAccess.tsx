@@ -1,3 +1,5 @@
+import { ProfileChooser } from "./ProfileChooser";
+import { profileKey } from "./localProfiles";
 import {
   createContext,
   useContext,
@@ -31,10 +33,12 @@ export function useAccess() {
 }
 
 function Unlock({
+  cold,
   unavailable,
   unlock,
   recheck,
 }: {
+  cold: boolean;
   unavailable: boolean;
   unlock: (password: string) => Promise<void>;
   recheck: () => void;
@@ -108,6 +112,7 @@ function Unlock({
             </small>
           </form>
         )}
+        {cold && !busy && <ProfileChooser cold />}
       </div>
     </dialog>
   );
@@ -171,11 +176,11 @@ export function AppAccess({ children }: { children: ReactNode }) {
       void check();
     };
     const storage = (event: StorageEvent) => {
-      if (event.key === lockKey) notify();
+      if (event.key === profileKey(lockKey)) notify();
     };
     if (typeof BroadcastChannel !== "undefined") {
       try {
-        channel.current = new BroadcastChannel(lockKey);
+        channel.current = new BroadcastChannel(profileKey(lockKey));
         channel.current.onmessage = notify;
       } catch {
         /* storage event fallback below */
@@ -273,7 +278,7 @@ export function AppAccess({ children }: { children: ReactNode }) {
     if (channel.current) channel.current.postMessage("changed");
     else
       try {
-        localStorage.setItem(lockKey, String(Date.now()));
+        localStorage.setItem(profileKey(lockKey), String(Date.now()));
       } catch {
         /* No credentials in this hint. */
       }
@@ -288,6 +293,7 @@ export function AppAccess({ children }: { children: ReactNode }) {
       {locked && (
         <Unlock
           key={record ?? "failed"}
+          cold={!started}
           unavailable={unavailable}
           unlock={unlock}
           recheck={() => void check()}

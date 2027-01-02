@@ -33,3 +33,9 @@ jobs:
       - run: npm run test:native
       - if: runner.os == 'Windows'
         run: npm run smoke
+      - if: runner.os == 'Windows'
+        run: npm run test:preview
+      - if: runner.os == 'Windows'
+        run: npm run verify:preview
+      - if: runner.os == 'Windows'
+        run: npm run smoke:large

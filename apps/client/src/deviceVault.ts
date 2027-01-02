@@ -1,3 +1,4 @@
+import { profileKey } from "./localProfiles";
 import type { SyncPoint } from "./model";
 
 export type Session = Pick<SyncPoint, "endpoint" | "space"> & {
@@ -24,7 +25,7 @@ async function transact(
   slot = 1,
 ): Promise<Entry | undefined> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open("timeisle-device", 1);
+    const req = indexedDB.open(profileKey("timeisle-device"), 1);
     req.onupgradeneeded = () => req.result.createObjectStore("login");
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

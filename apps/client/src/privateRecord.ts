@@ -1,3 +1,4 @@
+import { profileKey } from "./localProfiles";
 export type Write = { expected: string | null; next: string | null };
 export class PrivateRecordConflict extends Error {}
 export async function privateRecord(
@@ -8,7 +9,7 @@ export async function privateRecord(
   try {
     const connection = await new Promise<IDBDatabase>((resolve, reject) => {
       let blocked = false;
-      const request = indexedDB.open("timeisle", 1);
+      const request = indexedDB.open(profileKey("timeisle"), 1);
       request.onupgradeneeded = () =>
         request.result.createObjectStore("workspace");
       request.onblocked = () => {

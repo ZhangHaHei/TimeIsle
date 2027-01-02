@@ -52,6 +52,14 @@
 | snoozedUntil | 推迟后的 Unix 毫秒，只允许有提醒且未完成、未跳过、未确认的待办 |
 | habit、habitEntries、habitPauses | 目标、按日期和单位区分的手记、休假起止毫秒。结束为 0 表示休假中。原有 checks 保留按天打卡 |
 
+### 开发预览 · 扩展周期（T05c）
+
+保留 plan-v1，客户端 Accept 同时声明 `application/vnd.timeisle.plan-v2+json`，服务通过跨域可读响应头 `X-TimeIsle-Plan-Extended: 1` 声明支持。仅根据能力判断，不能依赖预览包的 0.5.1 版本号。
+
+- `cadence` 新增 `monthEnd` 和 `lastWeekday`。后者按周一至周五计算。
+- `repeatEvery` 仅用于 `custom` 的周数和 `monthly`、`monthEnd`、`lastWeekday` 的月数。字段缺省表示 1，显式值为 2 至 365 的整数。旧周期可沿用原格式。
+- 含任一扩展规则时，缺少能力的客户端读取、取历史或覆盖当前工作区会收到 426。新版客户端连接旧服务时在上传前阻止提交。未来日期预览在本机推算，不参与传输。
+
 ## 0.5 · 专注计时（A04b）
 
 工作区沿用现有结构。正计时省略 `timer.focus`。倒计时和番茄钟使用以下对象，所有数值均为整数。

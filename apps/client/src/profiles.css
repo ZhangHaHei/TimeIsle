@@ -1,0 +1,84 @@
+.profile-settings,
+.profile-settings > div,
+.profile-chooser .profile-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.profile-settings {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 14px 16px;
+  margin-block: 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.profile-settings > div {
+  min-width: 0;
+  flex: 1 1 150px;
+}
+.profile-settings svg {
+  flex: none;
+  color: var(--accent);
+}
+.profile-settings bdi {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.profile-settings button,
+.profile-chooser button {
+  min-height: 44px;
+}
+.profile-chooser {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profile-chooser p,
+.profile-chooser label {
+  margin: 0;
+  min-width: 0;
+}
+.profile-chooser select,
+.profile-chooser input:not([type="checkbox"]) {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+.profile-chooser .profile-confirm input {
+  width: 19px;
+  height: 19px;
+  min-height: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.profile-chooser [role="alert"],
+.profile-chooser strong {
+  color: var(--gold);
+}
+.access-gate .profile-chooser {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.top > b:has(.profile-indicator) {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.profile-indicator {
+  display: block;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--accent);
+  max-width: min(14em, 22vw);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}

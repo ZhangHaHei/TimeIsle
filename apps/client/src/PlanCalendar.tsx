@@ -4,6 +4,7 @@ import { type Item, type Log, date, duration, add } from "./model";
 import { calendarDays, stepCalendar, type CalendarView } from "./calendar";
 import {
   weekdayNames,
+  ruleLabel,
   weekday,
   reminderLabel,
   pendingReminder,
@@ -42,8 +43,8 @@ export function PlanCalendar({
     null,
   );
   const board = useMemo(
-    () => calendarDays(day, view, items, logs),
-    [day, view, items, logs],
+    () => calendarDays(day, view, items, logs, today),
+    [day, view, items, logs, today],
   );
   const { current, cells } = board;
   const plans = layer !== "实际",
@@ -138,7 +139,10 @@ export function PlanCalendar({
                   aria-label={
                     c.key +
                     (plans ? " 计划 " + c.plans.length + " 项" : "") +
-                    (actual ? " 实际 " + duration(c.seconds) : "")
+                    (actual ? " 实际 " + duration(c.seconds) : "") +
+                    (plans && c.previews.length
+                      ? " 周期预览 " + c.previews.length + " 项"
+                      : "")
                   }
                   className={[
                     c.outside ? "faint" : "",
@@ -165,6 +169,7 @@ export function PlanCalendar({
                   {plans && (
                     <span className="date-marks">
                       {c.plans.length > 0 && <i className="plan-dot" />}
+                      {c.previews.length > 0 && <i className="preview-dot" />}
                       {c.due.length > 0 && <i className="due-dot" />}
                       {c.reminders.length > 0 && <i className="remind-dot" />}
                     </span>
@@ -194,6 +199,9 @@ export function PlanCalendar({
             </div>
             <small className="cal-key">
               {plans && "绿点计划 · 橙点截止 · 蓝点提醒"}
+              {plans &&
+                cells.some((c) => c.previews.length) &&
+                " · 空心点周期预览"}
               {plans && actual && " · "}
               {actual && "横条表示实际投入"}
             </small>
@@ -292,8 +300,24 @@ export function PlanCalendar({
                   ),
               )}
             </>
-          ) : (
+          ) : !current.previews.length ? (
             <p className="empty">这一天留白，按需安排。</p>
+          ) : null}
+          {current.previews.length > 0 && (
+            <section aria-label="周期预览" className="cal-previews">
+              <h3>周期预览</h3>
+              <small>
+                完成或跳过本期后才会生成下一期。预览不计入计划，也不会提醒。
+              </small>
+              {current.previews.map((t) => (
+                <div key={t.id}>
+                  <b>{t.title}</b>
+                  <small>
+                    {ruleLabel(t)} · 本期 {t.date}
+                  </small>
+                </div>
+              ))}
+            </section>
           )}
         </section>
       )}

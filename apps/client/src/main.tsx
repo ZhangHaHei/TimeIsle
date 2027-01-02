@@ -85,7 +85,16 @@ import {
   type Scene,
 } from "./moment";
 import { Revisit, SceneControls, useVisits } from "./MomentViews";
+import { CaptureSuggestion } from "./CaptureSuggestion";
 import { Recovery } from "./Recovery";
+import { browserLease } from "./browserExit";
+import {
+  prepareProfiles,
+  profileKey,
+  profiles,
+  currentProfile,
+} from "./localProfiles";
+import { ProfileSettings, ProfileChooser } from "./ProfileChooser";
 import { AppAccess, LockSettings, useAccess } from "./AppAccess";
 import { useShares } from "./shares";
 import { useDesktop } from "./desktop";
@@ -287,7 +296,7 @@ function Modal({
     </dialog>
   );
 }
-const guideKey = "timeisle.guideHidden.v1";
+const guideKey = () => profileKey("timeisle.guideHidden.v1");
 const pageNames = groups.flatMap(([, ...pages]) => pages);
 const firstCenter = hosted && location.hash === "#devices";
 const firstInvite = takeInvitation();
@@ -322,7 +331,7 @@ function App({ workspace }: { workspace: Workspace }) {
     [retry, tryAgain] = useState(0);
   const [hintHidden, setHintHidden] = useState(() => {
     try {
-      return localStorage.getItem(guideKey) === "1";
+      return localStorage.getItem(guideKey()) === "1";
     } catch {
       return false;
     }
@@ -330,8 +339,8 @@ function App({ workspace }: { workspace: Workspace }) {
   function hideHint(hidden: boolean) {
     setHintHidden(hidden);
     try {
-      if (hidden) localStorage.setItem(guideKey, "1");
-      else localStorage.removeItem(guideKey);
+      if (hidden) localStorage.setItem(guideKey(), "1");
+      else localStorage.removeItem(guideKey());
     } catch {
       toast("偏好未能写入本机，仅本次打开生效");
     }
@@ -1684,6 +1693,7 @@ function App({ workspace }: { workspace: Workspace }) {
               </button>
             )}
           </div>
+          {hosted && <ProfileSettings open={() => show("切换本机工作区")} />}
           <LockSettings />
           {controls.settings}
           <small>时光屿 · 开发预览（基于 v{appVersion}）</small>
@@ -2224,7 +2234,7 @@ function App({ workspace }: { workspace: Workspace }) {
             return;
           }
           if (isTask && !validPlan(draft)) {
-            toast("请检查周期日期、自选星期或间隔天数（1–365 天）");
+            toast("请检查周期日期、重复星期和间隔（1–365）");
             return;
           }
           if (isTask && draft.pool && (!draft.dir || !draft.min)) {
@@ -2353,6 +2363,15 @@ function App({ workspace }: { workspace: Workspace }) {
             onChange={(e) => update({ title: e.target.value })}
           />
         </label>
+        {!existing && !draft.source && (
+          <CaptureSuggestion
+            key={draft.id}
+            draft={draft}
+            update={update}
+            now={now}
+            busy={filesBusy}
+          />
+        )}
         {link && !filesBusy && (
           <div className="capture-hint" data-new={!duplicate}>
             <b>
@@ -2795,6 +2814,26 @@ function App({ workspace }: { workspace: Workspace }) {
           guard={reviewGuard}
         />
       );
+    if (hosted && modal === "切换本机工作区")
+      return (
+        <ProfileChooser
+          protectedSpace={access.enabled}
+          pending={auto.pending?.total}
+          blocked={
+            d.timer
+              ? "请先结束或放弃计时，暂停中的计时也需处理。"
+              : error || d !== persisted || workspace.pending()
+                ? "请先完成本机保存，再切换工作区。"
+                : transferBusy || managerBusy || transferring || auto.storing
+                  ? "请等当前操作完成后再切换。"
+                  : ""
+          }
+          lock={(busy) => {
+            exitBusy.current = busy;
+          }}
+          close={close}
+        />
+      );
     if (hosted && modal === exitTitle)
       return (
         <BrowserExit
@@ -3192,7 +3231,14 @@ function App({ workspace }: { workspace: Workspace }) {
           <button className="hamb" aria-label="菜单" onClick={() => open(true)}>
             <Menu />
           </button>
-          <b>{page}</b>
+          <b>
+            {page}
+            {hosted && profiles().length > 1 && (
+              <bdi title={currentProfile().name} className="profile-indicator">
+                {currentProfile().name}
+              </bdi>
+            )}
+          </b>
           {controls.button}
           {auto.badge && (
             <button
@@ -3300,6 +3346,11 @@ function App({ workspace }: { workspace: Workspace }) {
           {hosted && visited && (
             <div hidden={page !== "管理中心"}>
               <WebDevices
+                key={JSON.stringify([
+                  d.local?.sync?.endpoint,
+                  d.local?.sync?.space,
+                ])}
+                boundSpace={d.local?.sync?.space}
                 visible={
                   !access.locked && page === "管理中心" && modal !== exitTitle
                 }
@@ -3427,10 +3478,14 @@ function App({ workspace }: { workspace: Workspace }) {
   );
 }
 const root = createRoot(document.getElementById("root")!);
-function WorkspaceSession() {
+function WorkspaceSession({
+  lease,
+}: {
+  lease: Awaited<ReturnType<typeof browserLease>>;
+}) {
   const [screen, display] = useState<React.ReactNode>(null);
   useEffect(() => {
-    connect()
+    connect(lease)
       .then((workspace) => display(<App workspace={workspace} />))
       .catch((err) => {
         console.error(
@@ -3442,8 +3497,26 @@ function WorkspaceSession() {
   }, []);
   return screen;
 }
-root.render(
-  <AppAccess>
-    <WorkspaceSession />
-  </AppAccess>,
+async function start() {
+  // Resolve the local namespace before the lock, vault or workspace can open.
+  const lease = hosted ? await browserLease() : undefined;
+  if (hosted) await prepareProfiles(lease);
+  root.render(
+    <AppAccess>
+      <WorkspaceSession lease={lease} />
+    </AppAccess>,
+  );
+}
+void start().catch(() =>
+  root.render(
+    <div className="exit-receipt">
+      <section role="alert">
+        <h1>无法核对本机工作区</h1>
+        <p>请检查站点存储权限，关闭其他时光屿页面后重试。未打开其他工作区。</p>
+        <button className="primary" onClick={() => location.reload()}>
+          重新检查
+        </button>
+      </section>
+    </div>,
+  ),
 );

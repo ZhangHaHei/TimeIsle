@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ProfileChooser } from "./ProfileChooser";
 import { originalChanges } from "./files";
 import { BACKUP_LIMIT, parseBackup } from "./backup";
 import { RecoveryAvailable } from "./storage";
@@ -8,6 +9,7 @@ type Preview = Awaited<ReturnType<typeof parseBackup>>;
 export function Recovery({ failure }: { failure: unknown }) {
   const [preview, show] = useState<Preview | null>(null);
   const [busy, lock] = useState(false);
+  const [switching, switchingTo] = useState(false);
   const [problem, report] = useState("");
   const recovery = failure instanceof RecoveryAvailable ? failure : null;
   async function inspect(file: File) {
@@ -54,11 +56,12 @@ export function Recovery({ failure }: { failure: unknown }) {
         </p>
         <button
           className="soft"
-          disabled={busy}
+          disabled={busy || switching}
           onClick={() => location.reload()}
         >
           重新加载
         </button>
+        {!busy && !preview && <ProfileChooser cold lock={switchingTo} />}
       </section>
       {recovery && (
         <section aria-busy={busy}>
@@ -72,7 +75,7 @@ export function Recovery({ failure }: { failure: unknown }) {
             <input
               type="file"
               accept=".json,application/json"
-              disabled={busy}
+              disabled={busy || switching}
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 event.currentTarget.value = "";

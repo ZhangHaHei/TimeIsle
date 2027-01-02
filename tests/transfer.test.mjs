@@ -821,6 +821,13 @@ test("S04i 未知、重复、跨类型、跨空间或错误版本的引用只回
     assert.equal(result.data.items[0].title, base.items[0].title);
     assert.deepEqual(calls.splice(0), [path + "?recordsFrom=3", path]);
   }
+  for (fallback of [
+    { ...valid, space: "other" },
+    { ...valid, revision: 2 },
+  ]) {
+    await assert.rejects(read, /当前工作区已关联其他空间/);
+    assert.deepEqual(calls.splice(0), [path + "?recordsFrom=3", path]);
+  }
   fallback = bad;
   await assert.rejects(read, /未请求的增量记录/);
   assert.deepEqual(calls, [path + "?recordsFrom=3", path]);

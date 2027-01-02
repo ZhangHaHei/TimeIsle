@@ -1,3 +1,4 @@
+import { profileKey } from "./localProfiles";
 import { diaryKey } from "./diaryVault";
 import { clearBrowserLogins } from "./deviceVault";
 
@@ -125,7 +126,8 @@ function current(
       const marker = table.put(revision, revisionFloor);
       marker.onsuccess = () => {
         try {
-          for (const key of preferences) localStorage.removeItem(key);
+          for (const key of preferences)
+            localStorage.removeItem(profileKey(key));
         } catch {
           tx.abort();
         }

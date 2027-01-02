@@ -4,6 +4,7 @@ import { Bell, Plus, Trash2, ArrowUp, ArrowDown } from "lucide-react";
 import { date, type Item } from "./model";
 import {
   cadenceLabels,
+  monthlyRule,
   priorities,
   weekday,
   weekdayNames,
@@ -151,6 +152,7 @@ export function Planning({
     task.cadence === original.cadence &&
     !task.done &&
     original.intervalDays === task.intervalDays &&
+    original.repeatEvery === task.repeatEvery &&
     String(original.weekdays) === String(task.weekdays);
   return (
     <>
@@ -189,6 +191,7 @@ export function Planning({
                 cadence:
                   mode in cadenceLabels ? (mode as Item["cadence"]) : undefined,
                 monthDay: undefined,
+                repeatEvery: undefined,
                 cycleBase: undefined,
                 intervalDays: mode === "interval" ? 2 : undefined,
                 weekdays:
@@ -230,6 +233,31 @@ export function Planning({
       )}
       {task.cadence && !task.done && (
         <div className="cycle-panel">
+          {(task.cadence === "custom" || monthlyRule(task.cadence)) && (
+            <label>
+              {task.cadence === "custom" ? "间隔周数" : "间隔月数"}
+              <input
+                type="number"
+                min="1"
+                max="365"
+                step="1"
+                required
+                value={
+                  Number.isNaN(task.repeatEvery) ? "" : (task.repeatEvery ?? 1)
+                }
+                onChange={(e) => {
+                  const n = e.target.valueAsNumber;
+                  update({
+                    repeatEvery: n === 1 ? undefined : n,
+                    cycleBase: undefined,
+                  });
+                }}
+              />
+            </label>
+          )}
+          {task.cadence === "weekly" && (
+            <small>隔周或一周多次，请选「自选星期」。</small>
+          )}
           {task.cadence === "custom" && (
             <>
               <div
@@ -261,6 +289,9 @@ export function Planning({
                 })}
               </div>
               {!days.length && <small role="alert">请至少选择一天。</small>}
+              <small>
+                以计划日期所在周为第一周，周一开始。间隔填 2 即隔周重复。
+              </small>
             </>
           )}
           {task.cadence === "interval" && (
@@ -281,6 +312,9 @@ export function Planning({
                 }
               />
             </label>
+          )}
+          {task.cadence === "lastWeekday" && (
+            <small>取当月最后一个周一至周五，不考虑节假日和调休。</small>
           )}
           {task.cadence === "weekdays" && (
             <small>按周一至周五重复，不考虑节假日和调休。</small>

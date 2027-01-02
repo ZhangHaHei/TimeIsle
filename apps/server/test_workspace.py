@@ -416,6 +416,39 @@ class WorkspaceTest(unittest.TestCase):
             self.assertEqual(server.call(other, payload)[0], 426)
             self.assertEqual(server.call(device, accept=accept)[1]["revision"], 1)
 
+    def test_extended_periods_validate_and_protect_old_readers_and_writers(self):
+        import image_parts
+        with tempfile.TemporaryDirectory() as root, Server(root) as server:
+            a, b, _ = server.keys
+            old = image_parts.PLAN_MEDIA
+            accept = old + ", " + image_parts.EXTENDED_PLAN_MEDIA
+            task = dict(id="p", title="对账", kind="待办", note="", date="2027-01-31",
+                        min=15, dir="", pool="", done=False, repeat=False, energy=1,
+                        project="", created="2027-01-02", cadence="monthly")
+            data = dict(items=[task], logs=[], timer=None, pools=[], dirs=[], dark=False)
+            payload = dict(space="one", revision=0, data=data)
+            for invalid in (dict(cadence="daily", repeatEvery=2), dict(cadence="custom", repeatEvery=2),
+                            dict(cadence="interval", intervalDays=3, repeatEvery=3),
+                            *(dict(repeatEvery=v) for v in (0, 1, 366, 2.5, "2", None, True))):
+                data["items"] = [dict(task, **invalid)]
+                self.assertEqual(server.call(a, payload, accept=accept)[0], 422)
+            data["items"] = [task]
+            self.assertEqual(server.call(a, payload, accept=old)[0], 200)
+            payload["revision"] = 1
+            data["items"] = [dict(task, repeatEvery=2),
+                             dict(task, id="q", cadence="custom", weekdays=[1, 3], repeatEvery=2),
+                             dict(task, id="r", cadence="monthEnd"),
+                             dict(task, id="s", cadence="lastWeekday", repeatEvery=365)]
+            self.assertEqual(server.call(a, payload, accept=old)[0], 426)
+            self.assertEqual(server.call(a, payload, accept=accept)[0], 200)
+            self.assertEqual(server.call(b, accept=accept)[1]["data"], data)
+            self.assertEqual(server.call(b, accept=old)[0], 426)
+            self.assertEqual(server.call(b, suffix="/history/2", accept=old)[0], 426)
+            self.assertEqual(server.call(b, suffix="/history/1", accept=old)[0], 200)
+            payload.update(revision=2, data=dict(data, items=[task]))
+            self.assertEqual(server.call(b, payload, accept=old)[0], 426)
+            self.assertEqual(server.call(a, accept=accept)[1]["revision"], 2)
+
     def test_focus_rounds_sync_protection_and_restored_archive(self):
         import image_parts
         with tempfile.TemporaryDirectory() as root, Server(root) as server:

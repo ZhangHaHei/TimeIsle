@@ -269,6 +269,10 @@ export function Transfer({
     history(null);
     stage(null);
     const endpoint = endpointOf(input);
+    if (previous?.sync && previous.sync.endpoint !== endpoint)
+      throw Error(
+        "当前工作区已关联其他服务器，请先核对地址。迁移数据请使用服务器搬家。",
+      );
     const head = await exchange(endpoint, credential, undefined, undefined, {
       local: data,
       device: data,
@@ -277,7 +281,7 @@ export function Transfer({
     const linked = anchor(data, endpoint, head);
     if (previous?.sync && !linked)
       throw Error(
-        "当前工作区已关联其他空间，或服务器版本发生回退。请先导出本机备份，在独立浏览器配置中连接新空间。",
+        "当前工作区已关联其他空间，或服务器版本发生回退。请先导出本机备份，另建本机工作区或在独立浏览器配置中连接新空间。",
       );
     stage(
       {
@@ -346,6 +350,7 @@ export function Transfer({
           filesSupported: head.filesSupported,
           originalsSupported: head.originalsSupported,
           planningSupported: head.planningSupported,
+          extendedPlanningSupported: head.extendedPlanningSupported,
           studySupported: head.studySupported,
           focusSupported: head.focusSupported,
           data: { ...value, dark: head.data?.dark ?? value.dark },
@@ -537,12 +542,15 @@ export function Transfer({
                 ? "停止同步并忘记此设备"
                 : "停止自动同步"}
             </button>
-            {auto.session && !auto.session.token.startsWith("ti_paired_") && (
-              <ManageDevices
-                server={auto.session.endpoint}
-                token={auto.session.token}
-              />
-            )}
+            {auto.session &&
+              auto.verified &&
+              !auto.session.token.startsWith("ti_paired_") && (
+                <ManageDevices
+                  binding={previous?.sync}
+                  server={auto.session.endpoint}
+                  token={auto.session.token}
+                />
+              )}
           </>
         ) : (
           <>
@@ -658,6 +666,7 @@ export function Transfer({
                 <div hidden={busy}>
                   <ManageDevices
                     key={credentialVersion}
+                    binding={previous?.sync}
                     server={server}
                     token={secret}
                   />

@@ -1,3 +1,5 @@
+import { quickIntent } from "./quickIntent.mjs";
+import { extendedPlanning } from "./extendedPlanning.mjs";
 import { appLock } from "./appLock.mjs";
 import { largeText } from "./largeText.mjs";
 import { commandsSmoke } from "./commands.mjs";
@@ -102,6 +104,8 @@ try {
   }
   const context = await browser.newContext();
   const url = pathToFileURL(resolve("TimeIsle.html")).href;
+  await quickIntent(browser, url);
+  await extendedPlanning(browser, url);
   await appLock(browser, url);
   await largeText(browser, url);
   await commandsSmoke(browser, url);

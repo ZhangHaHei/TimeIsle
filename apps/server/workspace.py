@@ -190,9 +190,11 @@ class Item(Strict):
     target: float = Field(default=0, ge=0)
     priority: int = Field(default=0, ge=0, le=2)
     due: str = ""
-    cadence: Literal["daily", "weekly", "monthly", "weekdays", "custom", "interval"] | None = None
+    cadence: Literal["daily", "weekly", "monthly", "weekdays", "custom", "interval",
+                     "monthEnd", "lastWeekday"] | None = None
     weekdays: list[int] = Field(default_factory=list, min_length=1, max_length=7)
     intervalDays: int = Field(default=0, ge=1, le=365)
+    repeatEvery: int = Field(default=1, ge=2, le=365)
     cycleBase: CycleBase | None = None
     skipped: bool = False
     snoozedUntil: int = Field(default=0, gt=0, le=8640000000000000)
@@ -274,6 +276,9 @@ class Item(Strict):
             raise ValueError("invalid repeat weekdays")
         if (self.cadence == "interval") != bool(self.intervalDays):
             raise ValueError("invalid recurrence interval")
+        if "repeatEvery" in self.model_fields_set and self.cadence not in (
+                "custom", "monthly", "monthEnd", "lastWeekday"):
+            raise ValueError("repeatEvery requires a week or month rule")
         if "cycleBase" in self.model_fields_set and not (self.cycleBase and self.cadence):
             raise ValueError("invalid original schedule")
         if "skipped" in self.model_fields_set and (
@@ -570,7 +575,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         allow_headers=["Authorization", "Content-Type"],
         expose_headers=["X-TimeIsle-Schema", "X-TimeIsle-Tags", "X-TimeIsle-Files", "X-TimeIsle-Originals",
                         "X-TimeIsle-Planning", "X-TimeIsle-Study", "X-TimeIsle-Focus", "X-TimeIsle-Version",
-                        "X-TimeIsle-Records"],
+                        "X-TimeIsle-Records", "X-TimeIsle-Plan-Extended"],
     )
 
     def owner(response: Response, auth: HTTPAuthorizationCredentials | None = Depends(bearer)):
@@ -581,6 +586,7 @@ def create_app(path: Path, devices: dict[str, list[str]], origins: list[str],
         response.headers["X-TimeIsle-Files"] = "1"
         response.headers["X-TimeIsle-Originals"] = "1"
         response.headers["X-TimeIsle-Planning"] = "1"
+        response.headers["X-TimeIsle-Plan-Extended"] = "1"
         response.headers["X-TimeIsle-Study"] = "1"
         response.headers["X-TimeIsle-Focus"] = "1"
         response.headers["X-TimeIsle-Version"] = "0.5.1"

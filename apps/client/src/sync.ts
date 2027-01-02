@@ -1,6 +1,6 @@
 import { hasStudy, positionText, maxCopies, maxMarks } from "./study";
 import { settle, roundDisplay } from "./focus";
-import { advancedPlan } from "./planning";
+import { advancedPlan, extendedPlan } from "./planning";
 import { checked, checkpoint, LIMIT, snapshot } from "./backup";
 import { fileMedia, packImages, sendImages, receiveImages } from "./imageParts";
 import { alignSamples } from "./sampleMerge";
@@ -51,6 +51,7 @@ export type Head = {
   schema?: number;
   tagsSupported?: boolean;
   planningSupported?: boolean;
+  extendedPlanningSupported?: boolean;
   studySupported?: boolean;
   focusSupported?: boolean;
   originalsSupported?: boolean;
@@ -78,6 +79,7 @@ type Write = {
   revision: number;
   data: Snapshot;
   planningSupported?: boolean;
+  extendedPlanningSupported?: boolean;
   studySupported?: boolean;
   focusSupported?: boolean;
   originalsSupported?: boolean;
@@ -169,9 +171,30 @@ async function request(
     filesSupported: response.headers.get("X-TimeIsle-Files") === "1",
     focusSupported: response.headers.get("X-TimeIsle-Focus") === "1",
     studySupported: response.headers.get("X-TimeIsle-Study") === "1",
+    extendedPlanningSupported:
+      response.headers.get("X-TimeIsle-Plan-Extended") === "1",
     planningSupported: response.headers.get("X-TimeIsle-Planning") === "1",
     tagsSupported: response.headers.get("X-TimeIsle-Tags") === "1",
   };
+}
+
+// Resolve a manager credential against the local binding before showing its
+// devices or creating a pairing invitation. No workspace body is needed.
+export async function checkManagerSpace(
+  endpoint: string,
+  token: string,
+  expected?: string,
+) {
+  if (!expected) return;
+  const status = await request(
+    endpoint,
+    token,
+    undefined,
+    undefined,
+    "/revision",
+  );
+  if (status.space !== expected)
+    throw Error("此令牌属于其他工作区，请在设置中切换本机工作区后再登录。");
 }
 
 function partClient(
@@ -303,6 +326,8 @@ export async function exchange(
       throw Error(incompatibleMessage);
     if (!write.studySupported && write.data.items.some(hasStudy))
       throw Error(incompatibleMessage);
+    if (!write.extendedPlanningSupported && write.data.items.some(extendedPlan))
+      throw Error(incompatibleMessage);
     if (!write.planningSupported && write.data.items.some(advancedPlan))
       throw Error(incompatibleMessage);
     if (
@@ -382,6 +407,15 @@ export async function exchange(
       ? { ...result, data, records: undefined }
       : await request(endpoint, token, undefined, signal);
   }
+  // Validate the final reply, including any full retry, before fetching parts.
+  if (
+    point &&
+    point.endpoint === endpoint &&
+    (point.space !== result.space || result.revision < point.revision)
+  )
+    throw Error(
+      "当前工作区已关联其他空间，或服务器版本发生回退。请先核对地址和设备令牌，连接新空间时请另建本机工作区。",
+    );
   if ((result.data === null) !== (result.revision === 0))
     throw Error("服务器返回的工作区格式无效");
   const device = opts.device;
@@ -419,6 +453,7 @@ export async function exchange(
     recordsSupported: result.recordsSupported,
     tagsSupported: result.tagsSupported,
     planningSupported: result.planningSupported,
+    extendedPlanningSupported: result.extendedPlanningSupported,
     studySupported: result.studySupported,
     focusSupported: result.focusSupported,
     filesSupported: result.filesSupported,
@@ -432,6 +467,8 @@ export const incompatibleMessage =
 export function incompatible(value: Snapshot, head: Head) {
   if (!head.focusSupported && value.timer?.focus) return true;
   if (!head.studySupported && value.items.some(hasStudy)) return true;
+  if (!head.extendedPlanningSupported && value.items.some(extendedPlan))
+    return true;
   if (!head.planningSupported && value.items.some(advancedPlan)) return true;
   if (!head.originalsSupported && groupOriginals(value.items).size) return true;
   if (!head.filesSupported && value.items.some((i) => i.files !== undefined))
@@ -636,6 +673,7 @@ export function reconcile(
     cadence: "周期",
     weekdays: "每周重复日",
     intervalDays: "间隔天数",
+    repeatEvery: "周期倍数",
     cycleBase: "原计划",
     skipped: "本期跳过",
     snoozedUntil: "推迟至",
@@ -779,6 +817,7 @@ export function reconcile(
             "cycleBase",
             "weekdays",
             "intervalDays",
+            "repeatEvery",
             "series",
             "skipped",
           ],
@@ -792,6 +831,7 @@ export function reconcile(
                   "cycleBase",
                   "weekdays",
                   "intervalDays",
+                  "repeatEvery",
                   "series",
                   "skipped",
                   "due",
@@ -1270,6 +1310,7 @@ export async function syncOnce(
           filesSupported: head.filesSupported,
           originalsSupported: head.originalsSupported,
           planningSupported: head.planningSupported,
+          extendedPlanningSupported: head.extendedPlanningSupported,
           studySupported: head.studySupported,
           focusSupported: head.focusSupported,
           data: { ...value, dark: head.data.dark },

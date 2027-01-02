@@ -117,6 +117,16 @@ await launch(async (p, click) => {
     await form.getByLabel("重复方式").selectOption("weekdays");
     await click("保存");
     await p.locator('main[aria-busy="false"]').waitFor();
+    await click("快速记录");
+    await form
+      .getByLabel("标题或想法")
+      .fill("明晚八点提醒我整理琴谱" + batchId.slice(0, 6) + "号 30分钟");
+    await click("带入待办草稿");
+    await form.getByLabel("重复方式").selectOption("custom");
+    await form.getByLabel("间隔周数").fill("2");
+    await click("保存");
+    await form.waitFor({ state: "hidden" });
+    await p.locator('main[aria-busy="false"]').waitFor();
     await click("日历");
     await click("周视图");
     assert.equal(await p.locator(".calendar-grid button").count(), 7);
@@ -162,6 +172,10 @@ await launch(async (p, click) => {
     await click("保存学习记录");
     await p.locator('main[aria-busy="false"]').waitFor();
     await click("设置");
+    assert.equal(
+      await p.getByRole("button", { name: "切换工作区" }).count(),
+      0,
+    );
     await p.locator(".attachments summary").click();
     await p.getByLabel("按需下载新附件").check();
     await p.locator('main[aria-busy="false"]').waitFor();
@@ -252,6 +266,18 @@ await launch(async (p, click) => {
           )
         )
           throw Error("Lost weekday rule");
+        const quick = items.find(
+          (t) => t.title === "整理琴谱" + batchId.slice(0, 6) + "号",
+        );
+        if (
+          quick?.kind !== "待办" ||
+          quick.min !== 30 ||
+          quick.remind !== quick.date + "T20:00" ||
+          quick.cadence !== "custom" ||
+          quick.repeatEvery !== 2 ||
+          !quick.note.includes("明晚八点提醒我")
+        )
+          throw Error("Lost local capture or biweekly rule");
         const habit = items.find((t) => t.title === "目标 " + id);
         if (
           habit?.habit?.target !== 50 ||

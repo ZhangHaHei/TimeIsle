@@ -103,6 +103,28 @@
 .calendar.calendar-grid .date-marks i.plan-dot {
   background: var(--accent);
 }
+.calendar.calendar-grid .date-marks i.preview-dot {
+  background: transparent;
+  border: 1px solid currentColor;
+  color: var(--accent);
+  box-sizing: border-box;
+}
+.cal-previews {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.cal-previews h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.cal-previews > div {
+  display: grid;
+  gap: 3px;
+  margin-top: 10px;
+}
 .calendar-grid .actual-line {
   position: absolute;
   height: 4px;

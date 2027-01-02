@@ -1,3 +1,4 @@
+import { profileKey } from "./localProfiles";
 import { useEffect, useRef, useState } from "react";
 import { type Timer } from "./model";
 import { dueSignal, signalPlan } from "./focusSignals";
@@ -6,7 +7,7 @@ const storageKey = "timeisle.focusSignals.v1";
 const privacyKey = "timeisle.notificationPrivacy.v1";
 function hideDetails() {
   try {
-    return localStorage.getItem(privacyKey) === "on";
+    return localStorage.getItem(profileKey(privacyKey)) === "on";
   } catch {
     return true;
   }
@@ -54,7 +55,7 @@ export function useFocusSignals(
   const native = !!window.TimeIsleAlerts;
   const [enabled, set] = useState(() => {
     try {
-      const v = localStorage.getItem(storageKey);
+      const v = localStorage.getItem(profileKey(storageKey));
       return v === null ? native : v === "on";
     } catch {
       return native;
@@ -73,13 +74,13 @@ export function useFocusSignals(
     function onChange(event: StorageEvent) {
       if (
         event.key === null ||
-        (event.key === storageKey && event.newValue !== "on")
+        (event.key === profileKey(storageKey) && event.newValue !== "on")
       ) {
         // A shared browser was cleared or another tab disabled these signals.
         closeFocusNotification();
         set(false);
       }
-      if (event.key !== privacyKey) return;
+      if (event.key !== profileKey(privacyKey)) return;
       closeFocusNotification();
       setHidden(hideDetails());
     }
@@ -137,7 +138,7 @@ export function useFocusSignals(
   function changePrivacy(value: boolean) {
     closeFocusNotification();
     try {
-      localStorage.setItem(privacyKey, value ? "on" : "off");
+      localStorage.setItem(profileKey(privacyKey), value ? "on" : "off");
       setHidden(value);
     } catch {
       setHidden(true);
@@ -148,7 +149,7 @@ export function useFocusSignals(
     set(value);
     if (value && !native) prepare();
     try {
-      localStorage.setItem(storageKey, value ? "on" : "off");
+      localStorage.setItem(profileKey(storageKey), value ? "on" : "off");
     } catch {
       toast("设置仅本次有效");
     }

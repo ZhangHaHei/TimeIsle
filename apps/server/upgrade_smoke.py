@@ -21,6 +21,7 @@ if __name__ == "__main__":
     parser.add_argument("--recurring", action="store_true")
     parser.add_argument("--manager", action="store_true")
     parser.add_argument("--shared-browser", action="store_true")
+    parser.add_argument("--profiles", action="store_true")
     parser.add_argument("--trash", action="store_true")
     parser.add_argument("--search", action="store_true")
     parser.add_argument("--large-workspace", action="store_true")
@@ -32,6 +33,8 @@ if __name__ == "__main__":
     script = "tests/manager.mjs" if options.manager else (
         "tests/images.mjs" if options.images else "tests/upgrade.mjs"
     )
+    if options.profiles:
+        script = "tests/localProfiles.mjs"
     if options.shared_browser:
         script = "tests/sharedBrowser.mjs"
     if options.timers or options.windows_timers:
@@ -67,6 +70,8 @@ if __name__ == "__main__":
             env = dict(
                 os.environ, SMOKE_URL=server.url, SMOKE_KEY=server.keys[0], OTHER_KEY=server.keys[1]
             )
+            if options.profiles:
+                env["SECOND_SPACE_KEY"] = server.keys[2]
             command = ["node", script]
             if options.record_delta:
                 command = ["node", "--import", "tsx", "tests/recordDelta.mjs"]

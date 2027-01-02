@@ -4,6 +4,8 @@ export const cadenceLabels = {
   daily: "每天",
   weekly: "每周",
   monthly: "每月",
+  monthEnd: "每月最后一天",
+  lastWeekday: "每月最后一个工作日",
   weekdays: "工作日",
   custom: "自选星期",
   interval: "每隔 N 天",
@@ -20,8 +22,21 @@ const civilTime = (s: string) =>
   typeof s === "string" &&
   calendar(s.slice(0, 10)) &&
   /^.{10}T([01]\d|2[0-3]):[0-5]\d$/.test(s);
+export function extendedPlan(t: Item) {
+  return (
+    t.repeatEvery !== undefined ||
+    t.cadence === "monthEnd" ||
+    t.cadence === "lastWeekday"
+  );
+}
+export function monthlyRule(cadence: Item["cadence"]) {
+  return (
+    cadence === "monthly" || cadence === "monthEnd" || cadence === "lastWeekday"
+  );
+}
 export function advancedPlan(t: Item) {
   return (
+    extendedPlan(t) ||
     t.habit !== undefined ||
     t.habitEntries !== undefined ||
     t.habitPauses !== undefined ||
@@ -49,6 +64,19 @@ export function validPlan(t: Item) {
         t.intervalDays! < 1 ||
         t.intervalDays! > 365
       : t.intervalDays !== undefined
+  )
+    return false;
+  if (
+    t.repeatEvery !== undefined &&
+    (!Number.isInteger(t.repeatEvery) ||
+      t.repeatEvery < 2 ||
+      t.repeatEvery > 365 ||
+      !(monthlyRule(t.cadence) || t.cadence === "custom"))
+  )
+    return false;
+  if (
+    t.monthDay !== undefined &&
+    (!Number.isInteger(t.monthDay) || t.monthDay < 1 || t.monthDay > 31)
   )
     return false;
   const days = t.weekdays;
@@ -97,9 +125,19 @@ export const cycleTimes = (t: Item) =>
 export function ruleLabel(t: Item) {
   if (t.cadence === "custom")
     return (
-      "每周" + (t.weekdays ?? []).map((n) => weekdayNames[n - 1]).join("、")
+      (t.repeatEvery ? "每 " + t.repeatEvery + " 周的周" : "每周") +
+      (t.weekdays ?? []).map((n) => weekdayNames[n - 1]).join("、")
     );
   if (t.cadence === "interval") return "每隔 " + t.intervalDays + " 天";
+  if (monthlyRule(t.cadence) && t.repeatEvery) {
+    const day =
+      t.cadence === "monthEnd"
+        ? "最后一天"
+        : t.cadence === "lastWeekday"
+          ? "最后一个工作日"
+          : (t.monthDay || Number(cycleTimes(t).date.slice(-2))) + " 日";
+    return "每 " + t.repeatEvery + " 个月的" + day;
+  }
   return t.cadence ? cadenceLabels[t.cadence] : "";
 }
 export function status(t: Item, today: string) {
@@ -118,22 +156,38 @@ export function nextDate(t: Item, today: string) {
   const start = cycleTimes(t).date;
   const after = [start, t.date, today].sort().at(-1)!;
   let next = "";
-  if (t.cadence === "monthly") {
-    const monthDay = t.monthDay || Number(start.slice(-2));
-    const d = new Date(after.slice(0, 8) + "01T12:00:00");
-    for (let i = 0; i < 2; i++) {
-      d.setMonth(d.getMonth() + 1, 0);
-      d.setDate(Math.min(monthDay, d.getDate()));
+  const stride = t.repeatEvery ?? 1;
+  if (monthlyRule(t.cadence)) {
+    const month = (day: string) =>
+      Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7));
+    // Jump directly to an aligned month. A shorter month must not become
+    // the permanent day-of-month anchor, even after a one-time move.
+    const first = Math.max(
+      1,
+      Math.ceil((month(after) - month(start)) / stride),
+    );
+    for (let i = first; i <= first + 1; i++) {
+      const d = new Date(start.slice(0, 8) + "01T12:00:00");
+      d.setMonth(d.getMonth() + i * stride + 1, 0);
+      if (t.cadence === "monthly")
+        d.setDate(Math.min(t.monthDay ?? Number(start.slice(-2)), d.getDate()));
+      else if (t.cadence === "lastWeekday")
+        d.setDate(d.getDate() - Math.max(0, (d.getDay() || 7) - 5));
       next = date(+d);
       if (next > after) break;
-      d.setMonth(d.getMonth() + 1, 1);
     }
   } else if (t.cadence === "weekdays" || t.cadence === "custom") {
+    // Monday anchors the cycle across calendar years. More selected days
+    // in the active week are eligible before we jump to the next active week.
     const days = t.cadence === "weekdays" ? [1, 2, 3, 4, 5] : t.weekdays!;
-    for (let i = 1; i <= 7; i++) {
-      next = add(after, i);
-      if (days.includes(weekday(next))) break;
-    }
+    const weeks = Math.floor((distance(start, after) + weekday(start) - 1) / 7);
+    const offset = weeks % stride;
+    const day = weekday(after);
+    const remaining = offset ? [] : days.filter((n) => n > day);
+    const delta = remaining.length
+      ? Math.min(...remaining) - day
+      : (stride - offset) * 7 + Math.min(...days) - day;
+    next = add(after, delta);
   } else {
     const every =
       t.cadence === "interval"

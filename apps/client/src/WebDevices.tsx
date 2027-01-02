@@ -3,6 +3,7 @@ import { Cloud, MonitorCheck, QrCode, ShieldCheck } from "lucide-react";
 import { ManageDevices, describe, newInvite, type GrantList } from "./Devices";
 import { deviceRequest, type Overview } from "./pairing";
 import { forgetManager, loadManager, saveManager } from "./deviceVault";
+import { checkManagerSpace } from "./sync";
 import { SyncProgress } from "./SyncProgress";
 import type { AutoSync } from "./useAutoSync";
 import { ExitButton } from "./SharedBrowser";
@@ -29,6 +30,7 @@ export function WebDevices({
   auto,
   sync,
   linked,
+  boundSpace,
 }: {
   visible: boolean;
   exit: () => void;
@@ -37,6 +39,7 @@ export function WebDevices({
   auto: AutoSync;
   sync: (token: string) => void;
   linked?: string;
+  boundSpace?: string;
 }) {
   const server = location.origin;
   const [access, set] = useState<Access | null>(null);
@@ -50,11 +53,13 @@ export function WebDevices({
   }, [busy, onBusy]);
   const submit = useRef<HTMLInputElement>(null);
   const active =
+    auto.verified &&
     auto.session?.endpoint === server &&
     !auto.session.token.startsWith("ti_paired_")
       ? auto.session
       : null;
   const usable = linked === undefined || linked === server;
+  const expected = linked === server ? boundSpace : undefined;
 
   useEffect(() => {
     let live = true;
@@ -62,6 +67,8 @@ export function WebDevices({
       try {
         const saved = await loadManager();
         if (!live || !saved) return;
+        await checkManagerSpace(server, saved, expected);
+        if (!live) return;
         const result = await deviceRequest(server, "list", saved, {
           overview: "1",
         });
@@ -77,7 +84,7 @@ export function WebDevices({
     return () => {
       live = false;
     };
-  }, [server]);
+  }, [server, expected]);
 
   async function enter(generate: boolean) {
     if (busy) return;
@@ -90,6 +97,7 @@ export function WebDevices({
     wait(true);
     say("");
     try {
+      await checkManagerSpace(server, token, expected);
       const result = await deviceRequest(server, "list", token, {
         overview: "1",
       });

@@ -10,7 +10,7 @@ import {
 } from "./pairing";
 import { WorkspaceOverview } from "./WorkspaceOverview";
 import { DeviceGrants } from "./DeviceGrants";
-import { endpointOf } from "./sync";
+import { checkManagerSpace, endpointOf } from "./sync";
 
 export function describe(e: unknown) {
   return e instanceof Error &&
@@ -48,8 +48,10 @@ export function ManageDevices({
   token,
   center,
   visible,
+  binding,
 }: {
   visible?: boolean;
+  binding?: { endpoint: string; space: string };
   server: string;
   token: string;
   center?: {
@@ -67,6 +69,12 @@ export function ManageDevices({
     wait(true);
     say("");
     try {
+      if (binding) {
+        const endpoint = endpointOf(server);
+        if (binding.endpoint !== endpoint)
+          throw Error("管理其他服务器时请切换到独立的本机工作区。");
+        await checkManagerSpace(endpoint, token, binding.space);
+      }
       await action();
     } catch (e) {
       say(describe(e));

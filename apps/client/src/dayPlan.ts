@@ -47,6 +47,7 @@ export function reschedule(t: Item, date: string): Item {
     delete updated.cycleBase;
     delete updated.weekdays;
     delete updated.intervalDays;
+    delete updated.repeatEvery;
   } else if (t.cadence) updated.cycleBase = cycleTimes(t);
   return updated;
 }

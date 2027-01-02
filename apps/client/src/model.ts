@@ -80,7 +80,17 @@ export type Item = {
   target?: number;
   priority?: 0 | 1 | 2;
   due?: string;
-  cadence?: "daily" | "weekly" | "monthly" | "weekdays" | "custom" | "interval";
+  cadence?:
+    | "daily"
+    | "weekly"
+    | "monthly"
+    | "weekdays"
+    | "custom"
+    | "interval"
+    | "monthEnd"
+    | "lastWeekday";
+  // Multiples of a selected week or month. Omit for the legacy one-period rhythm.
+  repeatEvery?: number;
   weekdays?: number[];
   intervalDays?: number;
   // Original schedule for subsequent occurrences after a one-time change.

@@ -2,7 +2,7 @@ name: Verify workspace sync
 on:
   push:
     branches: [main]
-    paths: ["apps/server/**", "apps/client/src/**", "tests/transfer*.mjs", "tests/upgrade.mjs", "tests/manager.mjs", "tests/sharedBrowser.mjs", "tests/browserExit.mjs", "tests/recordDelta.mjs", "tests/planning.mjs", ".github/workflows/sync.yml"]
+    paths: ["apps/server/**", "apps/client/**", "tests/**", "package*.json", "bundle.mjs", ".github/workflows/sync.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -25,7 +25,7 @@ jobs:
 
   browser:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
@@ -46,6 +46,9 @@ jobs:
       - run: python -B apps/server/upgrade_smoke.py --manager
       - run: node tests/browserExit.mjs
       - run: python -B apps/server/upgrade_smoke.py --shared-browser
+      - run: python -B apps/server/upgrade_smoke.py --profiles
+      - run: python -B apps/server/upgrade_smoke.py --large-workspace
+      - run: python -B apps/server/move_smoke.py
       - run: python -B apps/server/upgrade_smoke.py --record-delta
       - run: python -B apps/server/upgrade_smoke.py --timers
       - run: python -B apps/server/upgrade_smoke.py --files
@@ -56,3 +59,24 @@ jobs:
       - run: node tests/storage-faults.mjs
       - run: node tests/storage-quota.mjs
       - run: node --import tsx tests/planning.mjs
+
+  capacity:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: python -m pip install -r apps/server/requirements.txt cryptography pywin32
+      - run: npm ci
+      - run: npm run build
+      - run: python -B apps/server/capacity_smoke.py
+      - run: python -B apps/server/client_capacity_smoke.py

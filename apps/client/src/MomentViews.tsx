@@ -1,3 +1,4 @@
+import { profileKey } from "./localProfiles";
 import { useEffect, useState } from "react";
 import { Compass, Lightbulb, MapPin, RefreshCw } from "lucide-react";
 import { type Item } from "./model";
@@ -19,11 +20,12 @@ import "./moment.css";
 
 type Toast = (text: string) => void;
 function usePreference<T>(
-  key: string,
+  preference: string,
   fallback: T,
   valid: (v: unknown) => v is T,
   toast: Toast,
 ) {
+  const key = profileKey(preference);
   function read() {
     try {
       const v = JSON.parse(localStorage.getItem(key) ?? "null");

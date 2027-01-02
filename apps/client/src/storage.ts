@@ -1,3 +1,5 @@
+import { clearSamples } from "./growth";
+import { isPrimary, profileKey } from "./localProfiles";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { closeToTray } from "./desktop";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -200,10 +202,11 @@ export function saveFailure(reason: unknown) {
   return "写入失败，修改尚未保存。请先导出，再重试。";
 }
 
-async function browserStore(): Promise<Store> {
-  const lease = await browserLease();
+async function browserStore(
+  lease: Awaited<ReturnType<typeof browserLease>>,
+): Promise<Store> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open("timeisle", 1);
+    const req = indexedDB.open(profileKey("timeisle"), 1);
     req.onupgradeneeded = () => req.result.createObjectStore("workspace");
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -316,7 +319,12 @@ export async function openWorkspace(store: Store, legacy: () => string | null) {
   let fresh = false;
   if (!snapshot) {
     const previous = legacy();
-    const initial = previous === null ? seed() : decode(previous);
+    const initial =
+      previous !== null
+        ? decode(previous)
+        : isPrimary()
+          ? seed()
+          : clearSamples(seed());
     const payload = JSON.stringify(initial);
     try {
       snapshot = [
@@ -399,12 +407,14 @@ export async function openWorkspace(store: Store, legacy: () => string | null) {
 
 export type Workspace = Awaited<ReturnType<typeof openWorkspace>>;
 
-export async function connect() {
+export async function connect(
+  lease?: Awaited<ReturnType<typeof browserLease>>,
+) {
   const native = isTauri();
-  const store = native ? await sqliteStore() : await browserStore();
+  const store = native ? await sqliteStore() : await browserStore(lease);
   useOriginalStore(store.original);
   const workspace = await openWorkspace(store, () =>
-    native ? null : localStorage.getItem(legacyKey),
+    native || !isPrimary() ? null : localStorage.getItem(legacyKey),
   );
   if (native && !/Android|iPhone|iPad/i.test(navigator.userAgent)) {
     await getCurrentWindow().onCloseRequested(async (event) => {
